@@ -51,13 +51,20 @@ Factory firmware: the ESP32 runs an A2DP sink ("TAIJI_KNOB_AUDIO"), a BLE HID me
   non-Google map); don't store Places names or ratings in flash, fetch and show only.
 - No GPS on the board, so the town comes from the account or a picker.
 
-### 3. LoRa transmitter screen: yes, depending on the transmitter
-- Nothing about the LoRa transmitter is in this repo yet: what radio and firmware is it?
-- Meshtastic node: use **BLE**. The S3 connects as a BLE central to the Meshtastic phone API,
-  so no wires; it works alongside Wi-Fi on the S3.
-- Custom radio: wire **UART** to GPIO 43/44 (plus 5 V/GND). Only 5 free pins, so an SPI LoRa
-  chip (SX1262 needs about 7) won't fit cleanly; a UART LoRa module (Ebyte E22, RYLR998) would,
-  if you want the radio inside the knob itself.
+### 3. LoRa / Meshtastic screen: yes, over Bluetooth
+Ian's radios (ordered Dec 2026, both Meshtastic): a **Heltec WiFi LoRa 32 V4** (ESP32-S3 +
+SX1262) and a **RAKwireless Mini Starter Kit US915** (RAK19003 base + RAK4631, nRF52840 +
+SX1262), plus a 3000 mAh LiPo for the RAK.
+- The knob connects as a BLE client to Meshtastic's phone API (protobufs over BLE): messages,
+  node list, signal, battery, send canned replies with the knob.
+- **A node takes one BLE client at a time.** While the knob holds the link, the Meshtastic
+  phone app can't connect to that node. Simple fix: knob on one node, phone on the other.
+- **RAK4631**: BLE only, no Wi-Fi, very low power. Best partner for the knob: knob on the RAK,
+  RAK + 3000 mAh battery in a pocket or bag.
+- **Heltec V4**: also has Wi-Fi, so the knob could reach it over the network API (TCP) instead.
+  But on Meshtastic ESP32 nodes, turning Wi-Fi on turns Bluetooth off, so pick one per node.
+  It has its own small OLED already.
+- Wired option: UART on the knob's GPIO 43/44 to the node's serial API.
 
 ### 4. Bluetooth audio: yes as a receiver, no for sharing to several headphones
 - Because of the second ESP32, Bluetooth Classic is on the board.
@@ -65,8 +72,16 @@ Factory firmware: the ESP32 runs an A2DP sink ("TAIJI_KNOB_AUDIO"), a BLE HID me
   Pairs with the stereo plan: knob as the Bluetooth input to the NAD.
 - **One pair of headphones**: the ESP32 can be an A2DP *source* to one Bluetooth headset,
   but then what is the audio source? Only the mic, the SD card or Wi-Fi audio from the S3.
-- **Sharing to two headsets at once: no.** The ESP32 can't reliably run two A2DP links,
-  and LE Audio/Auracast needs a chip this board doesn't have.
+- **Sharing to two headsets at once: not on the board itself.** ESP-IDF's A2DP source
+  handles one headset, and LE Audio/Auracast needs a newer chip (the nRF52840 in the RAK
+  can't do it either). Ways to get there:
+  - **Dual-link transmitter** (about $25-50, e.g. 1Mii, Avantree): plug it into the knob's
+    3.5 mm jack. Works with any two Bluetooth headsets; each keeps its own volume. Easiest.
+  - **Auracast broadcast**: an nRF5340-based board (Nordic's audio kit) fed by I2S from the
+    S3 broadcasts to any number of headsets, but only LE Audio/Auracast headsets can hear it.
+    The more interesting build, and it uses the knob's spare pins.
+  - **Phone feature**: iPhone audio sharing (two AirPods/Beats) or Samsung Dual Audio do this
+    with no extra hardware, if the headsets match.
 - Experimental: Bluetooth in -> S3 over the UART link -> HTTP stream that Sonos plays
   (several seconds of delay, like the vinyl-to-Sonos plan).
 
@@ -99,7 +114,7 @@ Factory firmware: the ESP32 runs an A2DP sink ("TAIJI_KNOB_AUDIO"), a BLE HID me
   in use; if it can't, it costs standby time.
 
 ## Open questions
-- [ ] What is the LoRa transmitter (Meshtastic or custom, which radio)?
+- [x] LoRa radios: Heltec V4 + RAK4631, both Meshtastic.
 - [ ] Get the schematic: which S3 pins carry the UART link to the ESP32, and how the DAC is
       shared between the two chips.
 - [ ] Measure real current draw in each mode.
