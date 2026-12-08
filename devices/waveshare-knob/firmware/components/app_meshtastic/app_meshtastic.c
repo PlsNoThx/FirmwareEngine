@@ -6,7 +6,7 @@
 
 static void enter(lv_obj_t *root)
 {
-    knob_ui_placeholder(root, LV_SYMBOL_ENVELOPE, "Mesh", "Meshtastic over Bluetooth: coming soon.", ACCENT);
+    knob_ui_placeholder(root, LV_SYMBOL_ENVELOPE, "Mesh", "Coming soon", ACCENT);
 }
 
 const knob_app_t app_meshtastic = {

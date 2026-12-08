@@ -22,9 +22,8 @@ static const char *TAG = "knob_os";
 
 #define SCREEN      360
 #define CENTER      (SCREEN / 2)
-#define RING_R      138
-#define ICON_D      58
-#define ICON_D_SEL  72
+#define RING_R      128
+#define ICON_D      44
 #define MAX_APPS    12
 #define INPUT_QLEN  16
 
@@ -76,47 +75,6 @@ bool knob_input_pop(knob_input_t *out)
     return true;
 }
 
-/* ---------------- shared UI helpers ---------------- */
-lv_obj_t *knob_ui_title(lv_obj_t *root, const char *text, uint32_t accent_rgb)
-{
-    lv_obj_t *l = lv_label_create(root);
-    lv_label_set_text(l, text);
-    lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(l, lv_color_hex(accent_rgb), 0);
-    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, 34);
-    return l;
-}
-
-void knob_ui_placeholder(lv_obj_t *root, const void *icon, const char *name,
-                         const char *message, uint32_t accent_rgb)
-{
-    lv_obj_t *col = lv_obj_create(root);
-    lv_obj_remove_style_all(col);
-    lv_obj_set_size(col, 260, LV_SIZE_CONTENT);
-    lv_obj_center(col);
-    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(col, 10, 0);
-
-    lv_obj_t *img = lv_image_create(col);
-    lv_image_set_src(img, icon);
-    lv_obj_set_style_text_font(img, &lv_font_montserrat_48, 0);
-    lv_obj_set_style_text_color(img, lv_color_hex(accent_rgb), 0);
-
-    lv_obj_t *t = lv_label_create(col);
-    lv_label_set_text(t, name);
-    lv_obj_set_style_text_font(t, &lv_font_montserrat_28, 0);
-    lv_obj_set_style_text_color(t, lv_color_white(), 0);
-
-    lv_obj_t *m = lv_label_create(col);
-    lv_label_set_text(m, message);
-    lv_label_set_long_mode(m, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(m, 240);
-    lv_obj_set_style_text_align(m, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(m, &lv_font_montserrat_16, 0);
-    lv_obj_set_style_text_color(m, lv_color_hex(0x9A9A9A), 0);
-}
-
 /* ---------------- home ring ---------------- */
 static int sel_index(void)
 {
@@ -133,8 +91,8 @@ static void layout_ring(void)
         /* Selected app at the top (-90 deg); others follow clockwise. */
         float deg = -90.0f + i * step - s_phase_x10 / 10.0f;
         float rad = deg * (float)M_PI / 180.0f;
-        int d = ((int)i == sel) ? ICON_D_SEL : ICON_D;
-        lv_obj_set_size(s_icons[i], d, d);
+        int d = ICON_D;
+        (void)sel;
         lv_obj_set_pos(s_icons[i], CENTER + (int)lroundf(RING_R * cosf(rad)) - d / 2,
                                    CENTER + (int)lroundf(RING_R * sinf(rad)) - d / 2);
     }
@@ -150,14 +108,12 @@ static void update_selection(bool animate)
 {
     int sel = sel_index();
     for (size_t i = 0; i < s_count; i++) {
-        const knob_app_t *a = s_apps[i];
         bool on = (int)i == sel;
-        lv_obj_set_style_bg_color(s_icons[i], on ? lv_color_hex(a->accent_rgb) : lv_color_hex(0x202020), 0);
         lv_obj_t *img = lv_obj_get_child(s_icons[i], 0);
-        lv_obj_set_style_text_color(img, on ? lv_color_black() : lv_color_hex(a->accent_rgb), 0);
+        lv_obj_set_style_text_color(img, lv_color_hex(on ? KNOB_UI_FG : KNOB_UI_FAINT), 0);
+        lv_obj_set_style_text_font(img, on ? &lv_font_montserrat_28 : KNOB_UI_FONT, 0);
     }
     lv_label_set_text(s_name, s_apps[sel]->name);
-    lv_obj_set_style_text_color(s_name, lv_color_hex(s_apps[sel]->accent_rgb), 0);
 
     int32_t target = (int32_t)lroundf(s_sel * 3600.0f / s_count);
     lv_anim_delete(&s_phase_x10, phase_anim_cb);
@@ -181,7 +137,8 @@ static void update_status(void)
     int pct = knob_battery_percent();
     const char *bat = pct < 0 ? "" : pct > 80 ? LV_SYMBOL_BATTERY_FULL : pct > 55 ? LV_SYMBOL_BATTERY_3
                     : pct > 30 ? LV_SYMBOL_BATTERY_2 : pct > 10 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
-    if (pct >= 0) snprintf(buf, sizeof buf, "%s %s %d%%", knob_wifi_is_connected() ? LV_SYMBOL_WIFI : "", bat, pct);
+    (void)bat;
+    if (pct >= 0) snprintf(buf, sizeof buf, "%s%s%d%%", knob_wifi_is_connected() ? LV_SYMBOL_WIFI : "", knob_wifi_is_connected() ? "  " : "", pct);
     else snprintf(buf, sizeof buf, "%s", knob_wifi_is_connected() ? LV_SYMBOL_WIFI : "");
     lv_label_set_text(s_status, buf);
 }
@@ -193,33 +150,28 @@ static void build_home(lv_obj_t *scr)
     lv_obj_set_size(s_home, SCREEN, SCREEN);
     lv_obj_remove_flag(s_home, LV_OBJ_FLAG_SCROLLABLE);
 
+    knob_ui_dial(s_home, 360, 40, 5);
+
     for (size_t i = 0; i < s_count; i++) {
         lv_obj_t *c = lv_obj_create(s_home);
         lv_obj_remove_style_all(c);
-        lv_obj_set_style_radius(c, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+        lv_obj_set_size(c, ICON_D, ICON_D);
         lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
         lv_obj_t *img = lv_image_create(c);
         lv_image_set_src(img, s_apps[i]->icon);
-        lv_obj_set_style_text_font(img, &lv_font_montserrat_28, 0);
         lv_obj_center(img);
         s_icons[i] = c;
     }
 
     s_name = lv_label_create(s_home);
-    lv_obj_set_style_text_font(s_name, &lv_font_montserrat_40, 0);
-    lv_obj_align(s_name, LV_ALIGN_CENTER, 0, -6);
-
-    lv_obj_t *hint = lv_label_create(s_home);
-    lv_label_set_text(hint, "tap to open");
-    lv_obj_set_style_text_font(hint, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(hint, lv_color_hex(0x707070), 0);
-    lv_obj_align(hint, LV_ALIGN_CENTER, 0, 34);
+    lv_obj_set_style_text_font(s_name, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(s_name, lv_color_hex(KNOB_UI_FG), 0);
+    lv_obj_align(s_name, LV_ALIGN_CENTER, 0, 0);
 
     s_status = lv_label_create(s_home);
-    lv_obj_set_style_text_font(s_status, &lv_font_montserrat_16, 0);
-    lv_obj_set_style_text_color(s_status, lv_color_hex(0xB0B0B0), 0);
-    lv_obj_align(s_status, LV_ALIGN_CENTER, 0, 70);
+    lv_obj_set_style_text_font(s_status, KNOB_UI_FONT_SMALL, 0);
+    lv_obj_set_style_text_color(s_status, lv_color_hex(KNOB_UI_DIM), 0);
+    lv_obj_align(s_status, LV_ALIGN_CENTER, 0, 34);
 
     update_selection(false);
     update_status();
