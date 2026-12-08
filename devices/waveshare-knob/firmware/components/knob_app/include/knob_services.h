@@ -1,0 +1,44 @@
+/*
+ * knob_services.h - shared services Knob OS gives every app.
+ * Implementations live in components/knob_app/.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- LVGL lock (needed only from an app's own tasks) ---- */
+bool knob_lvgl_lock(uint32_t timeout_ms);   /* 0 = wait forever */
+void knob_lvgl_unlock(void);
+
+/* ---- Wi-Fi (station) ---- */
+/* Starts Wi-Fi if it isn't running and waits up to ms for an IP. 0 = don't wait. */
+bool knob_wifi_wait_connected(uint32_t ms);
+bool knob_wifi_is_connected(void);
+/* Current IPv4 as text, or "" if not connected. */
+const char *knob_wifi_ip(void);
+/* Save new credentials to NVS and reconnect. */
+esp_err_t knob_wifi_set_credentials(const char *ssid, const char *password);
+
+/* ---- Haptics (DRV2605) ---- */
+void knob_haptic_click(void);               /* light tick, e.g. one detent or a tap */
+void knob_haptic_buzz(void);                /* stronger, e.g. confirm/save */
+void knob_haptic_effect(uint8_t effect);    /* any DRV2605 library effect 1..123 */
+
+/* ---- Display ---- */
+void knob_display_set_brightness(uint8_t percent);   /* 0..100, saved to NVS */
+uint8_t knob_display_get_brightness(void);
+/* Call on any user activity you handle yourself; the launcher already does it for knob/touch. */
+void knob_activity(void);
+
+/* ---- Battery ---- */
+float knob_battery_volts(void);
+
+#ifdef __cplusplus
+}
+#endif

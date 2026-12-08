@@ -1,7 +1,8 @@
 # Waveshare ESP32-S3 Knob (1.8" round touch, with battery)
 
 Bought December 2026 from AliExpress. Goal: one multifunction device: Sonos knob, Muninn
-side screen, LoRa display, Bluetooth audio.
+side screen, LoRa display, Bluetooth audio, and a wireless display for a PID mod in the Lelit PL041
+espresso machine.
 
 Sources: the [Waveshare wiki](https://www.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8),
 the official demo package (`ESP32-S3-Knob-Touch-LCD-1.8-Demo.zip` from files.waveshare.com),
@@ -86,6 +87,9 @@ SX1262), plus a 3000 mAh LiPo for the RAK.
   (several seconds of delay, like the vinyl-to-Sonos plan).
 
 ## Can they live in one firmware? Yes
+
+Being built: **[Knob OS](firmware/)**, an ESP-IDF + LVGL 9 launcher with one component per app
+(Sonos, Muninn, Mesh, Espresso, Settings).
 
 ```
             ESP32-S3 (one ESP-IDF app, LVGL)                      ESP32 (own firmware)

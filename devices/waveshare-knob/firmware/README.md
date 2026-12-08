@@ -1,0 +1,75 @@
+# Knob OS
+
+Firmware for the [Waveshare knob](../README.md): one launcher, several apps. Turn the knob to
+pick an app on the ring, tap the screen to open it, swipe down (or hold a finger on the screen)
+to come back.
+
+| App | Status | Needs |
+|---|---|---|
+| Sonos | Being built (own component, `app_sonos`) | Wi-Fi |
+| Muninn | Placeholder; needs device pairing on the Muninn server | Wi-Fi |
+| Mesh (Meshtastic) | Placeholder; will talk to the Heltec V4 or RAK over BLE | BLE |
+| Espresso | Placeholder; wireless display for a PID board inside the Lelit PL041 | BLE or Wi-Fi |
+| Settings | Works: brightness on the knob, Wi-Fi IP, battery, version | - |
+
+## Build and flash
+
+ESP-IDF 5.4 (tested with v5.4.2). Dependencies (LVGL 9.2, esp_lvgl_port, ST77916 driver) download
+on the first build.
+
+```sh
+. ~/esp/esp-idf/export.sh
+cp sdkconfig.secrets.example sdkconfig.secrets   # put your Wi-Fi name and password in it
+idf.py set-target esp32s3
+idf.py build
+idf.py -p /dev/cu.usbmodem* flash monitor
+```
+
+Plug the USB-C in the "S3" way round (one orientation reaches the S3's own USB, the other the
+second ESP32's serial chip). If flashing doesn't start, hold BOOT while plugging in.
+
+Changing `sdkconfig.secrets` or `sdkconfig.defaults` only takes effect after `rm sdkconfig`.
+
+## Layout
+
+```
+main/apps.c                 the app list, in ring order (one line per app)
+components/knob_app/        Knob OS itself
+  include/knob_app.h          the app contract: knob_app_t, input events
+  include/knob_services.h     what apps can use: Wi-Fi, haptics, LVGL lock, brightness, battery
+  include/knob_ui.h           shared look: title, placeholder
+  launcher.c                  ring, app switching, input dispatch, dim/off when idle
+  board.c                     display (ST77916 QSPI), touch (CST816), knob (PCNT), DRV2605, battery ADC
+  wifi.c                      station mode, started the first time an app needs it
+components/app_<name>/      one component per app
+```
+
+## Adding an app
+
+1. Make `components/app_foo/` with a `CMakeLists.txt`
+   (`idf_component_register(SRCS "app_foo.c" REQUIRES knob_app)`) and `app_foo.c` that exports
+   `const knob_app_t app_foo = {.id = "foo", .name = "Foo", .icon = LV_SYMBOL_..., .enter = ...};`
+2. Add `app_foo` to `REQUIRES` in `main/CMakeLists.txt`.
+3. Add `extern const knob_app_t app_foo;` and `&app_foo,` in `main/apps.c`.
+
+The rules an app follows:
+- `enter(root)` builds the UI into `root` (360x360, black). `leave()` stops its timers and tasks;
+  the launcher deletes `root` afterwards.
+- `input(in)` gets the knob (`KNOB_IN_ROTATE`, `delta` in clicks, + is clockwise) and touch
+  gestures (tap, long press, swipes). Return `true` if used. An unused swipe down or long press
+  goes home.
+- `enter`, `input` and `leave` run in the LVGL task with the lock held. From your own task, wrap
+  LVGL calls in `knob_lvgl_lock(0)` / `knob_lvgl_unlock()`.
+- Settings go in NVS under the app's `id` as namespace.
+- Set `.needs = KNOB_NEEDS_WIFI` and the launcher starts Wi-Fi as the app opens; call
+  `knob_wifi_wait_connected(ms)` before networking.
+
+## Things to check on the real device
+
+The code builds but has not run on the knob yet. First flash, check:
+- [ ] Screen shows the ring the right way up and colours are right (if red and blue are swapped,
+      flip `rgb_ele_order` in `board.c`; if colours are noise, flip `swap_bytes`).
+- [ ] Touch lands where the finger is (if mirrored, swap/invert x/y in `touch_read_raw`).
+- [ ] One knob click moves one app (else change *Encoder counts per click* in menuconfig > Knob OS),
+      clockwise moves forward (else *Reverse knob direction*).
+- [ ] Haptic click is felt. Battery voltage in Settings looks right (about 3.7-4.2 V).
