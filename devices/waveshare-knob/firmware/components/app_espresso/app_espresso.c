@@ -6,7 +6,7 @@
 
 static void enter(lv_obj_t *root)
 {
-    knob_ui_placeholder(root, LV_SYMBOL_CHARGE, "Espresso", "Lelit PL041 display. Pairs with the PID board inside the machine.", ACCENT);
+    knob_ui_placeholder(root, LV_SYMBOL_CHARGE, "Espresso", "Coming soon", ACCENT);
 }
 
 const knob_app_t app_espresso = {
