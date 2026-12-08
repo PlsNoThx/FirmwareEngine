@@ -453,7 +453,7 @@ static void make_waves(void)
                     for (int dx = -1; dx <= 1; dx++) {
                         int ix = (int)floorf(px) + dx, iy = (int)floorf(py) + dy;
                         float d = hypotf(ix + 0.5f - px, iy + 0.5f - py);
-                        int v = (int)(clampf(0.55f + 0.5f - d, 0, 1) * 102);   /* 0.4 opacity, 1.1 px */
+                        int v = (int)(clampf(0.55f + 0.5f - d, 0, 1) * 72);    /* 0.4 opacity on the phone; lighter on the small screen */
                         int wx = ((ix % 24) + 24) % 24, wy = ((iy % 32) + 32) % 32;
                         if (v > s_wave_dk[wy][wx]) s_wave_dk[wy][wx] = (uint8_t)v;
                         ix = (int)floorf(lx) + dx; iy = (int)floorf(ly) + dy;
@@ -933,7 +933,7 @@ void globe_render(uint16_t *fb, const globe_view_t *v, const globe_scene_t *s, g
     float border_op = z < 5 ? zi(z, 1, 0.4f, 5, 0.6f) : zi(z, 5, 0.6f, 8, 0.85f);
     float sketch_op = s->draft ? 0 : zi(z, 1, 0.2f, 6, 0.35f);
     if (z < 6.5f) {
-        float coast_op = zi(z, 4.5f, 0.7f, 6.5f, 0.45f);
+        float coast_op = zi(z, 4.5f, 0.55f, 6.5f, 0.4f);
         ink(fb, &cx, &globe_countries, C_COASTINK, coast_op, 0.9f, border_op * zi(z, 9, 1, 10, 0), sketch_op);
     } else {
         ink(fb, &cx, &globe_land50, C_WATEREDGE, 0.8f, 1.0f, 0, 0);
