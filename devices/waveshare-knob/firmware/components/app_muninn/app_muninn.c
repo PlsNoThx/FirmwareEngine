@@ -163,6 +163,32 @@ static void set_state(state_t st)
     kick_render();
 }
 
+/* ---------------------------------------------------------------- the second core */
+
+/* The globe's per-pixel passes run half on each core: the render task (core 1) takes the
+   bottom half, this helper (core 0, beside Wi-Fi and LVGL) the top half. */
+static globe_rows_fn s_job_fn;
+static void *s_job_arg;
+static SemaphoreHandle_t s_job_go, s_job_done;
+
+static void helper_task(void *arg)
+{
+    for (;;) {
+        xSemaphoreTake(s_job_go, portMAX_DELAY);
+        s_job_fn(s_job_arg, 0, GLOBE_H / 2);
+        xSemaphoreGive(s_job_done);
+    }
+}
+
+static void two_cores(globe_rows_fn fn, void *arg)
+{
+    s_job_fn = fn;
+    s_job_arg = arg;
+    xSemaphoreGive(s_job_go);
+    fn(arg, GLOBE_H / 2, GLOBE_H);
+    xSemaphoreTake(s_job_done, portMAX_DELAY);
+}
+
 /* ---------------------------------------------------------------- render task */
 
 static float ease_lng(double from, double to, float k)
@@ -643,7 +669,15 @@ static void enter(lv_obj_t *root)
     lv_obj_align(s_bottom, LV_ALIGN_BOTTOM_MID, 0, -26);
 
     s_shown = true;
-    if (!s_render_task) xTaskCreatePinnedToCore(render_task, "muninn_draw", 6144, NULL, 4, &s_render_task, 1);
+    if (!s_render_task) {
+        s_job_go = xSemaphoreCreateBinary();
+        s_job_done = xSemaphoreCreateBinary();
+        TaskHandle_t helper = NULL;
+        if (s_job_go && s_job_done && xTaskCreatePinnedToCore(helper_task, "muninn_draw2", 6144, NULL, 4, &helper, 0) == pdPASS) {
+            globe_set_runner(two_cores);
+        }
+        xTaskCreatePinnedToCore(render_task, "muninn_draw", 6144, NULL, 4, &s_render_task, 1);
+    }
     if (!s_net_task) xTaskCreate(net_task, "muninn_net", 8192, NULL, 5, &s_net_task);
     if (!s_send_task) xTaskCreate(send_task, "muninn_send", 6144, NULL, 5, &s_send_task);
     ui_update();

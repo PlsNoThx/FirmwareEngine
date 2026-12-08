@@ -477,12 +477,11 @@ static inline uint16_t sea_at(int x, int y)
     return mix(mix(C_SEA, C_WAVE_DK, s_wave_dk[wy][wx]), C_WAVE_LT, s_wave_lt[wy][wx]);
 }
 
-static void sea(uint16_t *fb, const proj_t *p, float zoom)
+static void sea(uint16_t *fb, const proj_t *p, float zoom, int ya, int yb)
 {
-    if (!s_waves_ready) make_waves();
     float R = p->R;
     /* the scallops are drawn at the tile's scale on the phone; on the small round screen they read best at about 0.75 */
-    for (int y = 0; y < GLOBE_H; y++) {
+    for (int y = ya; y < yb; y++) {
         float Y = CY - y - 0.5f;
         if (fabsf(Y) > R + 1) continue;
         float xr = R >= 400 ? 1e9f : sqrtf(fmaxf(0, (R + 1) * (R + 1) - Y * Y));
@@ -632,9 +631,8 @@ static void make_bands(void)
     for (int n = 0; n <= 15; n++) s_band_alpha[n] = (int)((1 - powf(1 - 0.034f, (float)n)) * 256);
 }
 
-static void surface(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float zoom)
+static void surface(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float zoom, int ya, int yb)
 {
-    if (!s_grain_ready) { make_grain(); make_bands(); }
     float R = p->R, inv = 1.0f / R;
     float night_fade = s->night ? zi(zoom, 5, 1, 7.5f, 0) : 0;
     float rel = (s_relief && !s->draft) ? zi(zoom, 2, 1.0f, 8, 0.55f) * zi(zoom, 7, 1, 9.5f, 0) : 0;
@@ -656,7 +654,7 @@ static void surface(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float
     /* .orb: radial-gradient(circle at 40% 36%, transparent 60%, rgba(96,74,40,.07) 82%, rgba(88,66,34,.16) 98%), farthest corner */
     float ocx = -0.2f, ocy = 0.28f, orad = 1.754f;
     int hl_a = (int)(rel * 0.55f * 256 / 7), sh_a = (int)(rel * 0.6f * 256 / 7);
-    for (int y = 0; y < GLOBE_H; y++) {
+    for (int y = ya; y < yb; y++) {
         float Yn = (CY - y - 0.5f) * inv;
         if (Yn * Yn >= 1) continue;
         float xr = sqrtf(1 - Yn * Yn) * R;
@@ -711,9 +709,9 @@ static void surface(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float
 }
 
 /* paper tooth over everything (the .grain overlay), skipped while moving */
-static void grain(uint16_t *fb)
+static void grain(uint16_t *fb, int ya, int yb)
 {
-    for (int y = 0; y < GLOBE_H; y++) {
+    for (int y = ya; y < yb; y++) {
         uint16_t *row = fb + y * GLOBE_W;
         const uint8_t *g = s_grain[y & 63];
         for (int x = 0; x < GLOBE_W; x++) {
@@ -834,11 +832,10 @@ static void make_brass(void)
         }
 }
 
-static void spyglass(uint16_t *fb, float zoom)
+static void brass_rows(uint16_t *fb, int ya, int yb)
 {
-    if (!s_brass) make_brass();
     if (s_brass) {
-        for (int y = 0; y < GLOBE_H; y++) {
+        for (int y = ya; y < yb; y++) {
             float dy = y + 0.5f - CY;
             if (fabsf(dy) < LENS_R - 2) {
                 /* only the two arcs of this row outside the glass */
@@ -852,6 +849,10 @@ static void spyglass(uint16_t *fb, float zoom)
             }
         }
     }
+}
+
+static void spyglass(uint16_t *fb, float zoom)
+{
     /* the rim of the glass: a dark seat and a bright lip */
     aa_circle(fb, CX, CY, LENS_R - 0.5f, 2.0f, C_ENGRAVE, 230);
     aa_circle(fb, CX, CY, LENS_R + 2.0f, 1.0f, C_BRASS_LT, 160);
@@ -985,15 +986,57 @@ void globe_pan(globe_view_t *v, float dx, float dy)
     v->lng = fmod(v->lng + 540.0, 360.0) - 180.0;
 }
 
+/* ---- splitting the per-pixel passes across cores ---- */
+
+static globe_runner_t s_runner;
+void globe_set_runner(globe_runner_t runner) { s_runner = runner; }
+
+typedef struct {
+    uint16_t *fb;
+    const proj_t *p;
+    const globe_scene_t *s;
+    float z;
+    int phase;
+} pass_t;
+
+static void pass_rows(void *arg, int ya, int yb)
+{
+    pass_t *a = arg;
+    switch (a->phase) {
+    case 0:
+        for (int i = ya * GLOBE_W; i < yb * GLOBE_W; i++) a->fb[i] = C_PAPER;
+        sea(a->fb, a->p, a->z, ya, yb);
+        break;
+    case 1:
+        surface(a->fb, a->p, a->s, a->z, ya, yb);
+        if (!a->s->draft) grain(a->fb, ya, yb);
+        break;
+    case 2:
+        brass_rows(a->fb, ya, yb);
+        break;
+    }
+}
+
+static void run_rows(pass_t *a, int phase)
+{
+    a->phase = phase;
+    if (s_runner) s_runner(pass_rows, a);
+    else pass_rows(a, 0, GLOBE_H);
+}
+
 void globe_render(uint16_t *fb, const globe_view_t *v, const globe_scene_t *s, globe_hits_t *hits)
 {
     proj_t p;
     proj_init(&p, v);
     ctx_t cx = {&p, v->zoom};
     float z = v->zoom;
+    /* one-time tables, before any pass can run on two cores */
+    if (!s_waves_ready) make_waves();
+    if (!s_grain_ready) { make_grain(); make_bands(); }
+    if (!s_brass) make_brass();
+    pass_t pa = {fb, &p, s, z, 0};
 
-    for (int i = 0; i < GLOBE_W * GLOBE_H; i++) fb[i] = C_PAPER;
-    sea(fb, &p, z);
+    run_rows(&pa, 0);   /* paper and the engraved sea */
 
     /* land: the country washes to 6.5 (mn-tints), then plain land at 1:50m */
     if (z < 6.5f) {
@@ -1003,7 +1046,7 @@ void globe_render(uint16_t *fb, const globe_view_t *v, const globe_scene_t *s, g
     }
     land(fb, &cx, z >= 2.5f ? &globe_lakes50 : &globe_lakes110, C_SEA, 0, 0);
 
-    surface(fb, &p, s, z);
+    run_rows(&pa, 1);   /* relief, clouds, night, limb, grain */
     graticule(fb, &p, z);
 
     /* ink: coast and borders, faint at orbit, firmer as you approach */
@@ -1019,12 +1062,9 @@ void globe_render(uint16_t *fb, const globe_view_t *v, const globe_scene_t *s, g
     ink(fb, &cx, z >= 2.5f ? &globe_lakes50 : &globe_lakes110, C_WATEREDGE, 0.6f, 0.8f, 0, 0);
 
     lamps(fb, &p, s, z);
-    if (!s->draft) {
-        if (!s_grain_ready) make_grain();
-        grain(fb);
-    }
     pins(fb, &p, s, hits, z);
     sight(fb, z);
+    run_rows(&pa, 2);   /* the brass */
     spyglass(fb, z);
 }
 

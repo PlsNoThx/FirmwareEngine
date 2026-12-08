@@ -116,6 +116,12 @@ void globe_render(uint16_t *fb, const globe_view_t *v, const globe_scene_t *s, g
 /* Where the sun is overhead at a Unix time (seconds, UTC). */
 void globe_subsolar(int64_t unix_seconds, float *lat, float *lng);
 
+/* Optional: run fn(arg, ya, yb) over the rows 0..GLOBE_H, split however you like (e.g. half on
+   each core), and return when all of it is done. Without a runner the passes run in one go. */
+typedef void (*globe_rows_fn)(void *arg, int ya, int yb);
+typedef void (*globe_runner_t)(globe_rows_fn fn, void *arg);
+void globe_set_runner(globe_runner_t runner);
+
 /* Move the view by a drag of dx, dy pixels (finger right = globe follows the finger). */
 void globe_pan(globe_view_t *v, float dx, float dy);
 
