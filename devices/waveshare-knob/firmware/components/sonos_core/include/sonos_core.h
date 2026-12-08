@@ -89,11 +89,11 @@ void sonos_core_previous(void);
 void sonos_core_volume_step(int delta);   // coalesced, rate-limited
 void sonos_core_toggle_mute(void);
 
-// Album art, decoded to 360x360 RGB565 (native byte order) in PSRAM.
+// Album art, decoded to SONOS_ART_SIZE square RGB565 (native byte order) in PSRAM.
 // Ownership moves to the caller, who frees it with heap_caps_free(). Returns
 // false if there's nothing new. *px may be NULL with true: "no art for this
 // track", clear what you show.
-#define SONOS_ART_SIZE 360
+#define SONOS_ART_SIZE 160
 bool sonos_core_take_art(uint16_t **px);
 
 #ifdef __cplusplus

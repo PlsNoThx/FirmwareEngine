@@ -1,4 +1,4 @@
-// Album art: JPEG bytes -> 360x360 RGB565, centre-cropped, bilinear scaled.
+// Album art: JPEG bytes -> size x size RGB565, centre-cropped, bilinear scaled.
 #include "sonos_art.h"
 
 #include <string.h>

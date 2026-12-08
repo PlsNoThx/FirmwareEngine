@@ -9,14 +9,14 @@ talks to the speakers the same way the Sonos app does on the local network (UPnP
 
 | Do this | It does |
 |---|---|
-| Turn the knob | Volume. The ring round the edge shows it, and the number shows in the middle while you turn. Turning fast moves in steps of 2. A click is felt at 0 and 100. |
+| Turn the knob | Volume. Ticks round the edge light up to the level, a white dot marks it, and the number shows in the middle while you turn. Turning fast moves in steps of 2. A click is felt at 0 and 100. |
 | Tap | Play / pause (radio stations that can't pause are stopped instead) |
 | Swipe left | Next track |
 | Swipe right | Previous track |
 | Swipe up | Rooms |
 | Swipe down, or hold | Back to the launcher |
 
-The background is the album art, darkened so the text reads. The room name is at the top in amber.
+The screen uses Knob OS's minimal look (`knob_ui.h`): black, a tick dial, white for the song, grey for the rest. Album art is a circle in the middle; while paused it dims under a play symbol. The room name is at the top in grey.
 A group shows as "Kitchen + 2", and turning the knob moves the whole group's volume, keeping the
 speakers' levels relative to each other (the same as the group volume slider in the Sonos app).
 
