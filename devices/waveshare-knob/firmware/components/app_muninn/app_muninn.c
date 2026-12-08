@@ -61,8 +61,8 @@ static state_t s_state = ST_WIFI;
 static char s_token[96];
 static char s_code[12];
 
-static globe_view_t s_view = {20, -75, 0.8f};   /* what is drawn */
-static globe_view_t s_target = {20, -75, 0.8f}; /* where it is heading */
+static globe_view_t s_view = {20, -75, 0.82f};   /* what is drawn */
+static globe_view_t s_target = {20, -75, 0.82f}; /* where it is heading */
 static globe_pin_t *s_pins;
 static char **s_ids, **s_names;
 static char *s_pin_text;                    /* the pins response; ids and names point into it */

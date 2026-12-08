@@ -28,7 +28,7 @@ extern "C" {
 
 #define GLOBE_W 360
 #define GLOBE_H 360
-#define GLOBE_MIN_ZOOM 0.75f
+#define GLOBE_MIN_ZOOM 0.8f
 #define GLOBE_MAX_ZOOM 16.0f
 
 typedef struct {

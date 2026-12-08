@@ -760,37 +760,71 @@ static void lamps(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float z
     }
 }
 
-/* ---- the brass ring and the axis (rimcv / axiscv) ---- */
+/* ---- the spyglass: a brass ring on the screen's edge, turning with the zoom ---- */
 
-#define TILT_DEG 23.44f
+#define LENS_R   157.0f          /* the glass: the map shows inside this */
+#define RING_OUT 180.0f
+#define RING_TURN_PER_ZOOM 36.0f /* degrees the ring turns per zoom level (about 13 a knob click) */
 
-static void ring_frame(uint16_t *fb, float R)
+#define C_BRASS     HEX(0xb08d57)
+#define C_BRASS_LT  HEX(0xe6cf98)
+#define C_BRASS_DK  HEX(0x6e5128)
+#define C_ENGRAVE   HEX(0x4a3620)
+
+static uint16_t *s_brass;       /* the shaded ring, computed once (PSRAM) */
+
+static void make_brass(void)
 {
-    float op = R < 150 ? 1 : clampf((178 - R) / 28, 0, 1);
-    if (op > 0) {
-        int A = (int)(op * 0.9f * 256);
-        aa_circle(fb, CX, CY, R + 1.5f, 2.2f, C_RIM, A);             /* the heavy inner rule */
-        aa_circle(fb, CX, CY, R + 5, 0.9f, C_RIM, A * 2 / 3);
-        aa_circle(fb, CX, CY, R + 12.5f, 0.9f, C_RIM, A * 2 / 3);
-        aa_circle(fb, CX, CY, R + 20, 0.8f, C_RIM, A / 2);
-        for (int d = 0; d < 360; d += 2) {
-            float a = d * DEG, s = sinf(a), c = cosf(a);
-            bool major = d % 10 == 0;
-            float r1 = R + (major ? 12.5f : 9);
-            aa_line(fb, CX + s * (R + 5), CY - c * (R + 5), CX + s * r1, CY - c * r1, C_RIM, major ? A * 3 / 4 : A / 2, major ? 1.0f : 0.7f);
-            if (major) aa_line(fb, CX + s * (R + 12.5f), CY - c * (R + 12.5f), CX + s * (R + 20), CY - c * (R + 20), C_RIM, A / 3, 0.7f);
+    s_brass = GLOBE_ALLOC(GLOBE_W * GLOBE_H * sizeof(uint16_t));
+    if (!s_brass) return;
+    for (int y = 0; y < GLOBE_H; y++)
+        for (int x = 0; x < GLOBE_W; x++) {
+            float dx = x + 0.5f - CX, dy = y + 0.5f - CY, d = sqrtf(dx * dx + dy * dy);
+            if (d < LENS_R - 1) { s_brass[y * GLOBE_W + x] = 0; continue; }
+            /* a rolled bevel across the band, lit from the upper left */
+            float t = clampf((d - LENS_R) / (RING_OUT - LENS_R), 0, 1);
+            float bevel = sinf(t * (float)M_PI);                        /* 0 at the edges, 1 mid-band */
+            float light = (-dx * 0.62f - dy * 0.78f) / fmaxf(d, 1);      /* -1 .. 1 */
+            float v = 0.35f + 0.45f * bevel + 0.25f * light * (0.4f + bevel);
+            uint16_t c = v >= 0.5f ? mix(C_BRASS, C_BRASS_LT, (int)((v - 0.5f) * 2 * 256)) : mix(C_BRASS_DK, C_BRASS, (int)(v * 2 * 256));
+            if (c == 0) c = 1;
+            s_brass[y * GLOBE_W + x] = c;
         }
-        /* the axis through the poles, leaning with the Earth's tilt */
-        for (int end = 0; end < 2; end++) {
-            float a = (TILT_DEG + end * 180) * DEG, s = sinf(a), c = cosf(a);
-            aa_line(fb, CX + s * (R - 2), CY - c * (R - 2), CX + s * (R + 26), CY - c * (R + 26), C_INK, A, 1.3f);
-            aa_disc(fb, CX + s * (R + 26), CY - c * (R + 26), 3.2f, C_INK, A);
-            aa_disc(fb, CX + s * (R - 1), CY - c * (R - 1), 2.6f, C_INK, A);
-            aa_disc(fb, CX + s * (R - 1), CY - c * (R - 1), 1.5f, C_PAPER, A);
+}
+
+static void spyglass(uint16_t *fb, float zoom)
+{
+    if (!s_brass) make_brass();
+    if (s_brass) {
+        for (int y = 0; y < GLOBE_H; y++) {
+            float dy = y + 0.5f - CY;
+            if (fabsf(dy) < LENS_R - 2) {
+                /* only the two arcs of this row outside the glass */
+                int xi = (int)floorf(sqrtf((LENS_R - 2) * (LENS_R - 2) - dy * dy));
+                uint16_t *row = fb + y * GLOBE_W;
+                const uint16_t *br = s_brass + y * GLOBE_W;
+                for (int x = 0; x < CX - xi; x++) if (br[x]) row[x] = br[x];
+                for (int x = CX + xi; x < GLOBE_W; x++) if (br[x]) row[x] = br[x];
+            } else {
+                for (int x = 0; x < GLOBE_W; x++) if (s_brass[y * GLOBE_W + x]) fb[y * GLOBE_W + x] = s_brass[y * GLOBE_W + x];
+            }
         }
     }
-    /* the bezel: the screen's own round edge, always */
-    aa_circle(fb, CX, CY, 178.5f, 1.2f, C_RIM, 140);
+    /* the rim of the glass: a dark seat and a bright lip */
+    aa_circle(fb, CX, CY, LENS_R - 0.5f, 2.0f, C_ENGRAVE, 230);
+    aa_circle(fb, CX, CY, LENS_R + 2.0f, 1.0f, C_BRASS_LT, 160);
+    aa_circle(fb, CX, CY, 174.5f, 0.9f, C_ENGRAVE, 150);
+    aa_circle(fb, CX, CY, 175.4f, 0.8f, C_BRASS_LT, 110);
+    /* the engraved scale, turning with the zoom: a tick every 2 degrees, long every 10, longest every 30 */
+    float rot = zoom * RING_TURN_PER_ZOOM;
+    for (int d = 0; d < 360; d += 2) {
+        float a = (d + rot) * DEG, sn = sinf(a), cs = cosf(a);
+        float r0 = LENS_R + 4, r1 = LENS_R + (d % 30 == 0 ? 15 : d % 10 == 0 ? 11 : 7);
+        float w = d % 10 == 0 ? 1.2f : 0.8f;
+        aa_line(fb, CX + sn * r0, CY - cs * r0, CX + sn * r1, CY - cs * r1, C_ENGRAVE, d % 10 == 0 ? 220 : 160, w);
+        /* the cut's lit edge, half a pixel over */
+        aa_line(fb, CX + sn * r0 + 0.7f, CY - cs * r0 + 0.5f, CX + sn * r1 + 0.7f, CY - cs * r1 + 0.5f, C_BRASS_LT, 90, 0.6f);
+    }
 }
 
 /* ---- pins: clustered into coins, like the app's (clusterRadius 46) ---- */
@@ -808,7 +842,8 @@ static void pins(uint16_t *fb, const proj_t *p, const globe_scene_t *s, globe_hi
     for (int i = 0; i < s->npins; i++) {
         float x, y;
         if (proj_pt(p, s->pins[i].lat, s->pins[i].lng, &x, &y) < 0) continue;
-        if (x < 0 || y < 0 || x >= GLOBE_W || y >= GLOBE_H) continue;
+        float ex = x - CX, ey = y - CY;
+        if (ex * ex + ey * ey > 152.0f * 152.0f) continue;   /* under the brass */
         if (i == s->selected) { sel_x = x; sel_y = y; }
         cell_t *c = &cells[(int)(y / CELL) * GRID + (int)(x / CELL)];
         if (!c->n) c->first = i;
@@ -946,9 +981,9 @@ void globe_render(uint16_t *fb, const globe_view_t *v, const globe_scene_t *s, g
         if (!s_grain_ready) make_grain();
         grain(fb);
     }
-    ring_frame(fb, p.R);
     pins(fb, &p, s, hits, z);
     sight(fb, z);
+    spyglass(fb, z);
 }
 
 /* ---- the sun ---- */
