@@ -10,7 +10,7 @@ to come back.
 | Muninn | Placeholder; being built in its own thread (globe on the knob, phone as the big screen) | Wi-Fi |
 | Mesh (Meshtastic) | Placeholder; [plan](plans/mesh.md): Heltec V4 or RAK over BLE | BLE |
 | Espresso | Placeholder; [plan](plans/espresso.md): screen for a GaggiMate PID mod in the Lelit PL041 | Wi-Fi |
-| Settings | Works: brightness on the knob, Wi-Fi IP, battery, version, change lock code | - |
+| Settings | Works: brightness, Wi-Fi (scan, join with a knob keyboard, forget), Bluetooth devices (find, remember, forget), screen timers, haptics, lock on/off and code, about | - |
 
 ## Lock
 
@@ -51,7 +51,10 @@ components/knob_app/        Knob OS itself
   launcher.c                  ring, app switching, input dispatch, dim/off when idle
   lock.c                      combination-lock dial at boot
   board.c                     display (ST77916 QSPI), touch (CST816), knob (PCNT), DRV2605, battery ADC
-  wifi.c                      station mode, started the first time an app needs it
+  wifi.c                      station mode (started when needed), scan, forget
+  ble.c                       Bluetooth LE scan + remembered devices (NimBLE)
+  prefs.c                     saved preferences: haptics, screen timers, lock on/off
+  ui.c                        the shared minimal look (knob_ui.h)
 components/app_<name>/      one component per app
 ```
 
