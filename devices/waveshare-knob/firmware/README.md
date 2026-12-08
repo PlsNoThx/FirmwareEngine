@@ -6,10 +6,10 @@ to come back.
 
 | App | Status | Needs |
 |---|---|---|
-| Sonos | Being built (own component, `app_sonos`) | Wi-Fi |
-| Muninn | Placeholder; needs device pairing on the Muninn server | Wi-Fi |
-| Mesh (Meshtastic) | Placeholder; will talk to the Heltec V4 or RAK over BLE | BLE |
-| Espresso | Placeholder; wireless display for a PID board inside the Lelit PL041 | BLE or Wi-Fi |
+| Sonos | Works: volume, play/pause, next/prev, rooms, album art (see components/app_sonos/README.md, in PR 2) | Wi-Fi |
+| Muninn | Placeholder; being built in its own thread (globe on the knob, phone as the big screen) | Wi-Fi |
+| Mesh (Meshtastic) | Placeholder; [plan](plans/mesh.md): Heltec V4 or RAK over BLE | BLE |
+| Espresso | Placeholder; [plan](plans/espresso.md): screen for a GaggiMate PID mod in the Lelit PL041 | Wi-Fi |
 | Settings | Works: brightness on the knob, Wi-Fi IP, battery, version | - |
 
 ## Build and flash
@@ -58,6 +58,9 @@ The rules an app follows:
 - `input(in)` gets the knob (`KNOB_IN_ROTATE`, `delta` in clicks, + is clockwise) and touch
   gestures (tap, long press, swipes). Return `true` if used. An unused swipe down or long press
   goes home.
+- Set `KNOB_NEEDS_DRAG` to get continuous panning instead of swipes: `KNOB_IN_DRAG` with
+  `phase` start/move/end and `dx`/`dy` since the last event (moves are merged if the app falls
+  behind). Swipe down no longer goes home for that app; long press still does.
 - `enter`, `input` and `leave` run in the LVGL task with the lock held. From your own task, wrap
   LVGL calls in `knob_lvgl_lock(0)` / `knob_lvgl_unlock()`.
 - Settings go in NVS under the app's `id` as namespace.

@@ -29,17 +29,30 @@ typedef enum {
     KNOB_IN_SWIPE_RIGHT,
     KNOB_IN_SWIPE_UP,
     KNOB_IN_SWIPE_DOWN,   /* unhandled = go home */
+    KNOB_IN_DRAG,         /* only for apps with KNOB_NEEDS_DRAG; replaces swipes */
 } knob_input_kind_t;
+
+typedef enum {
+    KNOB_DRAG_START,      /* finger moved past the tap slop; dx, dy = movement so far */
+    KNOB_DRAG_MOVE,       /* dx, dy = movement since the previous drag event */
+    KNOB_DRAG_END,        /* finger lifted; dx, dy = last movement (often 0) */
+} knob_drag_phase_t;
 
 typedef struct {
     knob_input_kind_t kind;
     int16_t delta;        /* KNOB_IN_ROTATE only */
-    int16_t x, y;         /* touch events: where the touch started, 0..359 */
+    int16_t x, y;         /* touch events: where the touch started, 0..359;
+                             KNOB_IN_DRAG: where the finger is now */
+    knob_drag_phase_t phase;  /* KNOB_IN_DRAG only */
+    int16_t dx, dy;           /* KNOB_IN_DRAG only */
 } knob_input_t;
 
 /* What an app needs switched on while it is in front. */
 #define KNOB_NEEDS_WIFI (1u << 0)
 #define KNOB_NEEDS_BLE  (1u << 1)
+/* Touch movement arrives as KNOB_IN_DRAG start/move/end instead of swipes
+ * (so swipe-down doesn't go home; long press still does). */
+#define KNOB_NEEDS_DRAG (1u << 2)
 
 typedef struct knob_app {
     const char *id;           /* short, stable, lowercase: "sonos"; also its NVS namespace by convention */

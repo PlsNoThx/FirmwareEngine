@@ -227,6 +227,7 @@ static lv_display_t *display_init(void)
 static struct {
     bool down;
     bool long_fired;
+    bool dragging;
     int16_t x0, y0, x, y;
     int64_t t0_ms;
 } s_tp;
@@ -256,14 +257,28 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
         if (!s_tp.down) {
             s_tp.down = true;
             s_tp.long_fired = false;
+            s_tp.dragging = false;
             s_tp.x0 = x;
             s_tp.y0 = y;
             s_tp.t0_ms = now;
         }
+        int mdx = x - s_tp.x, mdy = y - s_tp.y;   /* since last read */
         s_tp.x = x;
         s_tp.y = y;
         int dx = x - s_tp.x0, dy = y - s_tp.y0;
-        if (!s_tp.long_fired && now - s_tp.t0_ms >= LONG_PRESS_MS &&
+        if (!s_tp.long_fired && knob_launcher_wants_drag()) {
+            if (!s_tp.dragging && dx * dx + dy * dy > TAP_SLOP_PX * TAP_SLOP_PX) {
+                s_tp.dragging = true;
+                knob_input_t in = {.kind = KNOB_IN_DRAG, .phase = KNOB_DRAG_START,
+                                   .x = x, .y = y, .dx = dx, .dy = dy};
+                knob_input_push(&in);
+            } else if (s_tp.dragging && (mdx || mdy)) {
+                knob_input_t in = {.kind = KNOB_IN_DRAG, .phase = KNOB_DRAG_MOVE,
+                                   .x = x, .y = y, .dx = mdx, .dy = mdy};
+                knob_input_push(&in);
+            }
+        }
+        if (!s_tp.long_fired && !s_tp.dragging && now - s_tp.t0_ms >= LONG_PRESS_MS &&
             dx * dx + dy * dy <= TAP_SLOP_PX * TAP_SLOP_PX) {
             s_tp.long_fired = true;
             knob_input_t in = {.kind = KNOB_IN_LONG_PRESS, .x = s_tp.x0, .y = s_tp.y0};
@@ -277,6 +292,12 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
     data->state = LV_INDEV_STATE_RELEASED;
     if (!s_tp.down) return;
     s_tp.down = false;
+    if (s_tp.dragging) {
+        s_tp.dragging = false;
+        knob_input_t in = {.kind = KNOB_IN_DRAG, .phase = KNOB_DRAG_END, .x = s_tp.x, .y = s_tp.y};
+        knob_input_push(&in);
+        return;
+    }
     if (s_tp.long_fired) return;
 
     int dx = s_tp.x - s_tp.x0, dy = s_tp.y - s_tp.y0;

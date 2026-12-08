@@ -44,8 +44,24 @@ static bool s_dimmed, s_off;
 static knob_input_t s_q[INPUT_QLEN];
 static uint8_t s_qh, s_qt;
 
+bool knob_launcher_wants_drag(void)
+{
+    return s_current && (s_current->needs & KNOB_NEEDS_DRAG);
+}
+
 void knob_input_push(const knob_input_t *in)
 {
+    /* Coalesce drag moves that haven't been dispatched yet. */
+    if (in->kind == KNOB_IN_DRAG && in->phase == KNOB_DRAG_MOVE && s_qt != s_qh) {
+        knob_input_t *last = &s_q[(s_qh + INPUT_QLEN - 1) % INPUT_QLEN];
+        if (last->kind == KNOB_IN_DRAG && last->phase == KNOB_DRAG_MOVE) {
+            last->dx += in->dx;
+            last->dy += in->dy;
+            last->x = in->x;
+            last->y = in->y;
+            return;
+        }
+    }
     uint8_t next = (s_qh + 1) % INPUT_QLEN;
     if (next == s_qt) return;   /* full: drop */
     s_q[s_qh] = *in;
