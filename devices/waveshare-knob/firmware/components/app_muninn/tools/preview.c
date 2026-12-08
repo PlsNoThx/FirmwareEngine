@@ -44,6 +44,11 @@ int main(int argc, char **argv)
     FILE *rf = fopen(argc > 2 ? argv[2] : "data/relief.bin", "rb");
     if (rf && fread(relief, 1, sizeof relief, rf) == sizeof relief) globe_set_relief(relief);
     if (rf) fclose(rf);
+    /* clouds: a raw 512 x 256 mask, if one is given (tools/cloud_mask.py makes one from /api/clouds) */
+    static uint8_t clouds[512 * 256];
+    FILE *cf = argc > 3 ? fopen(argv[3], "rb") : NULL;
+    if (cf && fread(clouds, 1, sizeof clouds, cf) == sizeof clouds) globe_set_clouds(clouds, 512, 256);
+    if (cf) fclose(cf);
     globe_scene_t s = {pins, n, 5, true, 0, 0, false};
     globe_subsolar(1765204320 /* 2025-12-08 14:32 UTC */, &s.sun_lat, &s.sun_lng);
     struct { const char *name; globe_view_t v; } views[] = {

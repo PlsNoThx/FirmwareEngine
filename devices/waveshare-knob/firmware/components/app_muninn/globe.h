@@ -91,6 +91,19 @@ typedef struct {
     bool draft;              /* while moving: skip relief and paper grain */
 } globe_scene_t;
 
+/* Today's clouds: an 8-bit mask over latitude/longitude (w x h, row 0 at 90 N), built from
+   Muninn's /api/clouds snapshot by globe_cloud_mask(). Until set, no clouds. */
+void globe_set_clouds(const uint8_t *mask, int w, int h);
+/* The phone's mask from one RGB888 pixel of NASA's true-colour snapshot (bright, unsaturated = cloud). */
+static inline uint8_t globe_cloud_mask(uint8_t r, uint8_t g, uint8_t b)
+{
+    float L = 0.3f * r + 0.55f * g + 0.15f * b;
+    int mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    float a = (L > 130 ? (L - 130) / 90 : 0) * (mx - mn < 70 ? 1 - (mx - mn) / 70.0f : 0);
+    float v = a * 250;
+    return (uint8_t)(v > 255 ? 255 : v);
+}
+
 /* The relief texture (data/relief.bin, 2048 x 1024 cells at 4 bits). Until set, no relief. */
 void globe_set_relief(const uint8_t *relief);
 

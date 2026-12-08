@@ -38,6 +38,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "cJSON.h"
+#include "jpeg_decoder.h"
 #include "nvs.h"
 
 #include "globe.h"
@@ -363,6 +364,48 @@ static int load_pins(void)
     return 200;
 }
 
+/* ---------------------------------------------------------------- clouds */
+
+/* Today's clouds, once per boot: Muninn's /api/clouds snapshot (NASA VIIRS, 1024 x 512 JPEG),
+   decoded at half size and turned into the phone's cloud mask. */
+static bool s_clouds_done;
+
+static void load_clouds(void)
+{
+    if (s_clouds_done) return;
+    body_t b = {0};
+    if (http("/api/clouds", HTTP_METHOD_GET, NULL, &b) != 200 || b.len < 1000) { free(b.buf); return; }
+    const int W = 512, H = 256;
+    uint8_t *rgb = heap_caps_malloc(W * H * 3, MALLOC_CAP_SPIRAM);
+    uint8_t *mask = heap_caps_malloc(W * H, MALLOC_CAP_SPIRAM);
+    if (rgb && mask) {
+        esp_jpeg_image_cfg_t cfg = {
+            .indata = (uint8_t *)b.buf,
+            .indata_size = b.len,
+            .outbuf = rgb,
+            .outbuf_size = W * H * 3,
+            .out_format = JPEG_IMAGE_FORMAT_RGB888,
+            .out_scale = JPEG_IMAGE_SCALE_1_2,
+        };
+        esp_jpeg_image_output_t out;
+        if (esp_jpeg_decode(&cfg, &out) == ESP_OK && out.width == W && out.height == H) {
+            for (int i = 0; i < W * H; i++) mask[i] = globe_cloud_mask(rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2]);
+            lock();
+            globe_set_clouds(mask, W, H);
+            unlock();
+            mask = NULL;   /* the globe keeps it */
+            s_clouds_done = true;
+            ESP_LOGI(TAG, "clouds loaded");
+            kick_render();
+        } else {
+            ESP_LOGW(TAG, "clouds: could not decode the snapshot");
+        }
+    }
+    free(rgb);
+    free(mask);
+    free(b.buf);
+}
+
 /* ---------------------------------------------------------------- the stream */
 
 static void on_event(const char *ev, const char *data)
@@ -483,6 +526,7 @@ static void net_task(void *arg)
             continue;
         }
         set_state(ST_GLOBE);
+        load_clouds();
         st = stream();
         if (st == 401) { token_save(NULL); continue; }
         if (st == 200) backoff = 1;

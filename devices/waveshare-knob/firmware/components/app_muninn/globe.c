@@ -52,6 +52,8 @@
 #define C_NIGHT     HEX(0x2c2a40)   /* mn-night */
 #define C_LIMB      HEX(0x584222)   /* .orb gradient */
 #define C_LAMP      HEX(0xffd27a)
+#define C_CLOUD     HEX(0xfdfbf4)
+#define C_CLOUDSHADOW HEX(0x4a3f2e)
 #define C_RIM       HEX(0x7a5a33)   /* the ring frame */
 #define C_INK       HEX(0x3a2f1e)
 #define C_FAV       HEX(0xa8481c)
@@ -568,6 +570,25 @@ static void ink(uint16_t *fb, const ctx_t *cx, const globe_layer_t *L, uint16_t 
 static const uint8_t *s_relief;
 void globe_set_relief(const uint8_t *relief) { s_relief = relief; }
 
+static const uint8_t *s_clouds;
+static int s_cw, s_ch;
+void globe_set_clouds(const uint8_t *mask, int w, int h) { s_clouds = mask; s_cw = w; s_ch = h; }
+
+/* bilinear cloud cover at a mask position (u across, v down, in cells), 0..255 */
+static inline float cloud_at(float u, float v)
+{
+    int x0 = (int)floorf(u), y0 = (int)floorf(v);
+    float tx = u - x0, ty = v - y0;
+    int x1 = x0 + 1, y1 = y0 + 1;
+    x0 = ((x0 % s_cw) + s_cw) % s_cw; x1 = ((x1 % s_cw) + s_cw) % s_cw;
+    if (y0 < 0) y0 = 0;
+    if (y1 < 0) y1 = 0;
+    if (y0 >= s_ch) y0 = s_ch - 1;
+    if (y1 >= s_ch) y1 = s_ch - 1;
+    const uint8_t *r0 = s_clouds + y0 * s_cw, *r1 = s_clouds + y1 * s_cw;
+    return (r0[x0] * (1 - tx) + r0[x1] * tx) * (1 - ty) + (r1[x0] * (1 - tx) + r1[x1] * tx) * ty;
+}
+
 static inline int relief_at(int x, int y)
 {
     x &= 2047;
@@ -618,6 +639,14 @@ static void surface(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float
     float night_fade = s->night ? zi(zoom, 5, 1, 7.5f, 0) : 0;
     float rel = (s_relief && !s->draft) ? zi(zoom, 2, 1.0f, 8, 0.55f) * zi(zoom, 7, 1, 9.5f, 0) : 0;
     bool limb = R < 600;
+    /* clouds: 0.8 to zoom 4.6, gone by 6 (cloudOpacity); the shadow is the deck shifted a few pixels from the light */
+    float cloud_op = s_clouds ? (zoom <= 4.6f ? 0.8f : zi(zoom, 4.6f, 0.8f, 6, 0)) : 0;
+    float sh_du = 0, sh_dv = 0;
+    if (cloud_op > 0) {
+        float cells_per_rad_u = s_cw / (2 * (float)M_PI), cells_per_rad_v = s_ch / (float)M_PI;
+        sh_du = -4.0f / R * cells_per_rad_u;   /* the shadow falls down-right: sample up-left */
+        sh_dv = -4.0f / R * cells_per_rad_v;
+    }
     float sx = 0, sy = 0, sz = 0;
     if (night_fade > 0) to_view(p, s->sun_lat, s->sun_lng, &sx, &sy, &sz);
     /* basis of the view frame in world coordinates (for lat/lng per pixel) */
@@ -639,9 +668,13 @@ static void surface(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float
             if (z2 <= 0) continue;
             float Z = sqrtf(z2);
             uint16_t c = row[x];
-            if (rel > 0) {
+            float lat = 0, lng = 0;
+            if (rel > 0 || cloud_op > 0) {
                 float wx = X * ex + Yn * nx + Z * ux, wy = X * ey + Yn * ny + Z * uy, wz = Yn * nz + Z * uz;
-                float lat = fast_atan2f(wz, sqrtf(wx * wx + wy * wy)), lng = fast_atan2f(wy, wx);
+                lat = fast_atan2f(wz, sqrtf(wx * wx + wy * wy));
+                lng = fast_atan2f(wy, wx);
+            }
+            if (rel > 0) {
                 float fx = (lng * (1 / (2 * (float)M_PI)) + 0.5f) * 2048 - 0.5f, fy = (0.5f - lat * (1 / (float)M_PI)) * 1024 - 0.5f;
                 int ix = (int)floorf(fx), iy = (int)floorf(fy);
                 float tx = fx - ix, ty = fy - iy;
@@ -649,6 +682,15 @@ static void surface(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float
                         + (relief_at(ix, iy + 1) * (1 - tx) + relief_at(ix + 1, iy + 1) * tx) * ty;
                 if (v > 0.05f) c = mix(c, C_HILITE, (int)(v * hl_a));
                 else if (v < -0.05f) c = mix(c, C_SHADOW, (int)(-v * sh_a));
+            }
+            if (cloud_op > 0) {
+                float u = (lng * (1 / (2 * (float)M_PI)) + 0.5f) * s_cw - 0.5f, v = (0.5f - lat * (1 / (float)M_PI)) * s_ch - 0.5f;
+                float cov = cloud_at(u, v);
+                if (!s->draft) {
+                    float sh = cloud_at(u + sh_du, v + sh_dv);
+                    if (sh > cov) c = mix(c, C_CLOUDSHADOW, (int)((sh - cov) * cloud_op * 0.55f));
+                }
+                if (cov > 2) c = mix(c, C_CLOUD, (int)(cov * cloud_op));
             }
             if (night_fade > 0) {
                 float alt = X * sx + Yn * sy + Z * sz;
