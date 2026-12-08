@@ -1,6 +1,7 @@
 /*
  * app_settings - device status and brightness.
  * Turn the knob to change brightness; the arc shows it.
+ * Tap to set a new combination for the boot lock.
  */
 #include <stdio.h>
 #include "esp_app_desc.h"
@@ -38,11 +39,12 @@ static void enter(lv_obj_t *root)
     s_arc = lv_arc_create(root);
     lv_obj_set_size(s_arc, 330, 330);
     lv_obj_center(s_arc);
-    lv_arc_set_rotation(s_arc, 135);
+    lv_arc_set_rotation(s_arc, 315);   /* gap at the top, where the title sits */
     lv_arc_set_bg_angles(s_arc, 0, 270);
     lv_arc_set_range(s_arc, 5, 100);
     lv_obj_remove_flag(s_arc, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_arc_width(s_arc, 10, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(s_arc, lv_color_hex(0x262626), LV_PART_MAIN);
     lv_obj_set_style_arc_width(s_arc, 10, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(s_arc, lv_color_hex(0xF5D76E), LV_PART_INDICATOR);
     lv_obj_set_style_opa(s_arc, LV_OPA_TRANSP, LV_PART_KNOB);
@@ -63,6 +65,12 @@ static void enter(lv_obj_t *root)
     lv_obj_set_style_text_align(s_info, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(s_info, LV_ALIGN_CENTER, 0, 50);
 
+    lv_obj_t *tip = lv_label_create(root);
+    lv_label_set_text(tip, LV_SYMBOL_EYE_CLOSE " tap: change lock code");
+    lv_obj_set_style_text_font(tip, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(tip, lv_color_hex(0x707070), 0);
+    lv_obj_align(tip, LV_ALIGN_CENTER, 0, 112);
+
     knob_wifi_wait_connected(0);   /* so the IP shows up here */
     show_brightness();
     refresh_info(NULL);
@@ -71,6 +79,11 @@ static void enter(lv_obj_t *root)
 
 static bool input(const knob_input_t *in)
 {
+    if (in->kind == KNOB_IN_TAP) {
+        knob_haptic_click();
+        knob_lock_change_combination();
+        return true;
+    }
     if (in->kind != KNOB_IN_ROTATE) return false;
     int b = knob_display_get_brightness() + in->delta * 5;
     if (b < 5) b = 5;

@@ -36,6 +36,10 @@ uint8_t knob_display_get_brightness(void);
 /* Call on any user activity you handle yourself; the launcher already does it for knob/touch. */
 void knob_activity(void);
 
+/* ---- Lock ---- */
+/* Show the dial to set a new boot combination (entered twice). Long press cancels. */
+void knob_lock_change_combination(void);
+
 /* ---- Battery ---- */
 float knob_battery_volts(void);
 
