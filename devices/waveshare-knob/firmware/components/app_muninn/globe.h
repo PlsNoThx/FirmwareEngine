@@ -2,10 +2,15 @@
  * globe.h - the knob's own globe: an orthographic Earth drawn into an RGB565
  * framebuffer, in Muninn's chart colours.
  *
+ * It follows the phone's globe layer by layer (beta.js): paper and a brass
+ * ring, an engraved sea, country tints with coast ink and sketched borders
+ * (Muninn's own world.geo.json), relief from the same Terrarium elevation
+ * tiles, the ruled graticule, banded night with city lamps, the limb tone,
+ * paper grain, coins and the sight. Past zoom 6.5 the tints fade and Natural
+ * Earth 1:50m land carries on.
+ *
  * Plain C with no LVGL or ESP-IDF calls, so it also builds on a desktop for
- * previews (tools/preview.c). Land and lakes are Natural Earth (public
- * domain), baked into world_data.c by tools/bake_world.py; 1:110m for the whole
- * planet, 1:50m from zoom 2.5. The pins are Muninn's own open-data points
+ * previews (tools/preview.c). The pins are Muninn's own open-data points
  * (place_display), never Google coordinates.
  *
  * Zoom follows MapLibre's numbers (a 512 px world at zoom 0), so the knob
@@ -14,6 +19,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -22,7 +28,7 @@ extern "C" {
 
 #define GLOBE_W 360
 #define GLOBE_H 360
-#define GLOBE_MIN_ZOOM 0.9f
+#define GLOBE_MIN_ZOOM 0.75f
 #define GLOBE_MAX_ZOOM 16.0f
 
 typedef struct {
@@ -31,14 +37,25 @@ typedef struct {
     const uint32_t *polys;   /* polygon j is rings[polys[j] .. polys[j+1]): outer ring, then holes */
     const int16_t *bbox;     /* per polygon: lat min, lat max, lng min, lng max (same steps) */
     uint32_t npolys;
+    const uint8_t *tint;     /* countries only: per polygon tint class (the phone's `t`), else NULL */
+    const uint8_t *border;   /* countries only: bit per point, set when the edge to the next point is a border, else NULL */
 } globe_layer_t;
+
+typedef struct {
+    const uint8_t *bits;     /* 8-bit coverage, glyph after glyph, each w x h */
+    const uint16_t *off;     /* where each glyph starts in bits */
+    const uint8_t *w;        /* glyph widths */
+    uint8_t h, ascent;
+} globe_font_t;             /* the digits 0-9, + and k */
+
+extern const globe_font_t globe_font_small, globe_font_large;
 
 typedef struct {
     const int16_t *pts;      /* lat, lng, size (1..3) */
     uint32_t n;
 } globe_cities_t;
 
-extern const globe_layer_t globe_land110, globe_land50, globe_lakes110, globe_lakes50;
+extern const globe_layer_t globe_countries, globe_land110, globe_land50, globe_lakes110, globe_lakes50;
 extern const globe_cities_t globe_cities;
 
 typedef struct {
@@ -71,7 +88,11 @@ typedef struct {
     int selected;            /* pin index to ring, or -1 */
     bool night;              /* shade the night side and light the cities */
     float sun_lat, sun_lng;  /* subsolar point, from globe_subsolar() */
+    bool draft;              /* while moving: skip relief and paper grain */
 } globe_scene_t;
+
+/* The relief texture (data/relief.bin, 2048 x 1024 cells at 4 bits). Until set, no relief. */
+void globe_set_relief(const uint8_t *relief);
 
 /* Globe radius in pixels at a zoom. */
 float globe_radius(float zoom);

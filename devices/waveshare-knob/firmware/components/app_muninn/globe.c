@@ -1,13 +1,18 @@
 /*
  * globe.c - see globe.h.
  *
- * One frame: space, the sea disk, land (scanline-filled polygons, even-odd so
- * lakes and holes cut out), lakes, coast ink, the graticule, the night side
- * and city lights, the limb, then pins clustered into coins, and the sight.
+ * A frame, in the phone's layer order (beta.js), each with the phone's own
+ * colours and opacities:
+ *   paper, the sea disk with its engraved scallops, the soft coastal band,
+ *   land (country tints to zoom 6.5, plain land after), lakes, then one pass
+ *   per pixel for relief, banded night and the limb tone (and paper grain),
+ *   the graticule and its named lines, coast ink and sketched borders, city
+ *   lamps, the brass ring and axis, coins and pins, the sight.
  *
- * Speed: every vertex's sin/cos is computed once into a table (about 1 MB in
- * PSRAM for both layers), so a frame is multiplies only; polygons outside the
- * visible cap are skipped by their bounding box.
+ * Speed: every vertex's sin/cos is computed once into a table, polygons
+ * outside the visible cap are skipped by their bounding box, and while the
+ * globe is moving (scene.draft) the relief and grain wait for the frame
+ * where it stops.
  */
 #include "globe.h"
 
@@ -27,30 +32,53 @@
 #define CX (GLOBE_W / 2)
 #define CY (GLOBE_H / 2)
 
-/* ---- colours (Muninn's day chart, beta.js INK) ---- */
+/* ---- colours, from beta.js / beta.css ---- */
 #define RGB(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
-#define C_SPACE   RGB(0x0e, 0x10, 0x14)
-#define C_HALO    RGB(0x2a, 0x34, 0x3c)
-#define C_SEA     RGB(0xdf, 0xe9, 0xe7)
-#define C_LAND    RGB(0xed, 0xe3, 0xc8)
-#define C_COAST   RGB(0x8a, 0x75, 0x50)
-#define C_GRAT    RGB(0xa9, 0xbd, 0xb9)
-#define C_EQUATOR RGB(0x8f, 0xa6, 0xa2)
-#define C_INK     RGB(0x3a, 0x2f, 0x1e)
-#define C_NIGHT   RGB(0x14, 0x18, 0x22)
-#define C_LIGHT   RGB(0xff, 0xd2, 0x7a)
-#define C_FAV     RGB(0xa8, 0x48, 0x1c)
-#define C_WTG     RGB(0x46, 0x70, 0x7d)
-#define C_BRONZE  RGB(0x8a, 0x6a, 0x3e)
-#define C_PINRIM  RGB(0x5e, 0x40, 0x1f)
-#define C_CREAM   RGB(0xf7, 0xf0, 0xdc)
-#define C_SELECT  RGB(0xb9, 0x5c, 0x2c)
+#define HEX(h) RGB(((h) >> 16) & 255, ((h) >> 8) & 255, (h) & 255)
+#define C_PAPER     HEX(0xefe6cf)   /* body background */
+#define C_SEA       HEX(0xdfe9e7)   /* INK.water */
+#define C_WAVE_DK   HEX(0xaec8c6)   /* mn-pat-water strokes */
+#define C_WAVE_LT   HEX(0xf2f7f5)
+#define C_LAND      HEX(0xede3c8)   /* INK.bg */
+#define C_COASTBAND HEX(0x8e9a96)   /* mn-coast-band */
+#define C_COASTINK  HEX(0x6b5335)   /* mn-coast-ink */
+#define C_WATEREDGE HEX(0x8a7550)   /* INK.waterEdge, the basemap's coast */
+#define C_BORDER    HEX(0x8a6540)   /* INK.boundary */
+#define C_SKETCH    HEX(0xa5825a)   /* the boundary's sketched twin */
+#define C_GRID      HEX(0x6e5a3a)   /* mn-grid */
+#define C_GRIDNAMED HEX(0x5c482a)
+#define C_HILITE    HEX(0xfbf5e4)   /* hillshade highlight */
+#define C_SHADOW    HEX(0x8b7148)   /* hillshade shadow */
+#define C_NIGHT     HEX(0x2c2a40)   /* mn-night */
+#define C_LIMB      HEX(0x584222)   /* .orb gradient */
+#define C_LAMP      HEX(0xffd27a)
+#define C_RIM       HEX(0x7a5a33)   /* the ring frame */
+#define C_INK       HEX(0x3a2f1e)
+#define C_FAV       HEX(0xa8481c)
+#define C_WTG       HEX(0x46707d)
+#define C_BRONZE    HEX(0x8a6a3e)
+#define C_PINRIM    HEX(0x5e401f)
+#define C_COINTEXT  HEX(0xfdf6e6)
+#define C_SELECT    HEX(0xb95c2c)
 
-static inline uint16_t mix(uint16_t a, uint16_t b, int t /* 0..32 */)
+static const uint32_t TINTS[5] = {0xdde3c3, 0xeed9c4, 0xece2ba, 0xd9dfc9, 0xe6dfc6};
+
+static inline uint16_t mix(uint16_t a, uint16_t b, int t /* 0..256 */)
 {
+    if (t <= 0) return a;
+    if (t >= 256) return b;
     int ar = a >> 11, ag = (a >> 5) & 63, ab = a & 31;
     int br = b >> 11, bg = (b >> 5) & 63, bb = b & 31;
-    return (uint16_t)(((ar + ((br - ar) * t >> 5)) << 11) | ((ag + ((bg - ag) * t >> 5)) << 5) | (ab + ((bb - ab) * t >> 5)));
+    return (uint16_t)(((ar + ((br - ar) * t >> 8)) << 11) | ((ag + ((bg - ag) * t >> 8)) << 5) | (ab + ((bb - ab) * t >> 8)));
+}
+
+static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+/* linear interpolation over zoom stops, like a MapLibre "interpolate" */
+static float zi(float z, float z0, float v0, float z1, float v1)
+{
+    if (z <= z0) return v0;
+    if (z >= z1) return v1;
+    return v0 + (v1 - v0) * (z - z0) / (z1 - z0);
 }
 
 float globe_radius(float zoom)
@@ -58,12 +86,26 @@ float globe_radius(float zoom)
     return 512.0f * powf(2.0f, zoom) / (2.0f * (float)M_PI);
 }
 
+/* ---- fast trig for the per-pixel pass ---- */
+
+static inline float fast_atan2f(float y, float x)
+{
+    float ax = fabsf(x), ay = fabsf(y);
+    float mx = ax > ay ? ax : ay, mn = ax > ay ? ay : ax;
+    if (mx == 0) return 0;
+    float a = mn / mx, s = a * a;
+    float r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * a + a;
+    if (ay > ax) r = 1.57079637f - r;
+    if (x < 0) r = 3.14159274f - r;
+    return y < 0 ? -r : r;
+}
+
 /* ---- projection ---- */
 
 typedef struct {
     float R, sp0, cp0, sl0, cl0;
     double lat0, lng0;
-    float cap_deg;           /* visible cap around the centre, degrees */
+    float cap_deg;
 } proj_t;
 
 static void proj_init(proj_t *p, const globe_view_t *v)
@@ -75,11 +117,10 @@ static void proj_init(proj_t *p, const globe_view_t *v)
     p->cp0 = cosf((float)v->lat * DEG);
     p->sl0 = sinf((float)v->lng * DEG);
     p->cl0 = cosf((float)v->lng * DEG);
-    float reach = 260.0f / p->R;   /* half diagonal of the screen, plus a little */
+    float reach = 260.0f / p->R;
     p->cap_deg = reach >= 1.0f ? 90.0f : asinf(reach) / DEG + 1.0f;
 }
 
-/* From precomputed sin/cos. Returns cos(c): < 0 means the far side (then x, y are put on the limb). */
 static inline float proj_tab(const proj_t *p, float sp, float cp, float sl, float cl, float *x, float *y)
 {
     float cdl = cl * p->cl0 + sl * p->sl0;
@@ -96,13 +137,11 @@ static inline float proj_tab(const proj_t *p, float sp, float cp, float sl, floa
     return cosc;
 }
 
-/* Precise, for pins and lines (double: few points, deep zoom). */
 static float proj_pt(const proj_t *p, double lat, double lng, float *x, float *y)
 {
     double la = lat * (M_PI / 180), dl = (lng - p->lng0) * (M_PI / 180), la0 = p->lat0 * (M_PI / 180);
     double cp = cos(la), sdl = sin(dl), hs = sin(dl / 2);
     double px = p->R * cp * sdl;
-    /* sin(la - la0) + sin(la0) cos(la) (1 - cos dl), without the cancellation of the textbook form */
     double py = p->R * (sin(la - la0) + sin(la0) * cp * 2 * hs * hs);
     double cosc = sin(la0) * sin(la) + cos(la0) * cp * cos(dl);
     *x = (float)(CX + px);
@@ -114,15 +153,16 @@ static float proj_pt(const proj_t *p, double lat, double lng, float *x, float *y
 
 typedef struct { float sp, cp, sl, cl; } trig_t;
 typedef struct { const globe_layer_t *layer; trig_t *t; } table_t;
-static table_t s_tab[4];
+#define NTAB 6
+static table_t s_tab[NTAB];
 static uint32_t s_max_poly_pts;
 
 static trig_t *table_for(const globe_layer_t *L)
 {
-    for (int i = 0; i < 4; i++) if (s_tab[i].layer == L) return s_tab[i].t;
+    for (int i = 0; i < NTAB; i++) if (s_tab[i].layer == L) return s_tab[i].t;
     int slot = 0;
-    while (slot < 4 && s_tab[slot].layer) slot++;
-    if (slot == 4) return NULL;
+    while (slot < NTAB && s_tab[slot].layer) slot++;
+    if (slot == NTAB) return NULL;
     uint32_t n = L->rings[L->polys[L->npolys]];
     trig_t *t = GLOBE_ALLOC(n * sizeof(trig_t));
     if (!t) return NULL;
@@ -161,16 +201,18 @@ static bool poly_visible(const proj_t *p, const globe_layer_t *L, uint32_t j)
 typedef struct { int16_t y0, y1; float x, dxdy; } edge_t;
 static edge_t *s_edges;
 static float *s_px, *s_py;
+static uint8_t *s_front;
 static uint32_t s_cap;
 
 static bool scratch(uint32_t n)
 {
     if (n <= s_cap) return true;
-    free(s_edges); free(s_px); free(s_py);
+    free(s_edges); free(s_px); free(s_py); free(s_front);
     s_edges = GLOBE_ALLOC(n * sizeof(edge_t));
     s_px = GLOBE_ALLOC(n * sizeof(float));
     s_py = GLOBE_ALLOC(n * sizeof(float));
-    s_cap = (s_edges && s_px && s_py) ? n : 0;
+    s_front = GLOBE_ALLOC(n);
+    s_cap = (s_edges && s_px && s_py && s_front) ? n : 0;
     return s_cap != 0;
 }
 
@@ -179,24 +221,29 @@ static int edge_cmp(const void *a, const void *b)
     return ((const edge_t *)a)->y0 - ((const edge_t *)b)->y0;
 }
 
-static void fill_poly(uint16_t *fb, const proj_t *p, const globe_layer_t *L, const trig_t *T, uint32_t j, uint16_t color)
+/* Project polygon j into s_px/s_py/s_front. False if nothing of it can show. */
+static bool project_poly(const proj_t *p, const globe_layer_t *L, const trig_t *T, uint32_t j)
 {
-    uint32_t r0 = L->polys[j], r1 = L->polys[j + 1];
-    uint32_t a = L->rings[r0], b = L->rings[r1];
-    if (!scratch(b - a)) return;
+    uint32_t a = L->rings[L->polys[j]], b = L->rings[L->polys[j + 1]];
     float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
-    bool any_front = false;
+    bool any = false;
     for (uint32_t i = a; i < b; i++) {
         float x, y;
-        if (proj_tab(p, T[i].sp, T[i].cp, T[i].sl, T[i].cl, &x, &y) >= 0) any_front = true;
-        s_px[i - a] = x; s_py[i - a] = y;
+        bool f = proj_tab(p, T[i].sp, T[i].cp, T[i].sl, T[i].cl, &x, &y) >= 0;
+        any |= f;
+        s_px[i - a] = x; s_py[i - a] = y; s_front[i - a] = f;
         if (x < minx) minx = x;
         if (x > maxx) maxx = x;
         if (y < miny) miny = y;
         if (y > maxy) maxy = y;
     }
-    if (!any_front || maxx < 0 || minx >= GLOBE_W || maxy < 0 || miny >= GLOBE_H) return;
+    return any && maxx >= -8 && minx < GLOBE_W + 8 && maxy >= -8 && miny < GLOBE_H + 8;
+}
 
+/* Fill the projected polygon j (s_px/s_py must hold it). Clobbers s_px/s_py. */
+static void fill_projected(uint16_t *fb, const globe_layer_t *L, uint32_t j, uint16_t color, int alpha)
+{
+    uint32_t r0 = L->polys[j], r1 = L->polys[j + 1], a = L->rings[r0];
     int ne = 0;
     for (uint32_t r = r0; r < r1; r++) {
         uint32_t s = L->rings[r] - a, e = L->rings[r + 1] - a;
@@ -205,7 +252,6 @@ static void fill_poly(uint16_t *fb, const proj_t *p, const globe_layer_t *L, con
             float x0 = s_px[i], y0 = s_py[i], x1 = s_px[k], y1 = s_py[k];
             if (y0 == y1) continue;
             if (y0 > y1) { float t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
-            /* scanline centres y + 0.5 in [y0, y1) */
             float fy0 = ceilf(y0 - 0.5f), fy1 = ceilf(y1 - 0.5f) - 1;
             if (fy1 < 0 || fy0 >= GLOBE_H || fy1 < fy0) continue;
             float dxdy = (x1 - x0) / (y1 - y0);
@@ -219,8 +265,6 @@ static void fill_poly(uint16_t *fb, const proj_t *p, const globe_layer_t *L, con
     }
     if (ne < 2) return;
     qsort(s_edges, ne, sizeof(edge_t), edge_cmp);
-
-    /* active edges: indices kept in s_px (reused as scratch), crossings in s_py */
     int *act = (int *)s_px;
     int nact = 0, next = 0;
     for (int y = s_edges[0].y0; y < GLOBE_H && (next < ne || nact); y++) {
@@ -234,7 +278,6 @@ static void fill_poly(uint16_t *fb, const proj_t *p, const globe_layer_t *L, con
             E->x += E->dxdy;
             i++;
         }
-        /* insertion sort: few crossings per row */
         for (int i = 1; i < nx; i++) {
             float v = s_py[i]; int k = i - 1;
             while (k >= 0 && s_py[k] > v) { s_py[k + 1] = s_py[k]; k--; }
@@ -242,83 +285,406 @@ static void fill_poly(uint16_t *fb, const proj_t *p, const globe_layer_t *L, con
         }
         uint16_t *row = fb + y * GLOBE_W;
         for (int i = 0; i + 1 < nx; i += 2) {
-            float xa = s_py[i], xb = s_py[i + 1];
-            int x0 = (int)ceilf(xa - 0.5f), x1 = (int)ceilf(xb - 0.5f) - 1;
+            int x0 = (int)ceilf(s_py[i] - 0.5f), x1 = (int)ceilf(s_py[i + 1] - 0.5f) - 1;
             if (x0 < 0) x0 = 0;
             if (x1 > GLOBE_W - 1) x1 = GLOBE_W - 1;
-            for (int x = x0; x <= x1; x++) row[x] = color;
+            if (alpha >= 256) for (int x = x0; x <= x1; x++) row[x] = color;
+            else for (int x = x0; x <= x1; x++) row[x] = mix(row[x], color, alpha);
         }
     }
 }
 
-/* ---- lines ---- */
+/* ---- anti-aliased lines (Wu), with opacity and width ---- */
 
-static inline void plot(uint16_t *fb, int x, int y, uint16_t c)
+static inline void blend_px(uint16_t *fb, int x, int y, uint16_t c, int a)
 {
-    if ((unsigned)x < GLOBE_W && (unsigned)y < GLOBE_H) fb[y * GLOBE_W + x] = c;
+    if ((unsigned)x < GLOBE_W && (unsigned)y < GLOBE_H && a > 0) fb[y * GLOBE_W + x] = mix(fb[y * GLOBE_W + x], c, a);
 }
 
-/* Liang-Barsky clip to the screen, then Bresenham. */
-static void line(uint16_t *fb, float x0, float y0, float x1, float y1, uint16_t c)
+static bool clip(float *x0, float *y0, float *x1, float *y1)
 {
-    float t0 = 0, t1 = 1, dx = x1 - x0, dy = y1 - y0;
-    float P[4] = {-dx, dx, -dy, dy}, Qv[4] = {x0, GLOBE_W - 1 - x0, y0, GLOBE_H - 1 - y0};
+    float t0 = 0, t1 = 1, dx = *x1 - *x0, dy = *y1 - *y0;
+    float P[4] = {-dx, dx, -dy, dy}, Qv[4] = {*x0 + 2, GLOBE_W + 1 - *x0, *y0 + 2, GLOBE_H + 1 - *y0};
     for (int i = 0; i < 4; i++) {
-        if (P[i] == 0) { if (Qv[i] < 0) return; continue; }
+        if (P[i] == 0) { if (Qv[i] < 0) return false; continue; }
         float r = Qv[i] / P[i];
-        if (P[i] < 0) { if (r > t1) return; if (r > t0) t0 = r; }
-        else { if (r < t0) return; if (r < t1) t1 = r; }
+        if (P[i] < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+        else { if (r < t0) return false; if (r < t1) t1 = r; }
     }
-    int xa = (int)lroundf(x0 + t0 * dx), ya = (int)lroundf(y0 + t0 * dy);
-    int xb = (int)lroundf(x0 + t1 * dx), yb = (int)lroundf(y0 + t1 * dy);
-    int sx = xa < xb ? 1 : -1, sy = ya < yb ? 1 : -1;
-    int ddx = abs(xb - xa), ddy = -abs(yb - ya), err = ddx + ddy;
-    for (;;) {
-        plot(fb, xa, ya, c);
-        if (xa == xb && ya == yb) break;
-        int e2 = 2 * err;
-        if (e2 >= ddy) { err += ddy; xa += sx; }
-        if (e2 <= ddx) { err += ddx; ya += sy; }
-    }
+    float ox = *x0, oy = *y0;
+    *x0 = ox + t0 * dx; *y0 = oy + t0 * dy;
+    *x1 = ox + t1 * dx; *y1 = oy + t1 * dy;
+    return true;
 }
 
-static void stroke_poly(uint16_t *fb, const proj_t *p, const globe_layer_t *L, const trig_t *T, uint32_t j, uint16_t color)
+/* A line of width w (>= 1) and opacity a (0..256): Wu's coverage across the line. */
+static void aa_line(uint16_t *fb, float x0, float y0, float x1, float y1, uint16_t c, int a, float w)
 {
-    for (uint32_t r = L->polys[j]; r < L->polys[j + 1]; r++) {
-        uint32_t s = L->rings[r], e = L->rings[r + 1];
-        float px = 0, py = 0;
-        bool pfront = false;
-        for (uint32_t i = s; i <= e; i++) {
-            uint32_t k = i < e ? i : s;
-            float x, y;
-            bool front = proj_tab(p, T[k].sp, T[k].cp, T[k].sl, T[k].cl, &x, &y) >= 0;
-            if (i > s && front && pfront) {
-                /* skip the cut edges Natural Earth adds along the antimeridian and the south pole */
-                uint32_t km = (i - 1 < e) ? i - 1 : s;
-                int16_t la0 = L->pts[2 * km], ln0 = L->pts[2 * km + 1], la1 = L->pts[2 * k], ln1 = L->pts[2 * k + 1];
-                bool cut = (abs(ln0) >= 32390 && abs(ln1) >= 32390) || (la0 <= -16180 && la1 <= -16180);
-                if (!cut) line(fb, px, py, x, y, color);
-            }
-            px = x; py = y; pfront = front;
+    if (a <= 0 || !clip(&x0, &y0, &x1, &y1)) return;
+    bool steep = fabsf(y1 - y0) > fabsf(x1 - x0);
+    if (steep) { float t = x0; x0 = y0; y0 = t; t = x1; x1 = y1; y1 = t; }
+    if (x0 > x1) { float t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
+    float dx = x1 - x0, g = dx == 0 ? 0 : (y1 - y0) / dx;
+    float half = w * 0.5f * sqrtf(1 + g * g);       /* vertical half-thickness */
+    int xs = (int)floorf(x0 + 0.5f), xe = (int)floorf(x1 + 0.5f);
+    float y = y0 + g * (xs + 0.5f - x0);
+    for (int x = xs; x <= xe; x++, y += g) {
+        float top = y - half, bot = y + half;
+        int yt = (int)floorf(top), yb = (int)floorf(bot);
+        for (int yy = yt; yy <= yb; yy++) {
+            float cov = fminf(bot, yy + 1.0f) - fmaxf(top, (float)yy);
+            if (cov <= 0) continue;
+            int aa = (int)(a * fminf(cov, 1.0f));
+            if (steep) blend_px(fb, yy, x, c, aa); else blend_px(fb, x, yy, c, aa);
         }
     }
 }
 
-static void draw_layer(uint16_t *fb, const proj_t *p, const globe_layer_t *L, uint16_t fill, uint16_t edge)
+/* ---- rings, discs ---- */
+
+static void aa_circle(uint16_t *fb, float cx, float cy, float r, float w, uint16_t c, int a)
+{
+    float ro = r + w * 0.5f + 1, ri = r - w * 0.5f - 1;
+    int y0 = (int)fmaxf(0, floorf(cy - ro)), y1 = (int)fminf(GLOBE_H - 1, ceilf(cy + ro));
+    for (int yy = y0; yy <= y1; yy++) {
+        float dy = yy + 0.5f - cy, dy2 = dy * dy;
+        if (dy2 > ro * ro) continue;
+        float xo = sqrtf(ro * ro - dy2), xi = (ri > 0 && dy2 < ri * ri) ? sqrtf(ri * ri - dy2) : -1;
+        /* two spans: left and right of the hole (or one, across the top and bottom) */
+        for (int side = 0; side < 2; side++) {
+            float a0 = side ? cx + (xi > 0 ? xi : -xo) : cx - xo, a1 = side ? cx + xo : cx - (xi > 0 ? xi : -xo);
+            if (!side && xi <= 0) a1 = cx + xo;
+            if (side && xi <= 0) break;
+            int xs = (int)fmaxf(0, floorf(a0)), xe = (int)fminf(GLOBE_W - 1, ceilf(a1));
+            for (int xx = xs; xx <= xe; xx++) {
+                float dx = xx + 0.5f - cx, d = sqrtf(dx * dx + dy2);
+                float cov = clampf(w * 0.5f + 0.5f - fabsf(d - r), 0, 1);
+                if (cov > 0) fb[yy * GLOBE_W + xx] = mix(fb[yy * GLOBE_W + xx], c, (int)(a * cov));
+            }
+        }
+    }
+}
+
+static void aa_disc(uint16_t *fb, float cx, float cy, float r, uint16_t c, int a)
+{
+    int r1 = (int)ceilf(r + 1);
+    for (int y = -r1; y <= r1; y++) {
+        int yy = (int)cy + y;
+        if ((unsigned)yy >= GLOBE_H) continue;
+        for (int x = -r1; x <= r1; x++) {
+            int xx = (int)cx + x;
+            if ((unsigned)xx >= GLOBE_W) continue;
+            float dx = xx + 0.5f - cx, dy = yy + 0.5f - cy;
+            float cov = clampf(r + 0.5f - sqrtf(dx * dx + dy * dy), 0, 1);
+            if (cov > 0) fb[yy * GLOBE_W + xx] = mix(fb[yy * GLOBE_W + xx], c, (int)(a * cov));
+        }
+    }
+}
+
+/* soft glow: opacity falls off to the edge, like circle-blur 1 */
+static void glow(uint16_t *fb, float cx, float cy, float r, uint16_t c, int a)
+{
+    int r1 = (int)ceilf(r);
+    for (int y = -r1; y <= r1; y++)
+        for (int x = -r1; x <= r1; x++) {
+            float d = sqrtf((float)(x * x + y * y)) / r;
+            if (d < 1) blend_px(fb, (int)cx + x, (int)cy + y, c, (int)(a * (1 - d)));
+        }
+}
+
+/* ---- text: anti-aliased digits ---- */
+
+static inline int glyph(char ch)
+{
+    return ch == '+' ? 10 : ch == 'k' ? 11 : (ch >= '0' && ch <= '9') ? ch - '0' : -1;
+}
+
+static int text_width(const globe_font_t *f, const char *s)
+{
+    int w = 0;
+    for (; *s; s++) {
+        int g = glyph(*s);
+        if (g >= 0) w += f->w[g] + 1;
+    }
+    return w > 0 ? w - 1 : 0;
+}
+
+static void text(uint16_t *fb, const globe_font_t *f, int cx, int cy, const char *s, uint16_t c)
+{
+    int x = cx - text_width(f, s) / 2, y = cy - f->h / 2;
+    for (; *s; s++) {
+        int g = glyph(*s);
+        if (g < 0) continue;
+        const uint8_t *b = f->bits + f->off[g];
+        for (int r = 0; r < f->h; r++)
+            for (int k = 0; k < f->w[g]; k++) {
+                int v = b[r * f->w[g] + k];
+                if (v) blend_px(fb, x + k, y + r, c, v + (v >> 7));
+            }
+        x += f->w[g] + 1;
+    }
+}
+
+/* ---- layers ---- */
+
+typedef struct {
+    const proj_t *p;
+    float zoom;
+} ctx_t;
+
+/* The sea's engraving: staggered rows of shallow scallops (mn-pat-water). */
+static uint8_t s_wave_dk[32][24], s_wave_lt[32][24];
+static bool s_waves_ready;
+
+static void make_waves(void)
+{
+    /* quadratic scallop from (x, y) to (x + 16, y), control (x + 8, y - 5), stroked */
+    for (int row = 0; row < 2; row++) {
+        int y = 10 + row * 16, off = row ? 12 : 0;
+        for (int rep = -1; rep <= 1; rep++) {
+            float x = (float)(off + rep * 24);
+            for (int i = 0; i <= 64; i++) {
+                float t = i / 64.0f, u = 1 - t;
+                float px = u * u * x + 2 * u * t * (x + 8) + t * t * (x + 16);
+                float py = u * u * y + 2 * u * t * (y - 5) + t * t * y;
+                float lx = u * u * (x + 2) + 2 * u * t * (x + 8) + t * t * (x + 14);
+                float ly = u * u * (y + 1.5f) + 2 * u * t * (y - 2.5f) + t * t * (y + 1.5f);
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++) {
+                        int ix = (int)floorf(px) + dx, iy = (int)floorf(py) + dy;
+                        float d = hypotf(ix + 0.5f - px, iy + 0.5f - py);
+                        int v = (int)(clampf(0.55f + 0.5f - d, 0, 1) * 102);   /* 0.4 opacity, 1.1 px */
+                        int wx = ((ix % 24) + 24) % 24, wy = ((iy % 32) + 32) % 32;
+                        if (v > s_wave_dk[wy][wx]) s_wave_dk[wy][wx] = (uint8_t)v;
+                        ix = (int)floorf(lx) + dx; iy = (int)floorf(ly) + dy;
+                        d = hypotf(ix + 0.5f - lx, iy + 0.5f - ly);
+                        v = (int)(clampf(0.4f + 0.5f - d, 0, 1) * 64);         /* 0.25 opacity, 0.8 px */
+                        wx = ((ix % 24) + 24) % 24; wy = ((iy % 32) + 32) % 32;
+                        if (v > s_wave_lt[wy][wx]) s_wave_lt[wy][wx] = (uint8_t)v;
+                    }
+            }
+        }
+    }
+    s_waves_ready = true;
+}
+
+/* the colour at screen (x, y): the 24 x 32 pattern drawn at 3/4 scale, so it repeats every 32 x 42.67 px */
+static inline uint16_t sea_at(int x, int y)
+{
+    int wy = (y * 3 / 4) % 32, wx = (x * 3 / 4) % 24;
+    return mix(mix(C_SEA, C_WAVE_DK, s_wave_dk[wy][wx]), C_WAVE_LT, s_wave_lt[wy][wx]);
+}
+
+static void sea(uint16_t *fb, const proj_t *p, float zoom)
+{
+    if (!s_waves_ready) make_waves();
+    float R = p->R;
+    /* the scallops are drawn at the tile's scale on the phone; on the small round screen they read best at about 0.75 */
+    for (int y = 0; y < GLOBE_H; y++) {
+        float Y = CY - y - 0.5f;
+        if (fabsf(Y) > R + 1) continue;
+        float xr = R >= 400 ? 1e9f : sqrtf(fmaxf(0, (R + 1) * (R + 1) - Y * Y));
+        int x0 = (int)fmaxf(0, floorf(CX - xr)), x1 = (int)fminf(GLOBE_W - 1, ceilf(CX + xr));
+        uint16_t *row = fb + y * GLOBE_W;
+        /* one row of the pattern, 32 px wide (24 cells at 3/4 scale) */
+        uint16_t prow[32];
+        for (int k = 0; k < 32; k++) prow[k] = sea_at(k, y);
+        for (int x = x0; x <= x1; x++) {
+            float cov = 1;
+            if (R < 400) {
+                float dx = x + 0.5f - CX;
+                cov = clampf(R + 0.5f - sqrtf(dx * dx + Y * Y), 0, 1);
+                if (cov <= 0) continue;
+            }
+            uint16_t c = prow[x & 31];
+            row[x] = cov >= 1 ? c : mix(row[x], c, (int)(cov * 256));
+        }
+    }
+    (void)zoom;
+}
+
+/* Land: polygons of a layer, filled; countries carry their tint wash. */
+static void land(uint16_t *fb, const ctx_t *cx, const globe_layer_t *L, uint16_t base, float tint_op, float band_op)
 {
     const trig_t *T = table_for(L);
-    if (!T) return;
-    if (!scratch(s_max_poly_pts)) return;
+    if (!T || !scratch(s_max_poly_pts)) return;
     for (uint32_t j = 0; j < L->npolys; j++) {
-        if (!poly_visible(p, L, j)) continue;
-        fill_poly(fb, p, L, T, j, fill);
-        if (edge) stroke_poly(fb, p, L, T, j, edge);
+        if (!poly_visible(cx->p, L, j) || !project_poly(cx->p, L, T, j)) continue;
+        uint32_t a = L->rings[L->polys[j]];
+        /* the soft coastal band under the land: wide, faint, blurred (mn-coast-band) */
+        if (band_op > 0) {
+            for (uint32_t r = L->polys[j]; r < L->polys[j + 1]; r++) {
+                uint32_t s = L->rings[r] - a, e = L->rings[r + 1] - a;
+                for (uint32_t i = s; i < e; i++) {
+                    uint32_t k = i + 1 < e ? i + 1 : s;
+                    uint32_t gi = i + a;
+                    if (!s_front[i] || !s_front[k]) continue;
+                    if (L->border && (L->border[gi >> 3] >> (gi & 7) & 1)) continue;
+                    aa_line(fb, s_px[i], s_py[i], s_px[k], s_py[k], C_COASTBAND, (int)(band_op * 0.45f * 256), 4.5f);
+                }
+            }
+        }
+        uint16_t col = base;
+        if (L->tint && tint_op > 0) {
+            uint8_t t = L->tint[j] < 5 ? L->tint[j] : 4;
+            col = mix(base, HEX(TINTS[t]), (int)(tint_op * 256));
+        }
+        fill_projected(fb, L, j, col, 256);
+    }
+}
+
+/* Ink along a layer's edges: coast, and for countries the borders with their sketched twin. */
+static void ink(uint16_t *fb, const ctx_t *cx, const globe_layer_t *L, uint16_t coast, float coast_op, float coast_w, float border_op, float sketch_op)
+{
+    const trig_t *T = table_for(L);
+    if (!T || !scratch(s_max_poly_pts)) return;
+    for (uint32_t j = 0; j < L->npolys; j++) {
+        if (!poly_visible(cx->p, L, j) || !project_poly(cx->p, L, T, j)) continue;
+        uint32_t a = L->rings[L->polys[j]];
+        for (uint32_t r = L->polys[j]; r < L->polys[j + 1]; r++) {
+            uint32_t s = L->rings[r] - a, e = L->rings[r + 1] - a;
+            for (uint32_t i = s; i < e; i++) {
+                uint32_t k = i + 1 < e ? i + 1 : s, gi = i + a, gk = k + a;
+                if (!s_front[i] || !s_front[k]) continue;
+                /* skip Natural Earth's cut edges along the antimeridian and the south pole */
+                int16_t ln0 = L->pts[2 * gi + 1], ln1 = L->pts[2 * gk + 1], la0 = L->pts[2 * gi], la1 = L->pts[2 * gk];
+                if ((abs(ln0) >= 32390 && abs(ln1) >= 32390) || (la0 <= -16180 && la1 <= -16180)) continue;
+                bool border = L->border && (L->border[gi >> 3] >> (gi & 7) & 1);
+                if (border) {
+                    /* each shared edge is drawn twice (once per country); draw it from one side only */
+                    if (gi > gk) continue;
+                    if (border_op > 0) aa_line(fb, s_px[i], s_py[i], s_px[k], s_py[k], C_BORDER, (int)(border_op * 256), 1.0f);
+                    if (sketch_op > 0) aa_line(fb, s_px[i] + 1.3f, s_py[i] + 1.3f, s_px[k] + 1.3f, s_py[k] + 1.3f, C_SKETCH, (int)(sketch_op * 256), 0.8f);
+                } else if (coast_op > 0) {
+                    aa_line(fb, s_px[i], s_py[i], s_px[k], s_py[k], coast, (int)(coast_op * 256), coast_w);
+                }
+            }
+        }
+    }
+}
+
+/* ---- relief, night, limb, grain: one pass over the disk ---- */
+
+static const uint8_t *s_relief;
+void globe_set_relief(const uint8_t *relief) { s_relief = relief; }
+
+static inline int relief_at(int x, int y)
+{
+    x &= 2047;
+    if (y < 0) y = 0;
+    if (y > 1023) y = 1023;
+    uint8_t b = s_relief[y * 1024 + (x >> 1)];
+    int v = (x & 1) ? b >> 4 : b & 15;
+    return v < 8 ? v : 8 - v;   /* -7 .. 7 */
+}
+
+static uint8_t s_grain[64][64];
+static bool s_grain_ready;
+
+static void make_grain(void)
+{
+    uint32_t seed = 0x9e3779b9u;
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            seed = seed * 1664525u + 1013904223u;
+            s_grain[y][x] = (uint8_t)(seed >> 24);
+        }
+    s_grain_ready = true;
+}
+
+/* Sun direction in the view's frame: x east, y north, z towards the viewer. */
+static void to_view(const proj_t *p, float lat, float lng, float *vx, float *vy, float *vz)
+{
+    float cs = cosf(lat * DEG), wx = cs * cosf(lng * DEG), wy = cs * sinf(lng * DEG), wz = sinf(lat * DEG);
+    *vx = -p->sl0 * wx + p->cl0 * wy;
+    *vy = -p->sp0 * p->cl0 * wx - p->sp0 * p->sl0 * wy + p->cp0 * wz;
+    *vz = p->cp0 * p->cl0 * wx + p->cp0 * p->sl0 * wy + p->sp0 * wz;
+}
+
+/* fifteen bands from 6 degrees of sun down to -22, each 0.034 of #2c2a40 (paintNight) */
+static float s_band_sin[15];
+static int s_band_alpha[16];
+
+static void make_bands(void)
+{
+    for (int i = 0; i < 15; i++) s_band_sin[i] = sinf((6 - 2 * i) * DEG);
+    for (int n = 0; n <= 15; n++) s_band_alpha[n] = (int)((1 - powf(1 - 0.034f, (float)n)) * 256);
+}
+
+static void surface(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float zoom)
+{
+    if (!s_grain_ready) { make_grain(); make_bands(); }
+    float R = p->R, inv = 1.0f / R;
+    float night_fade = s->night ? zi(zoom, 5, 1, 7.5f, 0) : 0;
+    float rel = (s_relief && !s->draft) ? zi(zoom, 2, 1.0f, 8, 0.55f) * zi(zoom, 7, 1, 9.5f, 0) : 0;
+    bool limb = R < 600;
+    float sx = 0, sy = 0, sz = 0;
+    if (night_fade > 0) to_view(p, s->sun_lat, s->sun_lng, &sx, &sy, &sz);
+    /* basis of the view frame in world coordinates (for lat/lng per pixel) */
+    float ex = -p->sl0, ey = p->cl0;
+    float nx = -p->sp0 * p->cl0, ny = -p->sp0 * p->sl0, nz = p->cp0;
+    float ux = p->cp0 * p->cl0, uy = p->cp0 * p->sl0, uz = p->sp0;
+    /* .orb: radial-gradient(circle at 40% 36%, transparent 60%, rgba(96,74,40,.07) 82%, rgba(88,66,34,.16) 98%), farthest corner */
+    float ocx = -0.2f, ocy = 0.28f, orad = 1.754f;
+    int hl_a = (int)(rel * 0.55f * 256 / 7), sh_a = (int)(rel * 0.6f * 256 / 7);
+    for (int y = 0; y < GLOBE_H; y++) {
+        float Yn = (CY - y - 0.5f) * inv;
+        if (Yn * Yn >= 1) continue;
+        float xr = sqrtf(1 - Yn * Yn) * R;
+        int x0 = (int)fmaxf(0, ceilf(CX - xr - 0.5f)), x1 = (int)fminf(GLOBE_W - 1, floorf(CX + xr - 0.5f));
+        uint16_t *row = fb + y * GLOBE_W;
+        for (int x = x0; x <= x1; x++) {
+            float X = (x + 0.5f - CX) * inv;
+            float z2 = 1 - X * X - Yn * Yn;
+            if (z2 <= 0) continue;
+            float Z = sqrtf(z2);
+            uint16_t c = row[x];
+            if (rel > 0) {
+                float wx = X * ex + Yn * nx + Z * ux, wy = X * ey + Yn * ny + Z * uy, wz = Yn * nz + Z * uz;
+                float lat = fast_atan2f(wz, sqrtf(wx * wx + wy * wy)), lng = fast_atan2f(wy, wx);
+                float fx = (lng * (1 / (2 * (float)M_PI)) + 0.5f) * 2048 - 0.5f, fy = (0.5f - lat * (1 / (float)M_PI)) * 1024 - 0.5f;
+                int ix = (int)floorf(fx), iy = (int)floorf(fy);
+                float tx = fx - ix, ty = fy - iy;
+                float v = (relief_at(ix, iy) * (1 - tx) + relief_at(ix + 1, iy) * tx) * (1 - ty)
+                        + (relief_at(ix, iy + 1) * (1 - tx) + relief_at(ix + 1, iy + 1) * tx) * ty;
+                if (v > 0.05f) c = mix(c, C_HILITE, (int)(v * hl_a));
+                else if (v < -0.05f) c = mix(c, C_SHADOW, (int)(-v * sh_a));
+            }
+            if (night_fade > 0) {
+                float alt = X * sx + Yn * sy + Z * sz;
+                int n = 0;
+                while (n < 15 && alt < s_band_sin[n]) n++;
+                if (n) c = mix(c, C_NIGHT, (int)(s_band_alpha[n] * night_fade));
+            }
+            if (limb) {
+                float dx = X - ocx, dy = Yn - ocy, t = sqrtf(dx * dx + dy * dy) / orad;
+                if (t > 0.6f) {
+                    float a = t < 0.82f ? (t - 0.6f) / 0.22f * 0.07f : 0.07f + (fminf(t, 0.98f) - 0.82f) / 0.16f * 0.09f;
+                    c = mix(c, C_LIMB, (int)(a * 256));
+                }
+            }
+            row[x] = c;
+        }
+    }
+}
+
+/* paper tooth over everything (the .grain overlay), skipped while moving */
+static void grain(uint16_t *fb)
+{
+    for (int y = 0; y < GLOBE_H; y++) {
+        uint16_t *row = fb + y * GLOBE_W;
+        const uint8_t *g = s_grain[y & 63];
+        for (int x = 0; x < GLOBE_W; x++) {
+            int v = g[x & 63];
+            if (v < 40) row[x] = mix(row[x], 0x0000, 10);
+            else if (v > 225) row[x] = mix(row[x], 0xFFFF, 14);
+        }
     }
 }
 
 /* ---- graticule ---- */
 
-static void polyline_geo(uint16_t *fb, const proj_t *p, double la0, double ln0, double la1, double ln1, int steps, uint16_t c)
+static void polyline_geo(uint16_t *fb, const proj_t *p, double la0, double ln0, double la1, double ln1, int steps, uint16_t c, int a, float w)
 {
     float px = 0, py = 0;
     bool pf = false;
@@ -326,174 +692,115 @@ static void polyline_geo(uint16_t *fb, const proj_t *p, double la0, double ln0, 
         double t = (double)i / steps;
         float x, y;
         bool f = proj_pt(p, la0 + (la1 - la0) * t, ln0 + (ln1 - ln0) * t, &x, &y) >= 0;
-        if (i && f && pf) line(fb, px, py, x, y, c);
+        if (i && f && pf) aa_line(fb, px, py, x, y, c, a, w);
         px = x; py = y; pf = f;
     }
 }
 
-static void graticule(uint16_t *fb, const proj_t *p, float zoom)
+static void graticule(uint16_t *fb, const proj_t *p, float z)
 {
-    int step = zoom < 2.5f ? 30 : zoom < 5 ? 10 : zoom < 7 ? 5 : 0;
-    if (!step) return;
+    if (z >= 10) return;
+    float major_a = zi(z, 6, 0.3f, 10, 0), minor_a = z < 4.5f ? zi(z, 3, 0, 4.5f, 0.22f) : zi(z, 8, 0.2f, 10, 0);
+    float named_a = zi(z, 6, 0.43f, 10, 0);
+    float wmaj = zi(z, 1, 0.7f, 6, 0.9f), wnamed = zi(z, 1, 1.0f, 6, 1.4f);
     double span = p->cap_deg >= 60 ? 180 : p->cap_deg * 1.5;
     double lo = p->lat0 - span, hi = p->lat0 + span;
-    if (lo < -80) lo = -80;
-    if (hi > 80) hi = 80;
-    int seg = 72;
-    for (int ln = -180; ln < 180; ln += step) {
+    if (lo < -85) lo = -85;
+    if (hi > 85) hi = 85;
+    int steps = 90;
+    for (int ln = -180; ln < 180; ln += 10) {
+        bool minor = ln % 30 != 0;
+        float a = minor ? minor_a : major_a;
+        if (a <= 0.01f) continue;
         if (span < 180) {
             double d = fmod(ln - p->lng0 + 540.0, 360.0) - 180.0;
             if (fabs(d) > span / fmax(0.1, cos(fmin(85, fabs(p->lat0) + span) * M_PI / 180))) continue;
         }
-        polyline_geo(fb, p, lo, ln, hi, ln, seg, C_GRAT);
+        polyline_geo(fb, p, lo, ln, hi, ln, steps, C_GRID, (int)(a * 256), minor ? 0.6f : wmaj);
     }
-    for (int la = -80; la <= 80; la += step) {
+    double half_all = 180;
+    for (int la = -80; la <= 80; la += 10) {
+        if (la == 0 || la < lo || la > hi) continue;
+        bool minor = la % 30 != 0;
+        float a = minor ? minor_a : major_a;
+        if (a <= 0.01f) continue;
+        double half = span >= 180 ? half_all : fmin(180, span / fmax(0.1, cos(fmin(85, fabs((double)la)) * M_PI / 180)));
+        polyline_geo(fb, p, la, p->lng0 - half, la, p->lng0 + half, 180, C_GRID, (int)(a * 256), minor ? 0.6f : wmaj);
+    }
+    static const double NAMED[5] = {0, 23.4368, -23.4368, 66.5622, -66.5622};
+    for (int i = 0; i < 5; i++) {
+        double la = NAMED[i];
         if (la < lo || la > hi) continue;
-        double half = span >= 180 ? 180 : fmin(180, span / fmax(0.1, cos(fmin(85, fabs((double)la)) * M_PI / 180)));
-        polyline_geo(fb, p, la, p->lng0 - half, la, p->lng0 + half, 144, la == 0 ? C_EQUATOR : C_GRAT);
+        double half = span >= 180 ? half_all : fmin(180, span / fmax(0.1, cos(fmin(85, fabs(la)) * M_PI / 180)));
+        polyline_geo(fb, p, la, p->lng0 - half, la, p->lng0 + half, 180, C_GRIDNAMED, (int)(named_a * 256), wnamed);
     }
 }
 
-/* ---- night ---- */
+/* ---- night: the city lamps ---- */
 
-void globe_subsolar(int64_t t, float *lat, float *lng)
+static void lamps(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float zoom)
 {
-    double days = (double)t / 86400.0;           /* since 1970-01-01 */
-    double n = days - 10957.5;                   /* since J2000.0 */
-    double L = fmod(280.460 + 0.9856474 * n, 360.0);
-    double g = fmod(357.528 + 0.9856003 * n, 360.0) * M_PI / 180;
-    double lam = (L + 1.915 * sin(g) + 0.020 * sin(2 * g)) * M_PI / 180;
-    double eps = (23.439 - 0.0000004 * n) * M_PI / 180;
-    double dec = asin(sin(eps) * sin(lam));
-    double ra = atan2(cos(eps) * sin(lam), cos(lam)) * 180 / M_PI;
-    double gmst = fmod(280.46061837 + 360.98564736629 * n, 360.0);
-    double lon = ra - gmst;
-    lon = fmod(lon + 540.0, 360.0) - 180.0;
-    *lat = (float)(dec * 180 / M_PI);
-    *lng = (float)lon;
-}
-
-/* Sun direction in the view's frame: x east, y north, z towards the viewer. */
-static void sun_in_view(const proj_t *p, float slat, float slng, float *sx, float *sy, float *sz)
-{
-    float cs = cosf(slat * DEG), wx = cs * cosf(slng * DEG), wy = cs * sinf(slng * DEG), wz = sinf(slat * DEG);
-    *sx = -p->sl0 * wx + p->cl0 * wy;
-    *sy = -p->sp0 * p->cl0 * wx - p->sp0 * p->sl0 * wy + p->cp0 * wz;
-    *sz = p->cp0 * p->cl0 * wx + p->cp0 * p->sl0 * wy + p->sp0 * wz;
-}
-
-/* 0 = day .. 32 = full night, in Muninn's engraved bands */
-static inline int night_level(float alt)
-{
-    float n = (0.02f - alt) / 0.24f;
-    if (n <= 0) return 0;
-    if (n >= 1) return 23;
-    return ((int)(n * 5) + 1) * 23 / 6;
-}
-
-static void shade(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float zoom)
-{
-    bool night = s->night && zoom < 7.5f;
-    bool rim = p->R < 900;
-    if (!night && !rim) return;
-    float sx = 0, sy = 0, sz = 0;
-    if (night) sun_in_view(p, s->sun_lat, s->sun_lng, &sx, &sy, &sz);
-    float inv = 1.0f / p->R, R2 = p->R * p->R;
-    for (int y = 0; y < GLOBE_H; y++) {
-        float Y = (CY - y - 0.5f);
-        float Y2 = Y * Y;
-        if (Y2 >= R2) continue;
-        float xr = sqrtf(R2 - Y2);
-        int x0 = (int)ceilf(CX - xr), x1 = (int)floorf(CX + xr);
-        if (x0 < 0) x0 = 0;
-        if (x1 > GLOBE_W - 1) x1 = GLOBE_W - 1;
-        uint16_t *row = fb + y * GLOBE_W;
-        for (int x = x0; x <= x1; x++) {
-            float X = (x + 0.5f - CX) * inv, Yn = Y * inv;
-            float z2 = 1 - X * X - Yn * Yn;
-            float Z = z2 > 0 ? sqrtf(z2) : 0;
-            int t = 0;
-            if (night) t = night_level(X * sx + Yn * sy + Z * sz);
-            if (rim && Z < 0.35f) {
-                int r = (int)((0.35f - Z) * 30);
-                if (r > t) t = t + (r - t) / 2;
-            }
-            if (t) row[x] = mix(row[x], C_NIGHT, t);
-        }
-    }
-    if (!night) return;
+    float fade = zi(zoom, 5, 1, 7.5f, 0);
+    if (!s->night || fade <= 0) return;
+    float sx, sy, sz;
+    to_view(p, s->sun_lat, s->sun_lng, &sx, &sy, &sz);
+    float inv = 1.0f / p->R;
     for (uint32_t i = 0; i < globe_cities.n; i++) {
         const int16_t *c = &globe_cities.pts[3 * i];
         float x, y;
         if (proj_pt(p, c[0] / Q, c[1] / Q, &x, &y) < 0.05f) continue;
-        if (x < 1 || y < 1 || x >= GLOBE_W - 1 || y >= GLOBE_H - 1) continue;
+        if (x < 2 || y < 2 || x >= GLOBE_W - 2 || y >= GLOBE_H - 2) continue;
         float X = (x - CX) * inv, Yn = (CY - y) * inv, z2 = 1 - X * X - Yn * Yn;
-        int lv = night_level(X * sx + Yn * sy + (z2 > 0 ? sqrtf(z2) : 0) * sz);
-        if (lv < 12) continue;
-        int xi = (int)x, yi = (int)y;
-        uint16_t *px = &fb[yi * GLOBE_W + xi];
-        *px = mix(*px, C_LIGHT, lv + 6);
-        if (c[2] >= 2) {
-            int t = c[2] == 3 ? lv : lv / 2;
-            px[1] = mix(px[1], C_LIGHT, t); px[-1] = mix(px[-1], C_LIGHT, t);
-            px[GLOBE_W] = mix(px[GLOBE_W], C_LIGHT, t); px[-GLOBE_W] = mix(px[-GLOBE_W], C_LIGHT, t);
-        }
+        float alt = X * sx + Yn * sy + (z2 > 0 ? sqrtf(z2) : 0) * sz;
+        float dark = clampf((-alt - 0.02f) / 0.2f, 0, 1);   /* lamps come on through dusk */
+        if (dark <= 0) continue;
+        float r = c[2] == 3 ? 1.6f : c[2] == 2 ? 1.2f : 0.8f;
+        glow(fb, x, y, r * 3, C_LAMP, (int)(70 * dark * fade));
+        aa_disc(fb, x, y, r * 0.7f, C_LAMP, (int)(230 * dark * fade));
     }
 }
 
-/* ---- discs and digits ---- */
+/* ---- the brass ring and the axis (rimcv / axiscv) ---- */
 
-static void disc(uint16_t *fb, int cx, int cy, int r, uint16_t fill, uint16_t rim)
+#define TILT_DEG 23.44f
+
+static void ring_frame(uint16_t *fb, float R)
 {
-    int r2 = r * r, ri2 = (r - 1) * (r - 1);
-    for (int y = -r; y <= r; y++) {
-        int yy = cy + y;
-        if ((unsigned)yy >= GLOBE_H) continue;
-        for (int x = -r; x <= r; x++) {
-            int xx = cx + x, d = x * x + y * y;
-            if ((unsigned)xx >= GLOBE_W || d > r2) continue;
-            fb[yy * GLOBE_W + xx] = d > ri2 ? rim : fill;
+    float op = R < 150 ? 1 : clampf((178 - R) / 28, 0, 1);
+    if (op > 0) {
+        int A = (int)(op * 0.9f * 256);
+        aa_circle(fb, CX, CY, R + 1.5f, 2.2f, C_RIM, A);             /* the heavy inner rule */
+        aa_circle(fb, CX, CY, R + 5, 0.9f, C_RIM, A * 2 / 3);
+        aa_circle(fb, CX, CY, R + 12.5f, 0.9f, C_RIM, A * 2 / 3);
+        aa_circle(fb, CX, CY, R + 20, 0.8f, C_RIM, A / 2);
+        for (int d = 0; d < 360; d += 2) {
+            float a = d * DEG, s = sinf(a), c = cosf(a);
+            bool major = d % 10 == 0;
+            float r1 = R + (major ? 12.5f : 9);
+            aa_line(fb, CX + s * (R + 5), CY - c * (R + 5), CX + s * r1, CY - c * r1, C_RIM, major ? A * 3 / 4 : A / 2, major ? 1.0f : 0.7f);
+            if (major) aa_line(fb, CX + s * (R + 12.5f), CY - c * (R + 12.5f), CX + s * (R + 20), CY - c * (R + 20), C_RIM, A / 3, 0.7f);
+        }
+        /* the axis through the poles, leaning with the Earth's tilt */
+        for (int end = 0; end < 2; end++) {
+            float a = (TILT_DEG + end * 180) * DEG, s = sinf(a), c = cosf(a);
+            aa_line(fb, CX + s * (R - 2), CY - c * (R - 2), CX + s * (R + 26), CY - c * (R + 26), C_INK, A, 1.3f);
+            aa_disc(fb, CX + s * (R + 26), CY - c * (R + 26), 3.2f, C_INK, A);
+            aa_disc(fb, CX + s * (R - 1), CY - c * (R - 1), 2.6f, C_INK, A);
+            aa_disc(fb, CX + s * (R - 1), CY - c * (R - 1), 1.5f, C_PAPER, A);
         }
     }
+    /* the bezel: the screen's own round edge, always */
+    aa_circle(fb, CX, CY, 178.5f, 1.2f, C_RIM, 140);
 }
 
-static void ring(uint16_t *fb, int cx, int cy, int r, int w, uint16_t c)
-{
-    int ro = r * r, ri = (r - w) * (r - w);
-    for (int y = -r; y <= r; y++)
-        for (int x = -r; x <= r; x++) {
-            int d = x * x + y * y;
-            if (d <= ro && d > ri) plot(fb, cx + x, cy + y, c);
-        }
-}
+/* ---- pins: clustered into coins, like the app's (clusterRadius 46) ---- */
 
-/* 3x5 digits, drawn at 2x */
-static const uint16_t DIGITS[11] = {
-    075557, 026227, 071747, 071717, 055711, 074717, 074757, 071111, 075757, 075717, 002720,
-};
-
-static void digits(uint16_t *fb, int cx, int cy, const char *s, uint16_t c)
-{
-    int n = (int)strlen(s), w = n * 8 - 2, x = cx - w / 2, y = cy - 5;
-    for (int i = 0; i < n; i++, x += 8) {
-        int d = s[i] == '+' ? 10 : s[i] - '0';
-        if (d < 0 || d > 10) continue;
-        for (int r = 0; r < 5; r++)
-            for (int k = 0; k < 3; k++)
-                if (DIGITS[d] >> ((4 - r) * 3 + (2 - k)) & 1)
-                    for (int a = 0; a < 2; a++)
-                        for (int b = 0; b < 2; b++) plot(fb, x + k * 2 + b, y + r * 2 + a, c);
-    }
-}
-
-/* ---- pins: clustered into coins on a screen grid, like the app's coins ---- */
-
-#define CELL 28
+#define CELL 40
 #define GRID ((GLOBE_W + CELL - 1) / CELL)
 
 typedef struct { float sx, sy; double slat, slng; uint16_t n, fav; int32_t first; } cell_t;
 
-static void pins(uint16_t *fb, const proj_t *p, const globe_scene_t *s, globe_hits_t *hits)
+static void pins(uint16_t *fb, const proj_t *p, const globe_scene_t *s, globe_hits_t *hits, float zoom)
 {
     static cell_t cells[GRID * GRID];
     memset(cells, 0, sizeof cells);
@@ -510,36 +817,81 @@ static void pins(uint16_t *fb, const proj_t *p, const globe_scene_t *s, globe_hi
         c->sx += x; c->sy += y;
         c->slat += s->pins[i].lat; c->slng += s->pins[i].lng;
     }
+    /* merge coins that would overlap, biggest first, like the app's radius clustering */
+    for (int pass = 0; pass < 3; pass++) {
+        bool merged = false;
+        for (int a = 0; a < GRID * GRID; a++) {
+            cell_t *A = &cells[a];
+            if (!A->n) continue;
+            for (int b = a + 1; b < GRID * GRID; b++) {
+                cell_t *B = &cells[b];
+                if (!B->n) continue;
+                float dx = A->sx / A->n - B->sx / B->n, dy = A->sy / A->n - B->sy / B->n;
+                float ra = A->n > 1 ? 16 : 6, rb = B->n > 1 ? 16 : 6;
+                if (dx * dx + dy * dy >= (ra + rb) * (ra + rb)) continue;
+                if (B->n > A->n) { cell_t t = *A; *A = *B; *B = t; }
+                A->n += B->n; A->fav += B->fav; A->sx += B->sx; A->sy += B->sy; A->slat += B->slat; A->slng += B->slng;
+                B->n = 0;
+                merged = true;
+            }
+        }
+        if (!merged) break;
+    }
     if (hits) hits->n = 0;
+    float dot_r = zoom < 8 ? zi(zoom, 2, 2.2f, 8, 3.4f) : zi(zoom, 8, 3.4f, 14, 5.5f);
+    float glow_r = zoom < 8 ? zi(zoom, 2, 4, 8, 8) : zi(zoom, 8, 8, 14, 17);
     for (int k = 0; k < GRID * GRID; k++) {
         cell_t *c = &cells[k];
         if (!c->n) continue;
-        int x = (int)lroundf(c->sx / c->n), y = (int)lroundf(c->sy / c->n), r;
+        float x = c->sx / c->n, y = c->sy / c->n, r;
         if (c->n == 1) {
-            r = 4;
-            disc(fb, x, y, r, s->pins[c->first].fav ? C_FAV : C_WTG, C_PINRIM);
+            r = dot_r + 0.4f;
+            glow(fb, x, y, glow_r, C_SELECT, 60);
+            aa_disc(fb, x, y, dot_r + 0.8f, C_PINRIM, 256);
+            aa_disc(fb, x, y, dot_r, s->pins[c->first].fav ? C_FAV : C_WTG, 256);
         } else {
-            int lg = 0;
-            for (int v = c->n; v > 1; v >>= 1) lg++;
-            r = 8 + (lg > 4 ? 4 : lg);
-            int ratio = c->fav * 32 / c->n;   /* slate -> bronze -> sienna, as the app's coins */
-            uint16_t col = ratio < 16 ? mix(C_WTG, C_BRONZE, ratio * 2) : mix(C_BRONZE, C_FAV, (ratio - 16) * 2);
-            disc(fb, x, y, r, col, C_PINRIM);
-            ring(fb, x, y, r - 2, 1, mix(col, C_CREAM, 12));
+            /* cSize: 2 -> 9, 25 -> 12, 150 -> 15, 600 -> 18 (phone px; the knob's pixels are about the same size) */
+            float n = c->n;
+            r = n < 25 ? 9 + (n - 2) / 23 * 3 : n < 150 ? 12 + (n - 25) / 125 * 3 : n < 600 ? 15 + (n - 150) / 450 * 3 : 18;
+            float ratio = (float)c->fav / c->n;
+            uint16_t col = ratio < 0.5f ? mix(C_WTG, C_BRONZE, (int)(ratio * 2 * 256)) : mix(C_BRONZE, C_FAV, (int)((ratio - 0.5f) * 2 * 256));
+            aa_circle(fb, x, y, r + 3.5f, 0.9f, col, 128);                 /* the outer ring */
+            aa_disc(fb, x, y, r + 1.6f, C_PAPER, 218);                     /* the cream stroke */
+            aa_disc(fb, x, y, r, col, 238);
             char buf[8];
-            if (c->n > 999) strcpy(buf, "999+");
+            if (c->n > 999) { int k = c->n / 1000; int o = 0; if (k >= 10) buf[o++] = (char)('0' + k / 10 % 10); buf[o++] = (char)('0' + k % 10); buf[o++] = 'k'; buf[o] = 0; }
             else { int v = c->n, j = 0; char t[4]; while (v) { t[j++] = (char)('0' + v % 10); v /= 10; } int o = 0; while (j) buf[o++] = t[--j]; buf[o] = 0; }
-            digits(fb, x, y, buf, C_CREAM);
+            text(fb, r >= 14 ? &globe_font_large : &globe_font_small, (int)lroundf(x), (int)lroundf(y), buf, C_COINTEXT);
         }
         if (hits && hits->n < GLOBE_MAX_HITS) {
             globe_hit_t *h = &hits->hit[hits->n++];
-            h->x = (int16_t)x; h->y = (int16_t)y; h->r = (int16_t)r; h->count = c->n;
+            h->x = (int16_t)lroundf(x); h->y = (int16_t)lroundf(y); h->r = (int16_t)ceilf(r); h->count = c->n;
             h->pin = c->n == 1 ? c->first : -1;
             h->lat = (float)(c->slat / c->n); h->lng = (float)(c->slng / c->n);
         }
     }
     if (sel_x >= 0) {
-        ring(fb, (int)lroundf(sel_x), (int)lroundf(sel_y), 9, 2, C_SELECT);
+        aa_circle(fb, sel_x, sel_y, dot_r + 5, 2, C_SELECT, 256);
+        aa_circle(fb, sel_x, sel_y, dot_r + 9, 1, C_SELECT, 120);
+    }
+}
+
+/* ---- the sight: an engraved reticle at the true centre, from region zoom ---- */
+
+static void sight(uint16_t *fb, float zoom)
+{
+    float op = zi(zoom, 3, 0, 4.5f, 1);
+    if (op <= 0) return;
+    int a = (int)(op * 0.85f * 256);
+    aa_circle(fb, CX, CY, 11, 1.2f, C_INK, a);
+    aa_circle(fb, CX, CY, 2.2f, 1.0f, C_INK, a);
+    for (int i = 0; i < 4; i++) {
+        float s = (i == 1) - (i == 3), c = (i == 0) - (i == 2);
+        aa_line(fb, CX + s * 6, CY - c * 6, CX + s * 19, CY - c * 19, C_INK, a, 1.0f);
+    }
+    for (int i = 0; i < 12; i++) {       /* the dashed outer circle */
+        float a0 = (i * 30 + 5) * DEG, a1 = (i * 30 + 20) * DEG;
+        aa_line(fb, CX + 16 * sinf(a0), CY - 16 * cosf(a0), CX + 16 * sinf(a1), CY - 16 * cosf(a1), C_INK, a / 2, 0.8f);
     }
 }
 
@@ -560,31 +912,59 @@ void globe_render(uint16_t *fb, const globe_view_t *v, const globe_scene_t *s, g
 {
     proj_t p;
     proj_init(&p, v);
-    float R = p.R;
+    ctx_t cx = {&p, v->zoom};
+    float z = v->zoom;
 
-    /* space, halo and sea */
-    for (int i = 0; i < GLOBE_W * GLOBE_H; i++) fb[i] = C_SPACE;
-    if (R < 260) {
-        ring(fb, CX, CY, (int)R + 3, 3, C_HALO);
-        disc(fb, CX, CY, (int)R, C_SEA, C_SEA);
+    for (int i = 0; i < GLOBE_W * GLOBE_H; i++) fb[i] = C_PAPER;
+    sea(fb, &p, z);
+
+    /* land: the country washes to 6.5 (mn-tints), then plain land at 1:50m */
+    if (z < 6.5f) {
+        land(fb, &cx, &globe_countries, C_LAND, zi(z, 4.5f, 0.6f, 6.5f, 0), s->draft ? 0 : zi(z, 4.5f, 1, 6.5f, 0));
     } else {
-        for (int i = 0; i < GLOBE_W * GLOBE_H; i++) fb[i] = C_SEA;
+        land(fb, &cx, &globe_land50, C_LAND, 0, 0);
     }
+    land(fb, &cx, z >= 2.5f ? &globe_lakes50 : &globe_lakes110, C_SEA, 0, 0);
 
-    bool fine = v->zoom >= 2.5f;
-    draw_layer(fb, &p, fine ? &globe_land50 : &globe_land110, C_LAND, C_COAST);
-    draw_layer(fb, &p, fine ? &globe_lakes50 : &globe_lakes110, C_SEA, C_COAST);
-    graticule(fb, &p, v->zoom);
-    shade(fb, &p, s, v->zoom);
-    if (R < 260) ring(fb, CX, CY, (int)R, 1, C_COAST);
-    pins(fb, &p, s, hits);
+    surface(fb, &p, s, z);
+    graticule(fb, &p, z);
 
-    /* the sight, from region zoom */
-    if (v->zoom > 3) {
-        ring(fb, CX, CY, 7, 1, C_INK);
-        line(fb, CX - 13, CY, CX - 9, CY, C_INK);
-        line(fb, CX + 9, CY, CX + 13, CY, C_INK);
-        line(fb, CX, CY - 13, CX, CY - 9, C_INK);
-        line(fb, CX, CY + 9, CX, CY + 13, C_INK);
+    /* ink: coast and borders, faint at orbit, firmer as you approach */
+    float border_op = z < 5 ? zi(z, 1, 0.4f, 5, 0.6f) : zi(z, 5, 0.6f, 8, 0.85f);
+    float sketch_op = s->draft ? 0 : zi(z, 1, 0.2f, 6, 0.35f);
+    if (z < 6.5f) {
+        float coast_op = zi(z, 4.5f, 0.7f, 6.5f, 0.45f);
+        ink(fb, &cx, &globe_countries, C_COASTINK, coast_op, 0.9f, border_op * zi(z, 9, 1, 10, 0), sketch_op);
+    } else {
+        ink(fb, &cx, &globe_land50, C_WATEREDGE, 0.8f, 1.0f, 0, 0);
+        ink(fb, &cx, &globe_countries, C_WATEREDGE, 0, 0, border_op * zi(z, 9, 1, 10.5f, 0), sketch_op * zi(z, 9, 1, 10.5f, 0));
     }
+    ink(fb, &cx, z >= 2.5f ? &globe_lakes50 : &globe_lakes110, C_WATEREDGE, 0.6f, 0.8f, 0, 0);
+
+    lamps(fb, &p, s, z);
+    if (!s->draft) {
+        if (!s_grain_ready) make_grain();
+        grain(fb);
+    }
+    ring_frame(fb, p.R);
+    pins(fb, &p, s, hits, z);
+    sight(fb, z);
+}
+
+/* ---- the sun ---- */
+
+void globe_subsolar(int64_t t, float *lat, float *lng)
+{
+    double days = (double)t / 86400.0;
+    double n = days - 10957.5;
+    double L = fmod(280.460 + 0.9856474 * n, 360.0);
+    double g = fmod(357.528 + 0.9856003 * n, 360.0) * M_PI / 180;
+    double lam = (L + 1.915 * sin(g) + 0.020 * sin(2 * g)) * M_PI / 180;
+    double eps = (23.439 - 0.0000004 * n) * M_PI / 180;
+    double dec = asin(sin(eps) * sin(lam));
+    double ra = atan2(cos(eps) * sin(lam), cos(lam)) * 180 / M_PI;
+    double gmst = fmod(280.46061837 + 360.98564736629 * n, 360.0);
+    double lon = fmod(ra - gmst + 540.0, 360.0) - 180.0;
+    *lat = (float)(dec * 180 / M_PI);
+    *lng = (float)lon;
 }

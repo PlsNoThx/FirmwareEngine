@@ -1,5 +1,5 @@
 /* Desktop preview of the knob globe: renders a few views to PPM files.
-   cc -O2 -I.. tools/preview.c ../globe.c ../world_data.c -lm -o /tmp/globe_preview && /tmp/globe_preview /tmp/out */
+   cc -O2 -I. tools/preview.c globe.c world_data.c font_data.c -lm -o /tmp/globe_preview && /tmp/globe_preview /tmp/out data/relief.bin */
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -11,7 +11,7 @@ static void save(const char *path, const uint16_t *fb)
     fprintf(f, "P6 %d %d 255\n", GLOBE_W, GLOBE_H);
     for (int i = 0; i < GLOBE_W * GLOBE_H; i++) {
         int dx = i % GLOBE_W - 180, dy = i / GLOBE_W - 180;
-        unsigned char px[3] = {0, 0, 0};
+        unsigned char px[3] = {40, 40, 40};
         if (dx * dx + dy * dy <= 180 * 180) {   /* the round screen */
             uint16_t c = fb[i];
             px[0] = (unsigned char)((c >> 11) << 3); px[1] = (unsigned char)(((c >> 5) & 63) << 2); px[2] = (unsigned char)((c & 31) << 3);
@@ -40,10 +40,14 @@ int main(int argc, char **argv)
             pins[n].fav = rand() % 3 != 0;
             n++;
         }
-    globe_scene_t s = {pins, n, 5, true, 0, 0};
+    static uint8_t relief[1024 * 1024];
+    FILE *rf = fopen(argc > 2 ? argv[2] : "data/relief.bin", "rb");
+    if (rf && fread(relief, 1, sizeof relief, rf) == sizeof relief) globe_set_relief(relief);
+    if (rf) fclose(rf);
+    globe_scene_t s = {pins, n, 5, true, 0, 0, false};
     globe_subsolar(1765204320 /* 2025-12-08 14:32 UTC */, &s.sun_lat, &s.sun_lng);
     struct { const char *name; globe_view_t v; } views[] = {
-        {"planet", {30, -60, 1.0f}}, {"atlantic", {35, -30, 1.8f}}, {"usa", {36, -90, 3.2f}},
+        {"planet", {20, -75, 0.8f}}, {"atlantic", {35, -30, 1.8f}}, {"usa", {36, -90, 3.2f}},
         {"florida", {28, -82.5, 5.5f}}, {"stpete", {27.77, -82.64, 9.5f}}, {"europe", {48, 8, 3.6f}}, {"deep", {36.16, -86.78, 13.0f}},
     };
     globe_hits_t hits;

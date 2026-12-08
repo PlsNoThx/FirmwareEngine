@@ -61,8 +61,8 @@ static state_t s_state = ST_WIFI;
 static char s_token[96];
 static char s_code[12];
 
-static globe_view_t s_view = {30, -60, 1.0f};   /* what is drawn */
-static globe_view_t s_target = {30, -60, 1.0f}; /* where it is heading */
+static globe_view_t s_view = {20, -75, 0.8f};   /* what is drawn */
+static globe_view_t s_target = {20, -75, 0.8f}; /* where it is heading */
 static globe_pin_t *s_pins;
 static char **s_ids, **s_names;
 static char *s_pin_text;                    /* the pins response; ids and names point into it */
@@ -72,6 +72,7 @@ static globe_hits_t s_hits;
 static int s_phones;                        /* phones on the link right now */
 static bool s_linked;                       /* the stream is up */
 
+static volatile bool s_dragging;            /* a finger is on the globe: light frames until it lifts */
 static volatile bool s_view_dirty;          /* the knob moved: tell the phone */
 static int64_t s_view_sent_ms;
 static char s_focus_out[160];               /* a place_id to open on the phone */
@@ -189,7 +190,8 @@ static void render_task(void *arg)
                 v = t;
             }
             s_view = v;
-            globe_scene_t sc = {s_pins, s_npins, s_selected, false, 0, 0};
+            /* while moving, a lighter frame (no relief or grain); the full one when it stops */
+            globe_scene_t sc = {s_pins, s_npins, s_selected, false, 0, 0, moving || s_dragging};
             time_t now = time(NULL);
             if (now > 1700000000) {
                 sc.night = true;
@@ -526,9 +528,17 @@ static void moved_by_knob(void)
 
 /* ---------------------------------------------------------------- app */
 
+extern const uint8_t relief_bin_start[] asm("_binary_relief_bin_start");
+extern const uint8_t relief_bin_end[] asm("_binary_relief_bin_end");
+
 static void init(void)
 {
     s_mx = xSemaphoreCreateMutex();
+    /* the baked hillshade: copied to PSRAM (faster than reading flash at random), or read in place */
+    size_t n = relief_bin_end - relief_bin_start;
+    uint8_t *relief = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    if (relief) memcpy(relief, relief_bin_start, n);
+    globe_set_relief(relief ? relief : relief_bin_start);
     token_load();
 }
 
@@ -614,6 +624,7 @@ static bool input(const knob_input_t *in)
         moved_by_knob();
         return true;
     case KNOB_IN_DRAG:
+        s_dragging = in->phase != KNOB_DRAG_END;
         lock();
         globe_pan(&s_target, in->dx, in->dy);
         /* the finger moves the globe at once, no easing */
