@@ -52,7 +52,7 @@ int main(int argc, char **argv)
     globe_scene_t s = {pins, n, 5, true, 0, 0, false};
     globe_subsolar(1765204320 /* 2025-12-08 14:32 UTC */, &s.sun_lat, &s.sun_lng);
     struct { const char *name; globe_view_t v; } views[] = {
-        {"planet", {20, -75, 0.82f}}, {"atlantic", {35, -30, 1.8f}}, {"usa", {36, -90, 3.2f}},
+        {"planet", {20, -75, 0.94f}}, {"atlantic", {35, -30, 1.8f}}, {"usa", {36, -90, 3.2f}},
         {"florida", {28, -82.5, 5.5f}}, {"stpete", {27.77, -82.64, 9.5f}}, {"europe", {48, 8, 3.6f}}, {"deep", {36.16, -86.78, 13.0f}},
     };
     globe_hits_t hits;

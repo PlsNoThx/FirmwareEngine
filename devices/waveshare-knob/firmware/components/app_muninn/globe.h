@@ -2,11 +2,12 @@
  * globe.h - the knob's own globe: an orthographic Earth drawn into an RGB565
  * framebuffer, in Muninn's chart colours.
  *
- * It follows the phone's globe layer by layer (beta.js): paper and a brass
- * ring, an engraved sea, country tints with coast ink and sketched borders
- * (Muninn's own world.geo.json), relief from the same Terrarium elevation
- * tiles, the ruled graticule, banded night with city lamps, the limb tone,
- * paper grain, coins and the sight. Past zoom 6.5 the tints fade and Natural
+ * It follows the phone's globe layer by layer (beta.js): an engraved sea,
+ * country tints with coast ink and borders (Muninn's own world.geo.json),
+ * relief from the same Terrarium elevation tiles, the stippled clouds and
+ * their cast shadow, the ruled graticule, banded night with city lamps, the
+ * limb tone, paper grain, coins and the sight, all inside the phone's
+ * engraved spyglass ring on the screen's edge. Past zoom 6.5 the tints fade and Natural
  * Earth 1:50m land carries on.
  *
  * Plain C with no LVGL or ESP-IDF calls, so it also builds on a desktop for
@@ -39,6 +40,7 @@ typedef struct {
     uint32_t npolys;
     const uint8_t *tint;     /* countries only: per polygon tint class (the phone's `t`), else NULL */
     const uint8_t *border;   /* countries only: bit per point, set when the edge to the next point is a border, else NULL */
+    const uint8_t *dup;      /* countries only: set on the second copy of a shared border, which is not inked again */
 } globe_layer_t;
 
 typedef struct {
@@ -88,7 +90,7 @@ typedef struct {
     int selected;            /* pin index to ring, or -1 */
     bool night;              /* shade the night side and light the cities */
     float sun_lat, sun_lng;  /* subsolar point, from globe_subsolar() */
-    bool draft;              /* while moving: skip relief and paper grain */
+    bool draft;              /* while moving: skip relief, paper grain and the clouds' shadow */
 } globe_scene_t;
 
 /* Today's clouds: an 8-bit mask over latitude/longitude (w x h, row 0 at 90 N), built from

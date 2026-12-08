@@ -5,9 +5,10 @@
  * colours and opacities:
  *   paper, the sea disk with its engraved scallops, the soft coastal band,
  *   land (country tints to zoom 6.5, plain land after), lakes, then one pass
- *   per pixel for relief, banded night and the limb tone (and paper grain),
+ *   per pixel for relief, the stippled clouds and their shadow, banded night
+ *   and the limb tone (and paper grain),
  *   the graticule and its named lines, coast ink and sketched borders, city
- *   lamps, the brass ring and axis, coins and pins, the sight.
+ *   lamps, coins and pins, the sight, and the engraved ring of the spyglass.
  *
  * Speed: every vertex's sin/cos is computed once into a table, polygons
  * outside the visible cap are skipped by their bounding box, and while the
@@ -52,9 +53,7 @@
 #define C_NIGHT     HEX(0x2c2a40)   /* mn-night */
 #define C_LIMB      HEX(0x584222)   /* .orb gradient */
 #define C_LAMP      HEX(0xffd27a)
-#define C_CLOUD     HEX(0xfdfbf4)
-#define C_CLOUDSHADOW HEX(0x4a3f2e)
-#define C_RIM       HEX(0x7a5a33)   /* the ring frame */
+#define C_CLOUDSHADOW HEX(0x46341c)   /* rgb(70,52,28), the shadow canvas */
 #define C_INK       HEX(0x3a2f1e)
 #define C_FAV       HEX(0xa8481c)
 #define C_WTG       HEX(0x46707d)
@@ -504,27 +503,90 @@ static void sea(uint16_t *fb, const proj_t *p, float zoom, int ya, int yb)
     (void)zoom;
 }
 
+/* ---- strokes along polygon edges, thinned for the small screen ----
+ * At 360 px a 1:110m coast has several vertices per pixel at orbit zoom. Drawn edge by edge,
+ * every joint is blended twice and the line turns into a dark, lumpy cord. So the walk joins
+ * runs of edges of the same kind into segments at least MIN_SEG long, and polygons smaller
+ * than a few pixels get no ink at all (the fill alone reads better than a blot). */
+
+#define MIN_SEG  1.8f   /* px */
+#define MIN_POLY 3.0f   /* px across, below which a polygon gets no ink */
+
+enum { E_SKIP, E_COAST, E_BORDER };
+
+static inline int edge_kind(const globe_layer_t *L, uint32_t i, uint32_t k, uint32_t a)
+{
+    if (!s_front[i] || !s_front[k]) return E_SKIP;
+    uint32_t gi = i + a, gk = k + a;
+    /* Natural Earth's cut edges along the antimeridian and the south pole */
+    int16_t ln0 = L->pts[2 * gi + 1], ln1 = L->pts[2 * gk + 1], la0 = L->pts[2 * gi], la1 = L->pts[2 * gk];
+    if ((abs(ln0) >= 32390 && abs(ln1) >= 32390) || (la0 <= -16180 && la1 <= -16180)) return E_SKIP;
+    if (L->border && (L->border[gi >> 3] >> (gi & 7) & 1)) {
+        if (L->dup && (L->dup[gi >> 3] >> (gi & 7) & 1)) return E_SKIP;
+        return E_BORDER;
+    }
+    return E_COAST;
+}
+
+typedef struct {
+    uint16_t coast; int coast_a; float coast_w;
+    int border_a; float border_w;
+    int sketch_a;
+} stroke_t;
+
+static inline void stroke_seg(uint16_t *fb, int kind, const stroke_t *st, float x0, float y0, float x1, float y1)
+{
+    if (kind == E_COAST) {
+        if (st->coast_a > 0) aa_line(fb, x0, y0, x1, y1, st->coast, st->coast_a, st->coast_w);
+    } else if (kind == E_BORDER) {
+        if (st->border_a > 0) aa_line(fb, x0, y0, x1, y1, C_BORDER, st->border_a, st->border_w);
+        if (st->sketch_a > 0) aa_line(fb, x0 + 1.0f, y0 + 1.0f, x1 + 1.0f, y1 + 1.0f, C_SKETCH, st->sketch_a, 0.7f);
+    }
+}
+
+/* Stroke polygon j (already projected into s_px/s_py/s_front). */
+static void stroke_poly(uint16_t *fb, const globe_layer_t *L, uint32_t j, const stroke_t *st)
+{
+    uint32_t a = L->rings[L->polys[j]];
+    uint32_t n = L->rings[L->polys[j + 1]] - a;
+    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+    for (uint32_t i = 0; i < n; i++) {
+        if (!s_front[i]) continue;
+        x0 = fminf(x0, s_px[i]); x1 = fmaxf(x1, s_px[i]); y0 = fminf(y0, s_py[i]); y1 = fmaxf(y1, s_py[i]);
+    }
+    if (x1 - x0 < MIN_POLY && y1 - y0 < MIN_POLY) return;
+    for (uint32_t r = L->polys[j]; r < L->polys[j + 1]; r++) {
+        uint32_t s = L->rings[r] - a, e = L->rings[r + 1] - a;
+        if (e - s < 2) continue;
+        uint32_t anchor = s;
+        int run = edge_kind(L, s, s + 1 < e ? s + 1 : s, a);
+        for (uint32_t i = s; i < e; i++) {
+            uint32_t k = i + 1 < e ? i + 1 : s;
+            int kind = edge_kind(L, i, k, a);
+            if (kind != run) {
+                if (anchor != i && run != E_SKIP) stroke_seg(fb, run, st, s_px[anchor], s_py[anchor], s_px[i], s_py[i]);
+                anchor = i;
+                run = kind;
+            }
+            float dx = s_px[k] - s_px[anchor], dy = s_py[k] - s_py[anchor];
+            if (k == s || dx * dx + dy * dy >= MIN_SEG * MIN_SEG) {
+                if (run != E_SKIP) stroke_seg(fb, run, st, s_px[anchor], s_py[anchor], s_px[k], s_py[k]);
+                anchor = k;
+            }
+        }
+    }
+}
+
 /* Land: polygons of a layer, filled; countries carry their tint wash. */
 static void land(uint16_t *fb, const ctx_t *cx, const globe_layer_t *L, uint16_t base, float tint_op, float band_op)
 {
     const trig_t *T = table_for(L);
     if (!T || !scratch(s_max_poly_pts)) return;
+    /* the soft coastal band under the land: wide, faint (mn-coast-band); seaward half shows */
+    stroke_t band = {C_COASTBAND, (int)(band_op * 0.32f * 256), 4.0f, 0, 0, 0};
     for (uint32_t j = 0; j < L->npolys; j++) {
         if (!poly_visible(cx->p, L, j) || !project_poly(cx->p, L, T, j)) continue;
-        uint32_t a = L->rings[L->polys[j]];
-        /* the soft coastal band under the land: wide, faint, blurred (mn-coast-band) */
-        if (band_op > 0) {
-            for (uint32_t r = L->polys[j]; r < L->polys[j + 1]; r++) {
-                uint32_t s = L->rings[r] - a, e = L->rings[r + 1] - a;
-                for (uint32_t i = s; i < e; i++) {
-                    uint32_t k = i + 1 < e ? i + 1 : s;
-                    uint32_t gi = i + a;
-                    if (!s_front[i] || !s_front[k]) continue;
-                    if (L->border && (L->border[gi >> 3] >> (gi & 7) & 1)) continue;
-                    aa_line(fb, s_px[i], s_py[i], s_px[k], s_py[k], C_COASTBAND, (int)(band_op * 0.45f * 256), 4.5f);
-                }
-            }
-        }
+        if (band.coast_a > 0) stroke_poly(fb, L, j, &band);
         uint16_t col = base;
         if (L->tint && tint_op > 0) {
             uint8_t t = L->tint[j] < 5 ? L->tint[j] : 4;
@@ -534,33 +596,15 @@ static void land(uint16_t *fb, const ctx_t *cx, const globe_layer_t *L, uint16_t
     }
 }
 
-/* Ink along a layer's edges: coast, and for countries the borders with their sketched twin. */
+/* Ink along a layer's edges: coast, and for countries the borders (and their faint sketched twin). */
 static void ink(uint16_t *fb, const ctx_t *cx, const globe_layer_t *L, uint16_t coast, float coast_op, float coast_w, float border_op, float sketch_op)
 {
     const trig_t *T = table_for(L);
     if (!T || !scratch(s_max_poly_pts)) return;
+    stroke_t st = {coast, (int)(coast_op * 256), coast_w, (int)(border_op * 256), 0.8f, (int)(sketch_op * 256)};
     for (uint32_t j = 0; j < L->npolys; j++) {
         if (!poly_visible(cx->p, L, j) || !project_poly(cx->p, L, T, j)) continue;
-        uint32_t a = L->rings[L->polys[j]];
-        for (uint32_t r = L->polys[j]; r < L->polys[j + 1]; r++) {
-            uint32_t s = L->rings[r] - a, e = L->rings[r + 1] - a;
-            for (uint32_t i = s; i < e; i++) {
-                uint32_t k = i + 1 < e ? i + 1 : s, gi = i + a, gk = k + a;
-                if (!s_front[i] || !s_front[k]) continue;
-                /* skip Natural Earth's cut edges along the antimeridian and the south pole */
-                int16_t ln0 = L->pts[2 * gi + 1], ln1 = L->pts[2 * gk + 1], la0 = L->pts[2 * gi], la1 = L->pts[2 * gk];
-                if ((abs(ln0) >= 32390 && abs(ln1) >= 32390) || (la0 <= -16180 && la1 <= -16180)) continue;
-                bool border = L->border && (L->border[gi >> 3] >> (gi & 7) & 1);
-                if (border) {
-                    /* each shared edge is drawn twice (once per country); draw it from one side only */
-                    if (gi > gk) continue;
-                    if (border_op > 0) aa_line(fb, s_px[i], s_py[i], s_px[k], s_py[k], C_BORDER, (int)(border_op * 256), 1.0f);
-                    if (sketch_op > 0) aa_line(fb, s_px[i] + 1.3f, s_py[i] + 1.3f, s_px[k] + 1.3f, s_py[k] + 1.3f, C_SKETCH, (int)(sketch_op * 256), 0.8f);
-                } else if (coast_op > 0) {
-                    aa_line(fb, s_px[i], s_py[i], s_px[k], s_py[k], coast, (int)(coast_op * 256), coast_w);
-                }
-            }
-        }
+        stroke_poly(fb, L, j, &st);
     }
 }
 
@@ -578,6 +622,8 @@ static inline float cloud_at(float u, float v)
 {
     int x0 = (int)floorf(u), y0 = (int)floorf(v);
     float tx = u - x0, ty = v - y0;
+    /* eased between cells: magnified at regional zoom, straight bilinear shows the mask's facets */
+    tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
     int x1 = x0 + 1, y1 = y0 + 1;
     x0 = ((x0 % s_cw) + s_cw) % s_cw; x1 = ((x1 % s_cw) + s_cw) % s_cw;
     if (y0 < 0) y0 = 0;
@@ -586,6 +632,145 @@ static inline float cloud_at(float u, float v)
     if (y1 >= s_ch) y1 = s_ch - 1;
     const uint8_t *r0 = s_clouds + y0 * s_cw, *r1 = s_clouds + y1 * s_cw;
     return (r0[x0] * (1 - tx) + r0[x1] * tx) * (1 - ty) + (r1[x0] * (1 - tx) + r1[x1] * tx) * ty;
+}
+
+/* ---- the clouds, stippled like the phone's (beta.js GL_FIELD / GL_DRAW / GL_SHADOW) ----
+ * The deck is a grid of round dots at a fixed screen pitch. Each dot reads the cloud mask at its
+ * centre: thin cloud makes small dots, thick cloud larger overlapping ones in three cream washes,
+ * a sepia dot marks the deck's outer edge, and the shadow is the dots' coverage, smoothed,
+ * offset away from the sun and tinted sepia. The phone's pitch is 2.6 CSS px; a knob pixel is
+ * about 0.77 of one, so 3.2 here. */
+
+#define CLOUD_PITCH 3.2f
+#define CLOUD_M     (CLOUD_PITCH * 12)                 /* margin past the screen, for the shadow's reach */
+#define CLOUD_G     ((int)((GLOBE_W + 2 * CLOUD_M) / CLOUD_PITCH) + 2)
+#define CT1 58
+#define CT2 110
+#define CT3 180
+/* Every other row of dots sits half a pitch over, as an engraver's stipple does. The phone's
+   square grid is fine at three device pixels to the CSS pixel; at one, its deck edges step. */
+#define DOT_X(gx, gy) (((gx) + 0.5f + 0.5f * ((gy) & 1)) * CLOUD_PITCH - CLOUD_M)
+#define DOT_Y(gy)     (((gy) + 0.5f) * CLOUD_PITCH - CLOUD_M)
+
+/* per dot: mask value, limb nearness (0..255), radius (px * 64), cast-shadow alpha (0..255) */
+static uint8_t *s_cf, *s_cg, *s_cr, *s_cs;
+
+static inline float cloud_radius(int F, int G)
+{
+    return CLOUD_PITCH * (0.5f + 0.55f * fminf(1.0f, (F - CT1) / (255.0f - CT1))) * (0.6f + 0.4f * G * (1 / 255.0f));
+}
+
+static inline float smooth01(float e0, float e1, float x)
+{
+    float t = clampf((x - e0) / (e1 - e0), 0, 1);
+    return t * t * (3 - 2 * t);
+}
+
+/* the stipple seen through a blur is its coverage: dot area per pitch squared (GL_SHADOW) */
+static inline float shadow_alpha(int F, int G)
+{
+    if (F < CT1 - 8) return 0;
+    float r = cloud_radius(F > CT1 ? F : CT1, G), area = fminf(1, (float)M_PI * r * r / (CLOUD_PITCH * CLOUD_PITCH));
+    return 1 - (1 - 0.58f * area * smooth01(CT1 - 7.6f, CT1 + 7.6f, F))
+             * (1 - 0.70f * area * smooth01(CT2 - 7.6f, CT2 + 7.6f, F))
+             * (1 - 0.86f * area * smooth01(CT3 - 7.6f, CT3 + 7.6f, F));
+}
+
+/* one dot's field value: the mask at its centre, and how far it sits inside the limb */
+static void cloud_field_rows(const proj_t *p, int ga, int gb)
+{
+    float R = p->R, inv = 1.0f / R;
+    float ex = -p->sl0, ey = p->cl0;
+    float nx = -p->sp0 * p->cl0, ny = -p->sp0 * p->sl0, nz = p->cp0;
+    float ux = p->cp0 * p->cl0, uy = p->cp0 * p->sl0, uz = p->sp0;
+    for (int gy = ga; gy < gb; gy++) {
+        float cy = DOT_Y(gy);
+        for (int gx = 0; gx < CLOUD_G; gx++) {
+            int i = gy * CLOUD_G + gx;
+            float cx = DOT_X(gx, gy);
+            float X = (cx - CX) * inv, Yn = (CY - cy) * inv, d2 = X * X + Yn * Yn;
+            s_cf[i] = 0; s_cg[i] = 0; s_cr[i] = 0; s_cs[i] = 0;
+            if (d2 >= 0.995f * 0.995f) continue;
+            float Z = sqrtf(1 - d2);
+            float wx = X * ex + Yn * nx + Z * ux, wy = X * ey + Yn * ny + Z * uy, wz = Yn * nz + Z * uz;
+            float lat = fast_atan2f(wz, sqrtf(wx * wx + wy * wy)), lng = fast_atan2f(wy, wx);
+            float u = (lng * (1 / (2 * (float)M_PI)) + 0.5f) * s_cw - 0.5f, v = (0.5f - lat * (1 / (float)M_PI)) * s_ch - 0.5f;
+            int F = (int)cloud_at(u, v);
+            int G = (int)(clampf((0.995f - sqrtf(d2)) / 0.08f, 0, 1) * 255);
+            s_cf[i] = (uint8_t)F; s_cg[i] = (uint8_t)G;
+            if (F >= CT1) s_cr[i] = (uint8_t)fminf(255, cloud_radius(F, G) * 64);
+            /* the shadow's own limb fade, at the dot (GL_SHADOW's limb(q)) */
+            float lq = clampf((0.995f - sqrtf(d2)) / 0.135f, 0, 1);
+            s_cs[i] = (uint8_t)(shadow_alpha(F, G) * lq * 255);
+        }
+    }
+}
+
+static inline int cf_at(int gx, int gy)
+{
+    return ((unsigned)gx < (unsigned)CLOUD_G && (unsigned)gy < (unsigned)CLOUD_G) ? s_cf[gy * CLOUD_G + gx] : 0;
+}
+
+/* the cloud layer's colour (premultiplied, 0..1) and alpha at a screen point */
+static inline float cloud_px(float px, float py, float *r, float *g, float *b)
+{
+    int g0y = (int)floorf((py + CLOUD_M) / CLOUD_PITCH);
+    float c1 = 0, c2 = 0, c3 = 0;
+    for (int dy = -1; dy <= 1; dy++) {
+        int gy = g0y + dy;
+        if ((unsigned)gy >= (unsigned)CLOUD_G) continue;
+        float ddy = py - DOT_Y(gy);
+        int gxc = (int)floorf((px + CLOUD_M) / CLOUD_PITCH - 0.5f * (gy & 1));
+        for (int dx = -1; dx <= 1; dx++) {
+            int gx = gxc + dx;
+            if ((unsigned)gx >= (unsigned)CLOUD_G) continue;
+            int i = gy * CLOUD_G + gx, F = s_cf[i];
+            if (F < CT1) continue;
+            float rad = s_cr[i] * (1 / 64.0f), ddx = px - DOT_X(gx, gy);
+            float d2 = ddx * ddx + ddy * ddy;
+            if (d2 >= (rad + 0.5f) * (rad + 0.5f)) continue;
+            float cv = clampf(rad - sqrtf(d2) + 0.5f, 0, 1);
+            if (cv > c1) c1 = cv;
+            if (F >= CT2 && cv > c2) c2 = cv;
+            if (F >= CT3 && cv > c3) c3 = cv;
+        }
+    }
+    float al = 0, cr = 0, cg = 0, cb = 0, k;
+    if (c1 > 0) {
+        k = 0.58f * c1; cr = 232 / 255.f * k; cg = 224 / 255.f * k; cb = 206 / 255.f * k; al = k;
+        k = 0.70f * c2; cr = 245 / 255.f * k + cr * (1 - k); cg = 240 / 255.f * k + cg * (1 - k); cb = 228 / 255.f * k + cb * (1 - k); al = k + al * (1 - k);
+        k = 0.86f * c3; cr = 252 / 255.f * k + cr * (1 - k); cg = 250 / 255.f * k + cg * (1 - k); cb = 243 / 255.f * k + cb * (1 - k); al = k + al * (1 - k);
+    }
+    /* the outer ring, dotted in sepia: a dot on the edge of the deck */
+    int g0x = (int)floorf((px + CLOUD_M) / CLOUD_PITCH - 0.5f * (g0y & 1));
+    int f0 = cf_at(g0x, g0y);
+    if (f0 >= CT1 && (cf_at(g0x + 1, g0y) < CT1 || cf_at(g0x - 1, g0y) < CT1 || cf_at(g0x, g0y + 1) < CT1 || cf_at(g0x, g0y - 1) < CT1)) {
+        float ddx = px - DOT_X(g0x, g0y), ddy = py - DOT_Y(g0y);
+        float rr = CLOUD_PITCH * 0.22f * s_cg[g0y * CLOUD_G + g0x] * (1 / 255.0f);
+        k = 0.42f * clampf(rr - sqrtf(ddx * ddx + ddy * ddy) + 0.5f, 0, 1);
+        if (k > 0) { cr = 84 / 255.f * k + cr * (1 - k); cg = 64 / 255.f * k + cg * (1 - k); cb = 36 / 255.f * k + cb * (1 - k); al = k + al * (1 - k); }
+    }
+    *r = cr; *g = cg; *b = cb;
+    return al;
+}
+
+/* the cast shadow at a (shifted) screen point: the dots' shadow alpha, read smoothly, 0..1 */
+static inline float cloud_shadow(float qx, float qy)
+{
+    float gy = (qy + CLOUD_M) / CLOUD_PITCH - 0.5f;
+    int iy = (int)floorf(gy);
+    if (iy < 0 || iy + 1 >= CLOUD_G) return 0;
+    float ty = gy - iy, v[2];
+    for (int k = 0; k < 2; k++) {
+        int row = iy + k;
+        float gx = (qx + CLOUD_M) / CLOUD_PITCH - 0.5f - 0.5f * (row & 1);
+        int ix = (int)floorf(gx);
+        if (ix < 0 || ix + 1 >= CLOUD_G) return 0;
+        float tx = gx - ix;
+        const uint8_t *c = s_cs + row * CLOUD_G + ix;
+        v[k] = c[0] * (1 - tx) + c[1] * tx;
+    }
+    return (v[0] * (1 - ty) + v[1] * ty) * (1 / 255.0f);
 }
 
 static inline int relief_at(int x, int y)
@@ -637,13 +822,17 @@ static void surface(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float
     float night_fade = s->night ? zi(zoom, 5, 1, 7.5f, 0) : 0;
     float rel = (s_relief && !s->draft) ? zi(zoom, 2, 1.0f, 8, 0.55f) * zi(zoom, 7, 1, 9.5f, 0) : 0;
     bool limb = R < 600;
-    /* clouds: 0.8 to zoom 4.6, gone by 6 (cloudOpacity); the shadow is the deck shifted a few pixels from the light */
-    float cloud_op = s_clouds ? (zoom <= 4.6f ? 0.8f : zi(zoom, 4.6f, 0.8f, 6, 0)) : 0;
-    float sh_du = 0, sh_dv = 0;
+    /* clouds: 0.8 to zoom 4.6, gone by 6 (cloudOpacity); the shadow layer runs at 0.55 of that */
+    float cloud_op = (s_clouds && s_cf) ? (zoom <= 4.6f ? 0.8f : zi(zoom, 4.6f, 0.8f, 6, 0)) : 0;
+    float sh_x = 0, sh_y = 0;
     if (cloud_op > 0) {
-        float cells_per_rad_u = s_cw / (2 * (float)M_PI), cells_per_rad_v = s_ch / (float)M_PI;
-        sh_du = -4.0f / R * cells_per_rad_u;   /* the shadow falls down-right: sample up-left */
-        sh_dv = -4.0f / R * cells_per_rad_v;
+        /* away from the sun. The phone casts it 11% of the radius (at most 44 px); on the knob's
+           small disc that throw reads as a second, dark deck, so it is about half that */
+        float vx, vy, vz, off = fminf(R * 0.055f, 20);
+        to_view(p, s->sun_lat, s->sun_lng, &vx, &vy, &vz);
+        float n = sqrtf(vx * vx + vy * vy);
+        if (n > 0.15f) { sh_x = -vx / n * off; sh_y = vy / n * off; }
+        else { sh_x = 0.423f * off; sh_y = 0.906f * off; }   /* the phone's resting sun, azimuth 335 */
     }
     float sx = 0, sy = 0, sz = 0;
     if (night_fade > 0) to_view(p, s->sun_lat, s->sun_lng, &sx, &sy, &sz);
@@ -667,7 +856,7 @@ static void surface(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float
             float Z = sqrtf(z2);
             uint16_t c = row[x];
             float lat = 0, lng = 0;
-            if (rel > 0 || cloud_op > 0) {
+            if (rel > 0) {
                 float wx = X * ex + Yn * nx + Z * ux, wy = X * ey + Yn * ny + Z * uy, wz = Yn * nz + Z * uz;
                 lat = fast_atan2f(wz, sqrtf(wx * wx + wy * wy));
                 lng = fast_atan2f(wy, wx);
@@ -682,13 +871,24 @@ static void surface(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float
                 else if (v < -0.05f) c = mix(c, C_SHADOW, (int)(-v * sh_a));
             }
             if (cloud_op > 0) {
-                float u = (lng * (1 / (2 * (float)M_PI)) + 0.5f) * s_cw - 0.5f, v = (0.5f - lat * (1 / (float)M_PI)) * s_ch - 0.5f;
-                float cov = cloud_at(u, v);
-                if (!s->draft) {
-                    float sh = cloud_at(u + sh_du, v + sh_dv);
-                    if (sh > cov) c = mix(c, C_CLOUDSHADOW, (int)((sh - cov) * cloud_op * 0.55f));
+                float px = x + 0.5f, py = y + 0.5f, d = sqrtf(X * X + Yn * Yn);
+                if (!s->draft && d < 0.99f) {
+                    /* softened over a few pixels, as the phone's half-density canvas is */
+                    float qx = px - sh_x, qy = py - sh_y;
+                    float sh = 0.25f * (cloud_shadow(qx - 1.6f, qy - 1.6f) + cloud_shadow(qx + 1.6f, qy - 1.6f)
+                                      + cloud_shadow(qx - 1.6f, qy + 1.6f) + cloud_shadow(qx + 1.6f, qy + 1.6f));
+                    float a = sh * 0.85f * cloud_op * 0.4f;
+                    if (a > 0.004f) c = mix(c, C_CLOUDSHADOW, (int)(a * 256));
                 }
-                if (cov > 2) c = mix(c, C_CLOUD, (int)(cov * cloud_op));
+                float cr, cg, cb, al = cloud_px(px, py, &cr, &cg, &cb);
+                if (al > 0.004f) {
+                    float m = clampf((0.995f - d) / 0.135f, 0, 1) * cloud_op;
+                    if (m > 0) {
+                        float br = ((c >> 11) & 31) / 31.0f, bg = ((c >> 5) & 63) / 63.0f, bb = (c & 31) / 31.0f;
+                        br = br * (1 - al * m) + cr * m; bg = bg * (1 - al * m) + cg * m; bb = bb * (1 - al * m) + cb * m;
+                        c = (uint16_t)(((int)(br * 31 + 0.5f) << 11) | ((int)(bg * 63 + 0.5f) << 5) | (int)(bb * 31 + 0.5f));
+                    }
+                }
             }
             if (night_fade > 0) {
                 float alt = X * sx + Yn * sy + Z * sz;
@@ -716,8 +916,8 @@ static void grain(uint16_t *fb, int ya, int yb)
         const uint8_t *g = s_grain[y & 63];
         for (int x = 0; x < GLOBE_W; x++) {
             int v = g[x & 63];
-            if (v < 40) row[x] = mix(row[x], 0x0000, 10);
-            else if (v > 225) row[x] = mix(row[x], 0xFFFF, 14);
+            if (v < 28) row[x] = mix(row[x], 0x0000, 6);
+            else if (v > 236) row[x] = mix(row[x], 0xFFFF, 8);
         }
     }
 }
@@ -800,74 +1000,50 @@ static void lamps(uint16_t *fb, const proj_t *p, const globe_scene_t *s, float z
     }
 }
 
-/* ---- the spyglass: a brass ring on the screen's edge, turning with the zoom ---- */
+/* ---- the spyglass: the phone's engraved ring (drawRim), fixed on the screen's edge ----
+ * Paper outside the glass, then three ruled circles and two engraved scales in the rim ink,
+ * at the phone's offsets from the sphere's edge. The inner scale turns with the zoom one way,
+ * the outer one the other way and faster, as the phone's rimspin and rimspin2 do. */
 
 #define LENS_R   157.0f          /* the glass: the map shows inside this */
-#define RING_OUT 180.0f
-#define RING_TURN_PER_ZOOM 36.0f /* degrees the ring turns per zoom level (about 13 a knob click) */
+#define RING_TURN_PER_ZOOM 36.0f /* degrees the inner scale turns per zoom level (about 13 a knob click) */
+#define C_RIMINK HEX(0x5a4429)   /* --rim */
 
-#define C_BRASS     HEX(0xb08d57)
-#define C_BRASS_LT  HEX(0xe6cf98)
-#define C_BRASS_DK  HEX(0x6e5128)
-#define C_ENGRAVE   HEX(0x4a3620)
-
-static uint16_t *s_brass;       /* the shaded ring, computed once (PSRAM) */
-
-static void make_brass(void)
+static void paper_rows(uint16_t *fb, int ya, int yb)
 {
-    s_brass = GLOBE_ALLOC(GLOBE_W * GLOBE_H * sizeof(uint16_t));
-    if (!s_brass) return;
-    for (int y = 0; y < GLOBE_H; y++)
+    for (int y = ya; y < yb; y++) {
+        float dy = y + 0.5f - CY;
+        uint16_t *row = fb + y * GLOBE_W;
+        float in = LENS_R - 1;
+        int xi = fabsf(dy) < in ? (int)floorf(sqrtf(in * in - dy * dy)) : 0;
         for (int x = 0; x < GLOBE_W; x++) {
-            float dx = x + 0.5f - CX, dy = y + 0.5f - CY, d = sqrtf(dx * dx + dy * dy);
-            if (d < LENS_R - 1) { s_brass[y * GLOBE_W + x] = 0; continue; }
-            /* a rolled bevel across the band, lit from the upper left */
-            float t = clampf((d - LENS_R) / (RING_OUT - LENS_R), 0, 1);
-            float bevel = sinf(t * (float)M_PI);                        /* 0 at the edges, 1 mid-band */
-            float light = (-dx * 0.62f - dy * 0.78f) / fmaxf(d, 1);      /* -1 .. 1 */
-            float v = 0.35f + 0.45f * bevel + 0.25f * light * (0.4f + bevel);
-            uint16_t c = v >= 0.5f ? mix(C_BRASS, C_BRASS_LT, (int)((v - 0.5f) * 2 * 256)) : mix(C_BRASS_DK, C_BRASS, (int)(v * 2 * 256));
-            if (c == 0) c = 1;
-            s_brass[y * GLOBE_W + x] = c;
+            if (xi && x == CX - xi) { x = CX + xi - 1; continue; }
+            float dx = x + 0.5f - CX, d = sqrtf(dx * dx + dy * dy);
+            float cov = clampf(d - LENS_R + 0.5f, 0, 1);
+            if (cov >= 1) row[x] = C_PAPER;
+            else if (cov > 0) row[x] = mix(row[x], C_PAPER, (int)(cov * 256));
         }
+    }
 }
 
-static void brass_rows(uint16_t *fb, int ya, int yb)
+static void ticks(uint16_t *fb, float rot, int step, float r0, float r1, int long_every, float long_r1, float w, int a)
 {
-    if (s_brass) {
-        for (int y = ya; y < yb; y++) {
-            float dy = y + 0.5f - CY;
-            if (fabsf(dy) < LENS_R - 2) {
-                /* only the two arcs of this row outside the glass */
-                int xi = (int)floorf(sqrtf((LENS_R - 2) * (LENS_R - 2) - dy * dy));
-                uint16_t *row = fb + y * GLOBE_W;
-                const uint16_t *br = s_brass + y * GLOBE_W;
-                for (int x = 0; x < CX - xi; x++) if (br[x]) row[x] = br[x];
-                for (int x = CX + xi; x < GLOBE_W; x++) if (br[x]) row[x] = br[x];
-            } else {
-                for (int x = 0; x < GLOBE_W; x++) if (s_brass[y * GLOBE_W + x]) fb[y * GLOBE_W + x] = s_brass[y * GLOBE_W + x];
-            }
-        }
+    for (int d = 0; d < 360; d += step) {
+        float t = (d + rot) * DEG, sn = sinf(t), cs = cosf(t);
+        float rr = (long_every && d % long_every == 0) ? long_r1 : r1;
+        aa_line(fb, CX + sn * r0, CY - cs * r0, CX + sn * rr, CY - cs * rr, C_RIMINK, a, w);
     }
 }
 
 static void spyglass(uint16_t *fb, float zoom)
 {
-    /* the rim of the glass: a dark seat and a bright lip */
-    aa_circle(fb, CX, CY, LENS_R - 0.5f, 2.0f, C_ENGRAVE, 230);
-    aa_circle(fb, CX, CY, LENS_R + 2.0f, 1.0f, C_BRASS_LT, 160);
-    aa_circle(fb, CX, CY, 174.5f, 0.9f, C_ENGRAVE, 150);
-    aa_circle(fb, CX, CY, 175.4f, 0.8f, C_BRASS_LT, 110);
-    /* the engraved scale, turning with the zoom: a tick every 2 degrees, long every 10, longest every 30 */
+    const float rs = LENS_R, k = 0.9f * 256;   /* the rim canvas sits at 0.9 */
     float rot = zoom * RING_TURN_PER_ZOOM;
-    for (int d = 0; d < 360; d += 2) {
-        float a = (d + rot) * DEG, sn = sinf(a), cs = cosf(a);
-        float r0 = LENS_R + 4, r1 = LENS_R + (d % 30 == 0 ? 15 : d % 10 == 0 ? 11 : 7);
-        float w = d % 10 == 0 ? 1.2f : 0.8f;
-        aa_line(fb, CX + sn * r0, CY - cs * r0, CX + sn * r1, CY - cs * r1, C_ENGRAVE, d % 10 == 0 ? 220 : 160, w);
-        /* the cut's lit edge, half a pixel over */
-        aa_line(fb, CX + sn * r0 + 0.7f, CY - cs * r0 + 0.5f, CX + sn * r1 + 0.7f, CY - cs * r1 + 0.5f, C_BRASS_LT, 90, 0.6f);
-    }
+    aa_circle(fb, CX, CY, rs + 1.5f, 1.6f, C_RIMINK, (int)(0.85f * k));
+    ticks(fb, rot, 2, rs + 2.5f, rs + 7, 10, rs + 10.5f, 1.0f, (int)(0.6f * k));
+    aa_circle(fb, CX, CY, rs + 11, 2.2f, C_RIMINK, (int)(0.75f * k));
+    ticks(fb, -rot * 1.47f, 5, rs + 13, rs + 19, 0, 0, 0.9f, (int)(0.45f * k));
+    aa_circle(fb, CX, CY, rs + 20, 1.0f, C_RIMINK, (int)(0.55f * k));
 }
 
 /* ---- pins: clustered into coins, like the app's (clusterRadius 46) ---- */
@@ -886,8 +1062,7 @@ static void pins(uint16_t *fb, const proj_t *p, const globe_scene_t *s, globe_hi
         float x, y;
         if (proj_pt(p, s->pins[i].lat, s->pins[i].lng, &x, &y) < 0) continue;
         float ex = x - CX, ey = y - CY;
-        if (ex * ex + ey * ey > 152.0f * 152.0f) continue;   /* under the brass */
-        if (i == s->selected) { sel_x = x; sel_y = y; }
+        if (ex * ex + ey * ey > 152.0f * 152.0f) continue;   /* under the ring */
         cell_t *c = &cells[(int)(y / CELL) * GRID + (int)(x / CELL)];
         if (!c->n) c->first = i;
         c->n++;
@@ -924,6 +1099,7 @@ static void pins(uint16_t *fb, const proj_t *p, const globe_scene_t *s, globe_hi
         float x = c->sx / c->n, y = c->sy / c->n, r;
         if (c->n == 1) {
             r = dot_r + 0.4f;
+            if (c->first == s->selected) { sel_x = x; sel_y = y; }   /* only a pin on its own shows as chosen */
             glow(fb, x, y, glow_r, C_SELECT, 60);
             aa_disc(fb, x, y, dot_r + 0.8f, C_PINRIM, 256);
             aa_disc(fb, x, y, dot_r, s->pins[c->first].fav ? C_FAV : C_WTG, 256);
@@ -1012,7 +1188,10 @@ static void pass_rows(void *arg, int ya, int yb)
         if (!a->s->draft) grain(a->fb, ya, yb);
         break;
     case 2:
-        brass_rows(a->fb, ya, yb);
+        paper_rows(a->fb, ya, yb);
+        break;
+    case 3:   /* the cloud dots: screen rows map onto rows of the dot grid */
+        cloud_field_rows(a->p, ya * CLOUD_G / GLOBE_H, yb * CLOUD_G / GLOBE_H);
         break;
     }
 }
@@ -1033,7 +1212,13 @@ void globe_render(uint16_t *fb, const globe_view_t *v, const globe_scene_t *s, g
     /* one-time tables, before any pass can run on two cores */
     if (!s_waves_ready) make_waves();
     if (!s_grain_ready) { make_grain(); make_bands(); }
-    if (!s_brass) make_brass();
+    if (!s_cf && s_clouds) {
+        s_cf = GLOBE_ALLOC(CLOUD_G * CLOUD_G);
+        s_cg = GLOBE_ALLOC(CLOUD_G * CLOUD_G);
+        s_cr = GLOBE_ALLOC(CLOUD_G * CLOUD_G);
+        s_cs = GLOBE_ALLOC(CLOUD_G * CLOUD_G);
+        if (!s_cf || !s_cg || !s_cr || !s_cs) { free(s_cf); free(s_cg); free(s_cr); free(s_cs); s_cf = s_cg = s_cr = s_cs = NULL; }
+    }
     pass_t pa = {fb, &p, s, z, 0};
 
     run_rows(&pa, 0);   /* paper and the engraved sea */
@@ -1046,12 +1231,15 @@ void globe_render(uint16_t *fb, const globe_view_t *v, const globe_scene_t *s, g
     }
     land(fb, &cx, z >= 2.5f ? &globe_lakes50 : &globe_lakes110, C_SEA, 0, 0);
 
+    if (s_cf && z < 6) run_rows(&pa, 3);   /* the cloud dots, before the pass that draws them */
     run_rows(&pa, 1);   /* relief, clouds, night, limb, grain */
     graticule(fb, &p, z);
 
     /* ink: coast and borders, faint at orbit, firmer as you approach */
     float border_op = z < 5 ? zi(z, 1, 0.4f, 5, 0.6f) : zi(z, 5, 0.6f, 8, 0.85f);
-    float sketch_op = s->draft ? 0 : zi(z, 1, 0.2f, 6, 0.35f);
+    /* the sketched twin is a high-density touch: at 360 px it doubles the border into a smear,
+       so it stays as a faint hairline only once the country is big on screen */
+    float sketch_op = s->draft ? 0 : zi(z, 3.5f, 0, 6, 0.22f);
     if (z < 6.5f) {
         float coast_op = zi(z, 4.5f, 0.55f, 6.5f, 0.4f);
         ink(fb, &cx, &globe_countries, C_COASTINK, coast_op, 0.9f, border_op * zi(z, 9, 1, 10, 0), sketch_op);
@@ -1064,7 +1252,7 @@ void globe_render(uint16_t *fb, const globe_view_t *v, const globe_scene_t *s, g
     lamps(fb, &p, s, z);
     pins(fb, &p, s, hits, z);
     sight(fb, z);
-    run_rows(&pa, 2);   /* the brass */
+    run_rows(&pa, 2);   /* paper outside the glass */
     spyglass(fb, z);
 }
 

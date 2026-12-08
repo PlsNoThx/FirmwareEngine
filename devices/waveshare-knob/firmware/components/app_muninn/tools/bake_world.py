@@ -77,7 +77,7 @@ def layer(name, path, min_points=4, countries=False):
     for b in bbox:
         o.append("  " + ",".join(map(str, b)) + ",")
     o.append("};")
-    tint_ref = border_ref = "NULL"
+    tint_ref = border_ref = dup_ref = "NULL"
     if countries:
         # an edge two countries share is a border; an edge only one has is coast
         from collections import Counter
@@ -91,13 +91,20 @@ def layer(name, path, min_points=4, countries=False):
                 count[key] += 1
                 edges.append(key)
         bits = bytearray((len(pts) + 7) // 8)
+        dup = bytearray((len(pts) + 7) // 8)
+        seen = set()
         for i, key in enumerate(edges):
             if count[key] > 1:
                 bits[i >> 3] |= 1 << (i & 7)
+                # the neighbour's copy of a border already inked: draw each border once
+                if key in seen:
+                    dup[i >> 3] |= 1 << (i & 7)
+                seen.add(key)
         o.append(f"static const uint8_t {name}_border[] = {{" + ",".join(map(str, bits)) + "};")
+        o.append(f"static const uint8_t {name}_dup[] = {{" + ",".join(map(str, dup)) + "};")
         o.append(f"static const uint8_t {name}_tint[] = {{" + ",".join(map(str, tints)) + "};")
-        tint_ref, border_ref = f"{name}_tint", f"{name}_border"
-    o.append(f"const globe_layer_t {name} = {{ {name}_pts, {name}_rings, {name}_polys, {name}_bbox, {len(polys) - 1}, {tint_ref}, {border_ref} }};")
+        tint_ref, border_ref, dup_ref = f"{name}_tint", f"{name}_border", f"{name}_dup"
+    o.append(f"const globe_layer_t {name} = {{ {name}_pts, {name}_rings, {name}_polys, {name}_bbox, {len(polys) - 1}, {tint_ref}, {border_ref}, {dup_ref} }};")
     return "\n".join(o)
 
 

@@ -44,13 +44,21 @@ To unpair, use **unlink** under Taste → Knob. The knob goes back to showing a 
 | `Kconfig` | `MUNINN_URL`, the server (default `https://muninn.ianquimby.com`) |
 
 - **The globe follows the phone's map code layer by layer** (Muninn `public/beta/beta.js`), with its
-  colours and opacities: paper and the brass ring with the leaning axis, the engraved sea, country
-  tints from Muninn's own `world.geo.json` with coast ink and sketched borders, relief from the same
-  Terrarium elevation tiles, the graticule with named lines, fifteen night bands and city lamps
-  (once SNTP has set the clock), the limb tone, paper grain, and coins like the app's. Past zoom 6.5
-  the tints fade and Natural Earth 1:50m land carries on. The zoom numbers are MapLibre's, so the
-  knob and the phone agree. While moving, frames skip relief and grain.
-- **Not on the knob yet:** clouds, the lettering on the named lines, streets.
+  colours and opacities: the phone's engraved ring (`drawRim`) fixed on the screen's edge, its two
+  scales turning with the zoom; the engraved sea; country tints from Muninn's own `world.geo.json`
+  with coast ink and borders; relief from the same Terrarium elevation tiles; the day's clouds,
+  loaded once at boot and stippled like the phone's (`GL_DRAW`/`GL_SHADOW`); the graticule with
+  named lines; fifteen night bands and city lamps (once SNTP has set the clock); the limb tone,
+  paper grain, and coins like the app's. Past zoom 6.5 the tints fade and Natural Earth 1:50m land
+  carries on. The zoom numbers are MapLibre's, so the knob and the phone agree. While moving,
+  frames skip relief, grain and the clouds' shadow.
+- **Tuned for a 360 px screen, not copied pixel for pixel.** The phone draws at three device
+  pixels to the CSS pixel; the knob has one. So coast and border ink joins edges shorter than
+  1.8 px and leaves islands under 3 px uninked (edge by edge, the joints double-blend into a
+  dark cord), each shared border is inked once (`dup` bits from the bake), the borders' sketched
+  twin only shows from zoom 3.5 as a faint hairline, the grain is lighter, the cloud dots sit on
+  staggered rows at a 3.2 px pitch, and the clouds' shadow is thrown half as far.
+- **Not on the knob yet:** the lettering on the named lines, streets.
 - **Past about zoom 9 the knob has only coastlines and pins.** Streets would need vector tiles;
   that's a later step.
 - **Pins are Muninn's open-data display points** (`place_display`), never Google coordinates,
