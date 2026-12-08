@@ -1,6 +1,7 @@
 /*
  * app_settings - device status and brightness.
  * Turn the knob to change brightness; the arc shows it.
+ * Tap to set a new combination for the boot lock.
  */
 #include <stdio.h>
 #include "esp_app_desc.h"
@@ -64,6 +65,12 @@ static void enter(lv_obj_t *root)
     lv_obj_set_style_text_align(s_info, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(s_info, LV_ALIGN_CENTER, 0, 50);
 
+    lv_obj_t *tip = lv_label_create(root);
+    lv_label_set_text(tip, LV_SYMBOL_EYE_CLOSE " tap: change lock code");
+    lv_obj_set_style_text_font(tip, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(tip, lv_color_hex(0x707070), 0);
+    lv_obj_align(tip, LV_ALIGN_CENTER, 0, 112);
+
     knob_wifi_wait_connected(0);   /* so the IP shows up here */
     show_brightness();
     refresh_info(NULL);
@@ -72,6 +79,11 @@ static void enter(lv_obj_t *root)
 
 static bool input(const knob_input_t *in)
 {
+    if (in->kind == KNOB_IN_TAP) {
+        knob_haptic_click();
+        knob_lock_change_combination();
+        return true;
+    }
     if (in->kind != KNOB_IN_ROTATE) return false;
     int b = knob_display_get_brightness() + in->delta * 5;
     if (b < 5) b = 5;

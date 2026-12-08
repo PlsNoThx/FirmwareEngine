@@ -10,7 +10,16 @@ to come back.
 | Muninn | Placeholder; being built in its own thread (globe on the knob, phone as the big screen) | Wi-Fi |
 | Mesh (Meshtastic) | Placeholder; [plan](plans/mesh.md): Heltec V4 or RAK over BLE | BLE |
 | Espresso | Placeholder; [plan](plans/espresso.md): screen for a GaggiMate PID mod in the Lelit PL041 | Wi-Fi |
-| Settings | Works: brightness on the knob, Wi-Fi IP, battery, version | - |
+| Settings | Works: brightness on the knob, Wi-Fi IP, battery, version, change lock code | - |
+
+## Lock
+
+At boot the knob shows a combination-lock dial (numbers 0-39). Turn to the first number, reverse
+direction to enter it, turn to the second, reverse again, turn to the third and stop for a moment
+(a tap also enters the number under the marker). Turning clockwise counts down, like a padlock.
+The default combination is 10-20-30 (menuconfig > Knob OS); change it in Settings by tapping and
+entering the new one twice. Five wrong tries pause the dial for 30 seconds. It only locks at
+power-on, and it keeps casual hands out, not a determined person with a USB cable.
 
 ## Build and flash
 
@@ -39,6 +48,7 @@ components/knob_app/        Knob OS itself
   include/knob_services.h     what apps can use: Wi-Fi, haptics, LVGL lock, brightness, battery
   include/knob_ui.h           shared look: title, placeholder
   launcher.c                  ring, app switching, input dispatch, dim/off when idle
+  lock.c                      combination-lock dial at boot
   board.c                     display (ST77916 QSPI), touch (CST816), knob (PCNT), DRV2605, battery ADC
   wifi.c                      station mode, started the first time an app needs it
 components/app_<name>/      one component per app

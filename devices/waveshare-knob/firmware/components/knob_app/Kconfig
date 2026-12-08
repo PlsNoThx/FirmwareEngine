@@ -40,4 +40,12 @@ menu "Knob OS"
         int "Turn the screen off after this many idle seconds (0 = never)"
         default 120
 
+    config KNOB_LOCK
+        bool "Combination lock at boot"
+        default y
+
+    config KNOB_LOCK_DEFAULT_COMBO
+        string "Combination until one is set on the device (0-39 each)"
+        default "10-20-30"
+
 endmenu

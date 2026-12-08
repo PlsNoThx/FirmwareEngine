@@ -16,3 +16,9 @@ bool knob_input_pop(knob_input_t *out);
 bool knob_launcher_wants_drag(void);   /* the app in front set KNOB_NEEDS_DRAG */
 
 void knob_wifi_init(void);
+
+/* Boot lock (lock.c), driven from the launcher's timer */
+void knob_lock_boot(void);
+bool knob_lock_active(void);
+void knob_lock_input(const knob_input_t *in);
+void knob_lock_tick(void);

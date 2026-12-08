@@ -293,6 +293,10 @@ static void home_input(const knob_input_t *in)
 
 static void dispatch(const knob_input_t *in)
 {
+    if (knob_lock_active()) {
+        knob_lock_input(in);
+        return;
+    }
     if (!s_current) {
         home_input(in);
         return;
@@ -337,6 +341,8 @@ static void tick_cb(lv_timer_t *t)
         if (detents) dispatch(&rot);
         for (int i = 0; i < nq; i++) dispatch(&queued[i]);
     }
+
+    knob_lock_tick();
 
     if (s_going_home) {
         s_going_home = false;
@@ -397,6 +403,7 @@ void knob_os_start(const knob_app_t *const *apps, size_t count)
     lv_obj_set_style_text_color(scr, lv_color_white(), 0);
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     if (s_count) build_home(scr);
+    knob_lock_boot();
     lv_timer_create(tick_cb, 15, NULL);
     lv_timer_create(status_cb, 10000, NULL);
     lvgl_port_unlock();
