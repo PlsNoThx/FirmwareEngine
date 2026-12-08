@@ -14,7 +14,8 @@ to come back.
 
 ## Lock
 
-At boot the knob shows a combination-lock dial (numbers 0-39). Turn to the first number, reverse
+At boot the knob shows a minimal combination dial (0-39, ticks only) around the favicon from
+ianquimby.com; the number under the marker shows at the top, three dots fill as numbers go in. Turn to the first number, reverse
 direction to enter it, turn to the second, reverse again, turn to the third and stop for a moment
 (a tap also enters the number under the marker). Turning clockwise counts down, like a padlock.
 The default combination is 10-20-30 (menuconfig > Knob OS); change it in Settings by tapping and

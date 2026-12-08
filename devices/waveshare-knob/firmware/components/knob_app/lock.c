@@ -21,6 +21,8 @@
 
 #include "knob_internal.h"
 
+extern const lv_image_dsc_t knob_wallpaper;   /* wallpaper_img.c */
+
 static const char *TAG = "knob_lock";
 
 #define NUMS          40
@@ -29,14 +31,13 @@ static const char *TAG = "knob_lock";
 #define FINAL_PAUSE_MS 1500
 #define MAX_TRIES     5
 #define COOLDOWN_MS   30000
-#define ACCENT        0xF5D76E
 
 typedef enum { MODE_UNLOCK, MODE_SET_FIRST, MODE_SET_CONFIRM } lock_mode_t;
 
 static struct {
     bool active;
     lock_mode_t mode;
-    lv_obj_t *overlay, *scale, *num, *slots, *hint, *center;
+    lv_obj_t *overlay, *scale, *num, *dots[COMBO_LEN], *hint, *center;
     int pos;                    /* unbounded dial position; number = pos mod 40 */
     int32_t shown_x10;          /* animated rotation, tenths of a degree */
     int dir;                    /* last turn direction: +1, -1, 0 */
@@ -108,22 +109,15 @@ static void animate_dial(void)
 static void show_state(void)
 {
     lv_label_set_text_fmt(L.num, "%d", current_number());
-    char buf[48] = "";
     for (int i = 0; i < COMBO_LEN; i++) {
-        char part[12];
-        if (i < L.n_entered) snprintf(part, sizeof part, "%s%02d", i ? "  " : "", L.entered[i]);
-        else snprintf(part, sizeof part, "%s__", i ? "  " : "");
-        strlcat(buf, part, sizeof buf);
+        bool on = i < L.n_entered;
+        lv_obj_set_style_bg_opa(L.dots[i], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     }
-    lv_label_set_text(L.slots, buf);
-
-    const char *hint;
-    if (now_ms() < L.cooldown_until_ms) hint = "Too many tries. Wait a moment.";
-    else if (L.mode == MODE_SET_FIRST) hint = "New combination";
-    else if (L.mode == MODE_SET_CONFIRM) hint = "Once more to confirm";
-    else if (L.n_entered == 0) hint = "Turn, then reverse to enter";
-    else if (L.n_entered == COMBO_LEN - 1) hint = "Last number: stop or tap";
-    else hint = "Reverse to enter";
+    /* Words only when there's something unusual to say. */
+    const char *hint = "";
+    if (now_ms() < L.cooldown_until_ms) hint = "wait";
+    else if (L.mode == MODE_SET_FIRST) hint = "new code";
+    else if (L.mode == MODE_SET_CONFIRM) hint = "again";
     lv_label_set_text(L.hint, hint);
 }
 
@@ -152,63 +146,65 @@ static void build(void)
     lv_obj_add_flag(L.overlay, LV_OBJ_FLAG_CLICKABLE);   /* swallow touches to whatever is underneath */
     lv_obj_remove_flag(L.overlay, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* The dial: 40 numbers, a label every 5. */
+    /* The wallpaper: Ian's favicon, centred. It is what shakes on a wrong code. */
+    L.center = lv_image_create(L.overlay);
+    lv_image_set_src(L.center, &knob_wallpaper);
+    lv_obj_center(L.center);
+
+    /* The dial: just ticks round the edge, a longer one every 5. No numbers. */
     L.scale = lv_scale_create(L.overlay);
-    lv_obj_set_size(L.scale, 340, 340);
+    lv_obj_set_size(L.scale, 350, 350);
     lv_obj_center(L.scale);
     lv_scale_set_mode(L.scale, LV_SCALE_MODE_ROUND_INNER);
     lv_scale_set_range(L.scale, 0, NUMS);
     lv_scale_set_total_tick_count(L.scale, NUMS + 1);
     lv_scale_set_major_tick_every(L.scale, 5);
     lv_scale_set_angle_range(L.scale, 360);
-    lv_scale_set_label_show(L.scale, true);
-    static const char *labels[] = {"0", "5", "10", "15", "20", "25", "30", "35", "", NULL};
-    lv_scale_set_text_src(L.scale, labels);
-    lv_obj_set_style_text_font(L.scale, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(L.scale, lv_color_hex(0xD0D0D0), 0);
-    lv_obj_set_style_length(L.scale, 8, LV_PART_ITEMS);
-    lv_obj_set_style_length(L.scale, 18, LV_PART_INDICATOR);
+    lv_scale_set_label_show(L.scale, false);
+    lv_obj_set_style_length(L.scale, 6, LV_PART_ITEMS);
+    lv_obj_set_style_length(L.scale, 14, LV_PART_INDICATOR);
     lv_obj_set_style_line_width(L.scale, 2, LV_PART_ITEMS);
-    lv_obj_set_style_line_width(L.scale, 4, LV_PART_INDICATOR);
-    lv_obj_set_style_line_color(L.scale, lv_color_hex(0x707070), LV_PART_ITEMS);
-    lv_obj_set_style_line_color(L.scale, lv_color_hex(0xE0E0E0), LV_PART_INDICATOR);
+    lv_obj_set_style_line_width(L.scale, 2, LV_PART_INDICATOR);
+    lv_obj_set_style_line_color(L.scale, lv_color_hex(0x4A4A4A), LV_PART_ITEMS);
+    lv_obj_set_style_line_color(L.scale, lv_color_hex(0x9A9A9A), LV_PART_INDICATOR);
     lv_obj_set_style_arc_width(L.scale, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(L.scale, 4, 0);
 
-    /* Marker at the top */
-    lv_obj_t *mark = lv_label_create(L.overlay);
-    lv_label_set_text(mark, LV_SYMBOL_DOWN);
-    lv_obj_set_style_text_color(mark, lv_color_hex(ACCENT), 0);
-    lv_obj_set_style_text_font(mark, &lv_font_montserrat_20, 0);
-    lv_obj_align(mark, LV_ALIGN_TOP_MID, 0, 0);
+    /* Marker: a small dot at the top, the number under it just inside. */
+    lv_obj_t *mark = lv_obj_create(L.overlay);
+    lv_obj_remove_style_all(mark);
+    lv_obj_set_size(mark, 6, 6);
+    lv_obj_set_style_radius(mark, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(mark, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(mark, LV_OPA_COVER, 0);
+    lv_obj_align(mark, LV_ALIGN_TOP_MID, 0, 26);
 
-    /* Centre: lock icon, current number, entered slots, hint */
-    L.center = lv_obj_create(L.overlay);
-    lv_obj_remove_style_all(L.center);
-    lv_obj_set_size(L.center, 210, LV_SIZE_CONTENT);
-    lv_obj_center(L.center);
-    lv_obj_set_flex_flow(L.center, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(L.center, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(L.center, 4, 0);
-
-    lv_obj_t *icon = lv_label_create(L.center);
-    lv_label_set_text(icon, LV_SYMBOL_EYE_CLOSE);
-    lv_obj_set_style_text_color(icon, lv_color_hex(0x808080), 0);
-
-    L.num = lv_label_create(L.center);
-    lv_obj_set_style_text_font(L.num, &lv_font_montserrat_48, 0);
+    L.num = lv_label_create(L.overlay);
+    lv_obj_set_style_text_font(L.num, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(L.num, lv_color_white(), 0);
+    lv_obj_align(L.num, LV_ALIGN_TOP_MID, 0, 38);
 
-    L.slots = lv_label_create(L.center);
-    lv_obj_set_style_text_font(L.slots, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(L.slots, lv_color_hex(ACCENT), 0);
+    /* Progress: three small rings that fill as numbers go in. */
+    lv_obj_t *row = lv_obj_create(L.overlay);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, 10, 0);
+    lv_obj_align(row, LV_ALIGN_BOTTOM_MID, 0, -44);
+    for (int i = 0; i < COMBO_LEN; i++) {
+        lv_obj_t *d = lv_obj_create(row);
+        lv_obj_remove_style_all(d);
+        lv_obj_set_size(d, 8, 8);
+        lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_border_width(d, 1, 0);
+        lv_obj_set_style_border_color(d, lv_color_hex(0x9A9A9A), 0);
+        lv_obj_set_style_bg_color(d, lv_color_white(), 0);
+        L.dots[i] = d;
+    }
 
-    L.hint = lv_label_create(L.center);
-    lv_obj_set_width(L.hint, 200);
-    lv_label_set_long_mode(L.hint, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_align(L.hint, LV_TEXT_ALIGN_CENTER, 0);
+    L.hint = lv_label_create(L.overlay);
     lv_obj_set_style_text_font(L.hint, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(L.hint, lv_color_hex(0x909090), 0);
+    lv_obj_set_style_text_color(L.hint, lv_color_hex(0x8A8A8A), 0);
+    lv_obj_align(L.hint, LV_ALIGN_BOTTOM_MID, 0, -62);
 }
 
 static void open_lock(lock_mode_t mode)
@@ -225,7 +221,9 @@ static void close_lock(void)
 {
     lv_anim_delete(&L.shown_x10, set_rotation_x10);
     lv_anim_delete(L.center, NULL);
-    lv_obj_delete(L.overlay);
+    /* Fade the dial away to reveal the launcher underneath. */
+    lv_obj_fade_out(L.overlay, 300, 0);
+    lv_obj_delete_delayed(L.overlay, 320);
     L.overlay = NULL;
     L.active = false;
 }
