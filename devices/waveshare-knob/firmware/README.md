@@ -58,6 +58,9 @@ The rules an app follows:
 - `input(in)` gets the knob (`KNOB_IN_ROTATE`, `delta` in clicks, + is clockwise) and touch
   gestures (tap, long press, swipes). Return `true` if used. An unused swipe down or long press
   goes home.
+- Set `KNOB_NEEDS_DRAG` to get continuous panning instead of swipes: `KNOB_IN_DRAG` with
+  `phase` start/move/end and `dx`/`dy` since the last event (moves are merged if the app falls
+  behind). Swipe down no longer goes home for that app; long press still does.
 - `enter`, `input` and `leave` run in the LVGL task with the lock held. From your own task, wrap
   LVGL calls in `knob_lvgl_lock(0)` / `knob_lvgl_unlock()`.
 - Settings go in NVS under the app's `id` as namespace.

@@ -13,5 +13,6 @@ int  knob_board_encoder_take_detents(void);
  * the launcher's timer, both in the LVGL task, so no locking is needed. */
 void knob_input_push(const knob_input_t *in);
 bool knob_input_pop(knob_input_t *out);
+bool knob_launcher_wants_drag(void);   /* the app in front set KNOB_NEEDS_DRAG */
 
 void knob_wifi_init(void);
