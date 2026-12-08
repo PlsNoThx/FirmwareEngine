@@ -303,10 +303,12 @@ static void tick_cb(lv_timer_t *t)
 
     /* Idle: dim, then backlight off. */
     int64_t idle = now - s_last_activity_ms;
-    if (!s_off && CONFIG_KNOB_OFF_SECONDS && idle > CONFIG_KNOB_OFF_SECONDS * 1000LL) {
+    uint16_t dim_s, off_s;
+    knob_screen_get_timeouts(&dim_s, &off_s);
+    if (!s_off && off_s && idle > off_s * 1000LL) {
         s_off = true;
         knob_board_backlight_raw(0);
-    } else if (!s_dimmed && !s_off && CONFIG_KNOB_DIM_SECONDS && idle > CONFIG_KNOB_DIM_SECONDS * 1000LL) {
+    } else if (!s_dimmed && !s_off && dim_s && idle > dim_s * 1000LL) {
         s_dimmed = true;
         knob_board_backlight_dim(true, 8);
     }

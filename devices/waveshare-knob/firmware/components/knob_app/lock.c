@@ -332,9 +332,7 @@ void knob_lock_tick(void)
 
 void knob_lock_boot(void)
 {
-#if CONFIG_KNOB_LOCK
-    open_lock(MODE_UNLOCK);
-#endif
+    if (knob_lock_enabled()) open_lock(MODE_UNLOCK);
 }
 
 void knob_lock_change_combination(void)

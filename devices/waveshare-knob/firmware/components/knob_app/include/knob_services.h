@@ -24,6 +24,36 @@ bool knob_wifi_is_connected(void);
 const char *knob_wifi_ip(void);
 /* Save new credentials to NVS and reconnect. */
 esp_err_t knob_wifi_set_credentials(const char *ssid, const char *password);
+/* The network the knob is set to join ("" if none). */
+const char *knob_wifi_ssid(void);
+/* Forget the saved network and disconnect. */
+void knob_wifi_forget(void);
+
+typedef struct {
+    char ssid[33];
+    int8_t rssi;
+    bool secure;
+} knob_wifi_ap_t;
+/* Scan for networks (blocking, ~2-3 s; call from your own task). Strongest
+ * first, one entry per name. Returns the count. */
+int knob_wifi_scan(knob_wifi_ap_t *out, int max);
+
+/* ---- Bluetooth LE devices (NimBLE central) ---- */
+typedef struct {
+    uint8_t addr[6];
+    uint8_t addr_type;
+    char name[32];
+    char kind[16];      /* "Meshtastic", or "" if not recognised */
+    int8_t rssi;        /* scan results only */
+} knob_ble_dev_t;
+/* Starts the BLE host if needed. Blocking scan for ms; call from your own task.
+ * Named devices first, strongest first. Returns the count. */
+int knob_ble_scan(knob_ble_dev_t *out, int max, uint32_t ms);
+/* Devices the user chose to remember in Settings (apps pick theirs by kind). */
+int knob_ble_saved(knob_ble_dev_t *out, int max);
+esp_err_t knob_ble_remember(const knob_ble_dev_t *dev);
+esp_err_t knob_ble_forget(const uint8_t addr[6]);
+#define KNOB_BLE_MAX_SAVED 6
 
 /* ---- Haptics (DRV2605) ---- */
 void knob_haptic_click(void);               /* light tick, e.g. one detent or a tap */
@@ -35,6 +65,14 @@ void knob_display_set_brightness(uint8_t percent);   /* 0..100, saved to NVS */
 uint8_t knob_display_get_brightness(void);
 /* Call on any user activity you handle yourself; the launcher already does it for knob/touch. */
 void knob_activity(void);
+
+/* ---- Preferences (saved; Settings changes them) ---- */
+bool knob_haptics_enabled(void);
+void knob_haptics_set_enabled(bool on);
+void knob_screen_get_timeouts(uint16_t *dim_s, uint16_t *off_s);   /* 0 = never */
+void knob_screen_set_timeouts(uint16_t dim_s, uint16_t off_s);
+bool knob_lock_enabled(void);
+void knob_lock_set_enabled(bool on);
 
 /* ---- Lock ---- */
 /* Show the dial to set a new boot combination (entered twice). Long press cancels. */

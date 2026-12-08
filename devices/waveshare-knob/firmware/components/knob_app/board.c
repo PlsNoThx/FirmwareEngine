@@ -409,7 +409,7 @@ static void haptic_init(void)
 
 void knob_haptic_effect(uint8_t effect)
 {
-    if (!s_haptic_ok || !CONFIG_KNOB_HAPTICS) return;
+    if (!s_haptic_ok || !knob_haptics_enabled()) return;
     reg_write(s_haptic, 0x04, effect);  /* waveform slot 0 */
     reg_write(s_haptic, 0x05, 0);       /* end of sequence */
     reg_write(s_haptic, 0x0C, 1);       /* GO */

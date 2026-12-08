@@ -24,7 +24,7 @@ menu "Knob OS"
         default n
 
     config KNOB_HAPTICS
-        bool "Haptic feedback"
+        bool "Haptic feedback (default; Settings can change it)"
         default y
 
     config KNOB_HAPTIC_CLICK_EFFECT
@@ -41,7 +41,7 @@ menu "Knob OS"
         default 120
 
     config KNOB_LOCK
-        bool "Combination lock at boot"
+        bool "Combination lock at boot (default; Settings can change it)"
         default y
 
     config KNOB_LOCK_DEFAULT_COMBO

@@ -3,6 +3,7 @@
  * Credentials: NVS namespace "wifi" (keys ssid/pass) if set, else the
  * CONFIG_KNOB_WIFI_SSID / CONFIG_KNOB_WIFI_PASSWORD build defaults.
  */
+#include <stdlib.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -22,16 +23,19 @@ static esp_netif_t *s_netif;
 static bool s_started;
 static char s_ip[16];
 static int s_retry;
+static volatile bool s_scanning;
+static char s_ssid[33];
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        if (s_ssid[0]) esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(s_events, BIT_CONNECTED);
         s_ip[0] = 0;
         s_retry++;
-        esp_wifi_connect();   /* never give up; the driver paces retries */
+        /* Never give up (the driver paces retries), but not while a scan runs. */
+        if (s_ssid[0] && !s_scanning) esp_wifi_connect();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *ev = data;
         snprintf(s_ip, sizeof s_ip, IPSTR, IP2STR(&ev->ip_info.ip));
@@ -56,6 +60,7 @@ static void load_credentials(wifi_config_t *cfg)
         nvs_close(h);
     }
     cfg->sta.threshold.authmode = cfg->sta.password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    strlcpy(s_ssid, (const char *)cfg->sta.ssid, sizeof s_ssid);
     cfg->sta.pmf_cfg.capable = true;
 }
 
@@ -122,4 +127,70 @@ esp_err_t knob_wifi_set_credentials(const char *ssid, const char *password)
         wifi_start();
     }
     return err;
+}
+
+const char *knob_wifi_ssid(void)
+{
+    if (!s_started) {
+        wifi_config_t cfg;
+        load_credentials(&cfg);
+    }
+    return s_ssid;
+}
+
+void knob_wifi_forget(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("wifi", NVS_READWRITE, &h) == ESP_OK) {
+        /* An empty saved name means "none", even if the build has a default. */
+        nvs_set_str(h, "ssid", "");
+        nvs_set_str(h, "pass", "");
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    s_ssid[0] = 0;
+    if (s_started) {
+        wifi_config_t cfg = {0};
+        esp_wifi_disconnect();
+        esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    }
+}
+
+int knob_wifi_scan(knob_wifi_ap_t *out, int max)
+{
+    wifi_start();
+    s_scanning = true;
+    if (!knob_wifi_is_connected()) esp_wifi_disconnect();   /* stop a connect attempt so the scan can run */
+    wifi_scan_config_t sc = {.show_hidden = false};
+    esp_err_t err = esp_wifi_scan_start(&sc, true);
+    uint16_t n = 0;
+    wifi_ap_record_t *recs = NULL;
+    if (err == ESP_OK) {
+        esp_wifi_scan_get_ap_num(&n);
+        if (n > 40) n = 40;
+        recs = calloc(n ? n : 1, sizeof *recs);
+        if (recs && esp_wifi_scan_get_ap_records(&n, recs) != ESP_OK) n = 0;
+    } else {
+        ESP_LOGW(TAG, "scan failed: %s", esp_err_to_name(err));
+    }
+    s_scanning = false;
+    if (!knob_wifi_is_connected() && s_ssid[0]) esp_wifi_connect();
+
+    /* Records come strongest first; keep the first of each name. */
+    int count = 0;
+    for (int i = 0; i < n && count < max; i++) {
+        const char *ssid = (const char *)recs[i].ssid;
+        if (!ssid[0]) continue;
+        bool dup = false;
+        for (int j = 0; j < count; j++) {
+            if (!strcmp(out[j].ssid, ssid)) { dup = true; break; }
+        }
+        if (dup) continue;
+        strlcpy(out[count].ssid, ssid, sizeof out[count].ssid);
+        out[count].rssi = recs[i].rssi;
+        out[count].secure = recs[i].authmode != WIFI_AUTH_OPEN;
+        count++;
+    }
+    free(recs);
+    return count;
 }

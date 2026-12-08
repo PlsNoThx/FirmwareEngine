@@ -28,11 +28,14 @@ lv_obj_t *knob_ui_dial(lv_obj_t *parent, uint32_t angle_range, uint32_t ticks, u
 
 void knob_ui_dial_light(lv_obj_t *dial, int32_t from, int32_t to)
 {
-    static lv_style_t lit;
+    static lv_style_t lit, no_arc;
     static bool inited;
     if (!inited) {
         lv_style_init(&lit);
         lv_style_set_line_color(&lit, lv_color_hex(KNOB_UI_FG));
+        lv_style_init(&no_arc);             /* a section otherwise draws its own arc line */
+        lv_style_set_arc_width(&no_arc, 0);
+        lv_style_set_arc_opa(&no_arc, LV_OPA_TRANSP);
         inited = true;
     }
     /* One section per dial, kept in user data. */
@@ -41,6 +44,7 @@ void knob_ui_dial_light(lv_obj_t *dial, int32_t from, int32_t to)
         sec = lv_scale_add_section(dial);
         lv_scale_section_set_style(sec, LV_PART_ITEMS, &lit);
         lv_scale_section_set_style(sec, LV_PART_INDICATOR, &lit);
+        lv_scale_section_set_style(sec, LV_PART_MAIN, &no_arc);
         lv_obj_set_user_data(dial, sec);
     }
     if (from > to) {
@@ -130,7 +134,7 @@ lv_obj_t *knob_ui_menu(lv_obj_t *parent, const char *options, int visible_rows)
 {
     lv_obj_t *r = lv_roller_create(parent);
     lv_roller_set_options(r, options, LV_ROLLER_MODE_NORMAL);
-    lv_obj_set_width(r, 260);
+    lv_obj_set_width(r, 290);
     lv_obj_set_style_bg_opa(r, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(r, 0, 0);
     lv_obj_set_style_text_font(r, KNOB_UI_FONT_SMALL, 0);
