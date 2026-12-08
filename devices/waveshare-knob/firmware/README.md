@@ -6,7 +6,7 @@ to come back.
 
 | App | Status | Needs |
 |---|---|---|
-| Sonos | Being built (own component, `app_sonos`) | Wi-Fi |
+| Sonos | Works: volume, play/pause, next/prev, rooms, album art (see components/app_sonos/README.md, in PR 2) | Wi-Fi |
 | Muninn | Placeholder; being built in its own thread (globe on the knob, phone as the big screen) | Wi-Fi |
 | Mesh (Meshtastic) | Placeholder; [plan](plans/mesh.md): Heltec V4 or RAK over BLE | BLE |
 | Espresso | Placeholder; [plan](plans/espresso.md): screen for a GaggiMate PID mod in the Lelit PL041 | Wi-Fi |
