@@ -43,11 +43,14 @@ To unpair, use **unlink** under Taste → Knob. The knob goes back to showing a 
 | `tools/preview.c` | Renders sample views to images on a desktop |
 | `Kconfig` | `MUNINN_URL`, the server (default `https://muninn.ianquimby.com`) |
 
-- **The globe:** sea, land and lakes (1:110m at planet view, 1:50m from zoom 2.5), coast ink, the
-  graticule (30°, then 10°, then 5°, gone by zoom 7), the night side in bands with city lights
-  (once the clock is set over SNTP), and pins clustered into coins coloured like the app's
-  (slate for want-to-go, through bronze, to sienna for favourites). The zoom numbers are
-  MapLibre's, so the knob and the phone agree.
+- **The globe follows the phone's map code layer by layer** (Muninn `public/beta/beta.js`), with its
+  colours and opacities: paper and the brass ring with the leaning axis, the engraved sea, country
+  tints from Muninn's own `world.geo.json` with coast ink and sketched borders, relief from the same
+  Terrarium elevation tiles, the graticule with named lines, fifteen night bands and city lamps
+  (once SNTP has set the clock), the limb tone, paper grain, and coins like the app's. Past zoom 6.5
+  the tints fade and Natural Earth 1:50m land carries on. The zoom numbers are MapLibre's, so the
+  knob and the phone agree. While moving, frames skip relief and grain.
+- **Not on the knob yet:** clouds, the lettering on the named lines, streets.
 - **Past about zoom 9 the knob has only coastlines and pins.** Streets would need vector tiles;
   that's a later step.
 - **Pins are Muninn's open-data display points** (`place_display`), never Google coordinates,
@@ -62,14 +65,22 @@ To unpair, use **unlink** under Taste → Knob. The knob goes back to showing a 
 
 ```sh
 cd components/app_muninn
-cc -O2 -I. tools/preview.c globe.c world_data.c -lm -o /tmp/globe_preview
-mkdir -p /tmp/out && /tmp/globe_preview /tmp/out    # writes .ppm images of sample views
+cc -O2 -I. tools/preview.c globe.c world_data.c font_data.c -lm -o /tmp/globe_preview
+mkdir -p /tmp/out && /tmp/globe_preview /tmp/out data/relief.bin    # writes .ppm images of sample views
 ```
 
 On a desktop a frame takes 0.3 to 2 ms. On the S3 expect something like 30 to 100 times that.
 Measure on the device; the planet view (night shading on every pixel) is the slowest.
 
-## Regenerate the map data
+## Regenerate the baked data
+
+- `world_data.c`: `tools/bake_world.py` (below)
+- `font_data.c`: `python3 tools/bake_font.py /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf > font_data.c`
+- `data/relief.bin`: download the 256 zoom-4 Terrarium tiles
+  (`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/4/{x}/{y}.png`, saved as `{x}_{y}.png`),
+  then `python3 tools/bake_relief.py <dir> data/relief.bin`
+
+### Map data
 
 ```sh
 mkdir /tmp/ne && cd /tmp/ne
