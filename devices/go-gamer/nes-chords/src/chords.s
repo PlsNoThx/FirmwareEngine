@@ -45,7 +45,8 @@ ST_UPDOWN   = 3
 ST_RANDOM   = 4
 ST_OCTAVES  = 5
 ST_GATE     = 6
-MENU_ITEMS  = 7
+MENU_ITEMS  = 8
+NUM_GROUPS  = 10
 LONG_PRESS  = 40            ; frames Select must be held to clear the loop
 NUM_PATCHES = 12
 NUM_GLIDES  = 11
@@ -184,6 +185,7 @@ xf_bass:    .res 1
 rel_slow:   .res 1      ; letting go of A: long release
 xf_cnt:     .res 1
 glide_on:   .res 1      ; A held
+group:      .res 1      ; d-pad chord group (0 = the key's scale)
 glide_spd:  .res 1      ; 0 short 1 medium 2 long
 layer_on:   .res 1      ; B held
 layer:      .res 1      ; 0 pad 1 drone 2 octave
@@ -404,10 +406,18 @@ irq:
 ; X = row id. Copies the row buffer to the screen. Keeps X.
 write_row:
     lda PPUSTATUS
+    lda menu_on
+    bne :+
     lda rowppu_hi,x
     sta PPUADDR
     lda rowppu_lo,x
     sta PPUADDR
+    jmp :++
+:   lda mrowppu_hi,x        ; settings: evenly spaced lines
+    sta PPUADDR
+    lda mrowppu_lo,x
+    sta PPUADDR
+:
     lda rowoff_lo,x
     sta nptr
     lda rowoff_hi,x
@@ -829,7 +839,8 @@ menu_open:
     sta cur_mods
     jsr rec_live
     jsr chord_off
-@d: jmp draw_menu
+@d: jsr draw_menu
+    jmp screen_swap
 
 menu_close:
     lda #0
@@ -838,9 +849,40 @@ menu_close:
     jsr loop_show
     lda have_chord
     beq :+
-    jmp show_chord
+    jsr show_chord
+    jmp screen_swap
 :   jsr show_ready
-    jmp build_keyboard
+    jsr build_keyboard
+    jmp screen_swap
+
+; The menu and the play screen put the rows at different heights: redraw
+; the whole screen in one go (one blank frame).
+screen_swap:
+    jsr wait_nmi
+    lda #0
+    sta PPUMASK
+    lda PPUSTATUS
+    lda #$20                ; clear rows 6..27
+    sta PPUADDR
+    lda #$C0
+    sta PPUADDR
+    lda #0
+    ldx #11
+@c: ldy #64
+:   sta PPUDATA
+    dey
+    bne :-
+    dex
+    bne @c
+    jsr flush_all
+    lda #0
+    sta PPUSCROLL
+    sta PPUSCROLL
+    lda #$80
+    sta PPUCTRL
+    lda #%00001010
+    sta PPUMASK
+    rts
 
 ; up/down pick a line, left/right change it
 menu_nav:
@@ -943,7 +985,14 @@ menu_change:
     sta tempo
 :   rts
 @not_tempo:
-    lda key                 ; C major, C minor, Db major, ... B minor
+    cmp #6
+    beq :+
+    lda group
+    ldx #NUM_GROUPS
+    jsr wrap_add
+    sta group
+    rts
+:   lda key                 ; C major, C minor, Db major, ... B minor
     asl a
     ora mode
     ldx #24
@@ -980,7 +1029,7 @@ draw_menu:
     jsr row_clear
     ldx #ROW_BIG0
     jsr row_clear
-    ldx #ROW_KB1
+    ldx #ROW_LOOP
     jsr row_clear
     jsr sb_reset
     SBS s_settings
@@ -1054,12 +1103,16 @@ menu_value:
     SBT bpm_lo, bpm_hi, tempo
     SBS s_bpm
     rts
-:   jsr calc_spell
+:   cmp #6
+    bne :+
+    jsr calc_spell
     lda key
     jsr sb_note
     lda #' '
     jsr sb_char
     SBT mode_lo, mode_hi, mode
+    rts
+:   SBT grp_lo, grp_hi, group
     rts
 
 ; A = 0 (release) or 1..8, cur_mods set
@@ -1349,6 +1402,40 @@ draw_bar:
 compute_chord:
     lda #0                  ; plain triads: A/B are glide and layer now
     sta cur_mods
+    lda group
+    beq @scale
+    ; chord group: each direction is a set chord, relative to the key
+    asl a
+    asl a
+    asl a
+    ora degree
+    tax
+    lda grp_root,x
+    sta rootoff
+    lda grp_q,x
+    and #$0F
+    sta quality
+    tay
+    lda q_iv3,y
+    sta iv3
+    lda q_iv5,y
+    sta iv5
+    lda grp_q,x
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sta sevcode
+    tay
+    lda s_iv7,y
+    sta iv7
+    lda #0
+    cpy #0
+    beq :+
+    lda #1
+:   sta has7
+    jmp @notes
+@scale:
     ldx mode
     lda modes_lo,x
     sta ptr
@@ -1438,6 +1525,7 @@ compute_chord:
     sbc #8
 :   sta sevcode
 
+@notes:
     lda key
     clc
     adc rootoff
@@ -2613,6 +2701,14 @@ refresh_status:
     ldx #ROW_KEY
     ldy #2
     jsr row_put
+    lda group
+    beq :+
+    jsr sb_reset
+    SBT grp_lo, grp_hi, group
+    ldx #ROW_KEY
+    ldy #17
+    jsr row_put
+:
 
     ldx #ROW_STYLE
     jsr row_clear
@@ -2626,7 +2722,7 @@ refresh_status:
     SBS s_beat
     SBT drum_lo, drum_hi, drum_pat
     ldx #ROW_STYLE
-    ldy #18
+    ldy #17
     jsr row_put
 
     ldx #ROW_SOUND
@@ -2641,7 +2737,7 @@ refresh_status:
     SBT bpm_lo, bpm_hi, tempo
     SBS s_bpm
     ldx #ROW_SOUND
-    ldy #18
+    ldy #17
     jsr row_put
 
     lda #1
@@ -2704,6 +2800,26 @@ show_chord:
     jsr big_put
     ; roman numeral
     jsr sb_reset
+    lda group               ; chord groups: numeral from the root's distance
+    beq @deg
+    lda rootoff
+    tax
+    lda quality
+    cmp #1
+    beq :+
+    cmp #2
+    beq :+
+    lda semu_lo,x
+    sta ptr
+    lda semu_hi,x
+    sta ptr+1
+    jmp @rom
+:   lda seml_lo,x
+    sta ptr
+    lda seml_hi,x
+    sta ptr+1
+    jmp @rom
+@deg:
     lda degree
     cmp #7
     bne :+
@@ -2736,6 +2852,8 @@ show_chord:
     lda nsuf_hi,x
     sta ptr+1
     jsr sb_str
+    lda group
+    bne :+
     lda degree
     cmp #7
     bne :+
@@ -2917,6 +3035,10 @@ ROWY_LOOP  = 24
 .define ROWPPU $2000+ROWY_KEY*32, $2000+ROWY_BIG*32, $2000+(ROWY_BIG+1)*32, $2000+ROWY_NUM*32, $2000+ROWY_KB*32, $2000+(ROWY_KB+1)*32, $2000+(ROWY_KB+2)*32, $2000+ROWY_STYLE*32, $2000+ROWY_SOUND*32, $2000+ROWY_LOOP*32
 rowppu_lo: .lobytes ROWPPU
 rowppu_hi: .hibytes ROWPPU
+; settings screen: title on row 7, the eight lines on rows 9, 11, ... 23
+.define MROWPPU $2000+7*32, $2000+9*32, $2000+11*32, $2000+13*32, $2000+15*32, $2000+17*32, $2000+19*32, $2000+21*32, $2000+23*32, $2000+25*32
+mrowppu_lo: .lobytes MROWPPU
+mrowppu_hi: .hibytes MROWPPU
 .define ROWOFF rowbuf, rowbuf+32, rowbuf+64, rowbuf+96, rowbuf+128, rowbuf+160, rowbuf+192, rowbuf+224, rowbuf+256, rowbuf+288
 rowoff_lo: .lobytes ROWOFF
 rowoff_hi: .hibytes ROWOFF
@@ -3023,9 +3145,81 @@ mlabel_l: .byte "LAYER (B)", 0
 mlabel_b: .byte "DRUM", 0
 mlabel_t: .byte "TEMPO", 0
 mlabel_k: .byte "KEY", 0
-mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_g, mlabel_l, mlabel_b, mlabel_t, mlabel_k
-mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_g, mlabel_l, mlabel_b, mlabel_t, mlabel_k
-menu_rows: .byte ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB2, ROW_STYLE, ROW_SOUND, ROW_LOOP
+mlabel_r: .byte "CHORDS", 0
+mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_g, mlabel_l, mlabel_b, mlabel_t, mlabel_k, mlabel_r
+mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_g, mlabel_l, mlabel_b, mlabel_t, mlabel_k, mlabel_r
+; d-pad chord groups. 8 chords each, in d-pad order: Up, Up-Right, Right,
+; Down-Right, Down, Down-Left, Left, Up-Left. Root = semitones above the
+; key, then quality (0 maj 1 min 2 dim 3 aug 4 sus4 5 power) + 7th<<4
+; (1 dim7, 2 minor 7th, 3 major 7th). Group 0 is the key's own scale.
+; The main progression of each group runs clockwise round Up/Right/Down/Left.
+grp_root:
+    .byte 0, 0, 0, 0, 0, 0, 0, 0   ; SCALE
+    .byte 0, 2, 7, 4, 9, 10, 5, 0   ; POP
+    .byte 0, 2, 5, 7, 7, 4, 9, 0   ; FOLK
+    .byte 0, 3, 5, 9, 7, 8, 10, 0   ; ROCK
+    .byte 0, 2, 9, 4, 5, 7, 7, 0   ; DOO-WOP
+    .byte 0, 6, 5, 2, 7, 3, 10, 0   ; BLUES
+    .byte 0, 5, 8, 7, 3, 7, 10, 0   ; REGGAETON
+    .byte 0, 3, 5, 10, 8, 2, 7, 0   ; SAD
+    .byte 0, 4, 2, 5, 7, 9, 9, 6   ; JAZZ
+    .byte 0, 2, 5, 7, 9, 10, 4, 3   ; LO-FI
+grp_q:
+    .byte $00, $00, $00, $00, $00, $00, $00, $00   ; SCALE
+    .byte $00, $01, $00, $01, $01, $00, $00, $30   ; POP
+    .byte $00, $01, $00, $04, $00, $01, $01, $04   ; FOLK
+    .byte $05, $05, $05, $01, $05, $05, $05, $00   ; ROCK
+    .byte $00, $01, $01, $01, $00, $20, $00, $20   ; DOO-WOP
+    .byte $20, $12, $20, $21, $20, $00, $20, $00   ; BLUES
+    .byte $01, $01, $00, $01, $00, $20, $00, $21   ; REGGAETON
+    .byte $01, $00, $01, $00, $00, $22, $00, $21   ; SAD
+    .byte $30, $21, $21, $30, $20, $20, $21, $22   ; JAZZ
+    .byte $30, $21, $30, $20, $21, $30, $21, $30   ; LO-FI
+q_iv3: .byte 4, 3, 3, 4, 5, 7          ; maj min dim aug sus4 power
+q_iv5: .byte 7, 7, 6, 8, 7, 12
+s_iv7: .byte 0, 9, 10, 11
+gn_scale: .byte "SCALE", 0
+gn_pop: .byte "POP", 0
+gn_folk: .byte "FOLK", 0
+gn_rock: .byte "ROCK", 0
+gn_doowop: .byte "DOO-WOP", 0
+gn_blues: .byte "BLUES", 0
+gn_reggaeton: .byte "REGGAETON", 0
+gn_sad: .byte "SAD", 0
+gn_jazz: .byte "JAZZ", 0
+gn_lofi: .byte "LO-FI", 0
+grp_lo: .lobytes gn_scale, gn_pop, gn_folk, gn_rock, gn_doowop, gn_blues, gn_reggaeton, gn_sad, gn_jazz, gn_lofi
+grp_hi: .hibytes gn_scale, gn_pop, gn_folk, gn_rock, gn_doowop, gn_blues, gn_reggaeton, gn_sad, gn_jazz, gn_lofi
+su0: .byte "I", 0
+sl0: .byte "i", 0
+su1: .byte "bII", 0
+sl1: .byte "bii", 0
+su2: .byte "II", 0
+sl2: .byte "ii", 0
+su3: .byte "bIII", 0
+sl3: .byte "biii", 0
+su4: .byte "III", 0
+sl4: .byte "iii", 0
+su5: .byte "IV", 0
+sl5: .byte "iv", 0
+su6: .byte "#IV", 0
+sl6: .byte "#iv", 0
+su7: .byte "V", 0
+sl7: .byte "v", 0
+su8: .byte "bVI", 0
+sl8: .byte "bvi", 0
+su9: .byte "VI", 0
+sl9: .byte "vi", 0
+su10: .byte "bVII", 0
+sl10: .byte "bvii", 0
+su11: .byte "VII", 0
+sl11: .byte "vii", 0
+semu_lo: .lobytes su0, su1, su2, su3, su4, su5, su6, su7, su8, su9, su10, su11
+semu_hi: .hibytes su0, su1, su2, su3, su4, su5, su6, su7, su8, su9, su10, su11
+seml_lo: .lobytes sl0, sl1, sl2, sl3, sl4, sl5, sl6, sl7, sl8, sl9, sl10, sl11
+seml_hi: .hibytes sl0, sl1, sl2, sl3, sl4, sl5, sl6, sl7, sl8, sl9, sl10, sl11
+
+menu_rows: .byte ROW_BIG0, ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB1, ROW_KB2, ROW_STYLE, ROW_SOUND
 ; crossfade length in beats (tools/gen.py XF_BEATS must match)
 xb0:  .byte "1/2 BEAT", 0
 xb1:  .byte "1 BEAT", 0
@@ -3148,7 +3342,8 @@ c_aug:   .byte "aug", 0
 c_aug7:  .byte "+7", 0
 c_augM7: .byte "+M7", 0
 c_sus4:  .byte "sus4", 0
-.define SUF s_empty, c_6, c_7, c_maj7, c_m, c_m6, c_m7, c_mM7, c_dim, c_dim7, c_m7b5, c_dim7, c_aug, c_aug, c_aug7, c_augM7, c_sus4, c_sus4, c_sus4, c_sus4
+c_5:     .byte "5", 0
+.define SUF s_empty, c_6, c_7, c_maj7, c_m, c_m6, c_m7, c_mM7, c_dim, c_dim7, c_m7b5, c_dim7, c_aug, c_aug, c_aug7, c_augM7, c_sus4, c_sus4, c_sus4, c_sus4, c_5, c_5, c_5, c_5
 suf_lo: .lobytes SUF
 suf_hi: .hibytes SUF
 
@@ -3163,7 +3358,8 @@ n_p:    .byte "+", 0
 n_p7:   .byte "+7", 0
 n_pM7:  .byte "+M7", 0
 n_sus:  .byte "sus4", 0
-.define NSUF s_empty, n_6, n_7, n_M7, s_empty, n_6, n_7, n_M7, n_o, n_o7, n_h7, n_o7, n_p, n_p, n_p7, n_pM7, n_sus, n_sus, n_sus, n_sus
+n_5:    .byte "5", 0
+.define NSUF s_empty, n_6, n_7, n_M7, s_empty, n_6, n_7, n_M7, n_o, n_o7, n_h7, n_o7, n_p, n_p, n_p7, n_pM7, n_sus, n_sus, n_sus, n_sus, n_5, n_5, n_5, n_5
 nsuf_lo: .lobytes NSUF
 nsuf_hi: .hibytes NSUF
 

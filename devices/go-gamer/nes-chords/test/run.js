@@ -58,7 +58,7 @@ const BEAT = 30;
 // settings menu: Start opens it, d-pad up/down picks a line, left/right
 // changes it, Start closes it
 let sel = 0;
-const ITEMS = 7;   // sound, arp, glide, layer, drum, tempo, key
+const ITEMS = 8;   // sound, arp, xfade, layer, drum, tempo, key, chords
 function menu(changes, shotName) {
   tap(["START"]);
   for (const [line, steps] of changes) {
@@ -138,6 +138,20 @@ for (let i = 0; i < DRUMS.length; i++) {
   for (const d of ["I", "vi"]) chord(d, BEAT * 4 - 4);
 }
 menu([[4, 1]]);              // back to off
+
+// 8: chord groups - the main progression runs clockwise Up, Right, Down, Left
+const DIRS4 = ["I", "iii", "V", "vii"];      // Up, Right, Down, Left in DIRS
+function groupDemo(steps, drum, shotName) {
+  menu([[7, steps], [4, drum]], shotName);
+  for (const d of DIRS4) chord(d, BEAT * 4 - 4);
+}
+groupDemo(1, 1, null);                        // POP, rock beat
+shot("17_pop");
+groupDemo(1, 4, null);                        // FOLK, ballad... (rock -> ballad is +9; keep simple)
+groupDemo(1, -4, "18_menu_rock");             // ROCK, back to rock beat
+groupDemo(3, 11, null);                       // REGGAETON, reggaeton beat
+shot("19_reggaeton");
+menu([[7, -6], [4, -12]]);                    // back to the scale, drums off
 
 // WAV (mono 16-bit)
 const n = samples.length;
