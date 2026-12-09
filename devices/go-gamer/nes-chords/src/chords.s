@@ -804,7 +804,7 @@ apply_val:
 
 ; ---------------------------------------------------------------- looper
 ; Start tap: empty -> armed -> (first chord starts recording) -> tap ends the
-; recording and plays it -> tap stops -> tap plays again. Hold Start: clear.
+; recording and plays it -> tap stops -> tap plays again. Clear is in the settings.
 loop_tap:
     lda loop_st
     cmp #LS_EMPTY
