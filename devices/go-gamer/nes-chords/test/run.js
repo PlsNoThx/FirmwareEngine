@@ -78,9 +78,11 @@ function legato(degs, frames, mods) {
 }
 // 1: default (soft sound, up arp)
 for (const d of ["I", "V", "vi", "IV"]) chord(d, BEAT * 2);
-// 2: hold A over the arp: tap chords, each rings on and fades into the next
+// 2: hold A over the arp: tap chords; the old chord's arp fades out as the
+// new one's fades in (4 beats each)
 hold(["A"]); run(1);
-for (const d of ["I", "vi", "IV", "V"]) { tap(DIRS[d], 8); run(BEAT * 3); }
+for (const d of ["I", "vi", "IV", "V", "I"]) { tap(DIRS[d], 8); run(BEAT * 5); }
+shot("15_arp_xfade");
 release(["A"]); run(BEAT * 3);
 // 3: hold B = layer (pad) under the arp; it rings on after the d-pad lets go
 hold(["B"]); run(1);

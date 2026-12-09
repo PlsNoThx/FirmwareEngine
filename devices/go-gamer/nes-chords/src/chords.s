@@ -146,6 +146,11 @@ bv1:        .res 1
 bv2:        .res 1
 seq:        .res 5
 seqlen:     .res 1
+oseq:       .res 6      ; the old chord's seq + seqlen during an arp crossfade
+lead:       .res 1      ; which pulse plays the arp (0/1); the other echoes
+axf:        .res 1      ; arp crossfade running
+axf_sub:    .res 1
+arpk:       .res 1
 ; voices
 gate:       .res 1
 vnote:      .res 2
@@ -650,14 +655,52 @@ fade_to:                    ; A = 1..8
     sec
     sbc #1
     sta degree
-    jsr compute_chord
     lda #0
     sta rel_slow
     lda style
+    bne :+
+    jmp @plain
+:   cmp #ST_GATE
+    beq @now
+    jsr layer_ok
+    bne @now
+    ; arp: the old chord's arp keeps going on the lead pulse and fades out
+    ; while the new chord's arp, in step with it, fades in on the other
+    ; pulse; then the other pulse becomes the lead.
+    lda axf
     beq :+
-    jsr chord_retune        ; arp: keeps running on the new chord
+    jsr axf_done            ; one already running: the newer chord is now the old
+:   ldx #5
+:   lda seq,x
+    sta oseq,x
+    dex
+    bpl :-
+    jsr compute_chord
+    jsr chord_retune
+    lda #1
+    sta axf
+    sta axf_sub
+    ldx lead
+    lda #3
+    sta xf_st,x
+    lda #0
+    sta xf_dly,x
+    txa
+    eor #1
+    tax
+    lda #0
+    sta mixv,x
+    sta xf_dly,x
+    lda #2
+    sta xf_st,x
     jmp show_chord
-:   lda bv1
+@now:
+    jsr compute_chord
+    jsr chord_retune        ; gate / layer: just change chord
+    jmp show_chord
+@plain:
+    jsr compute_chord
+    lda bv1
     sta xf_note
     lda bv2
     sta xf_note+1
@@ -713,7 +756,15 @@ xf_tick:
 @r: rts
 
 xf_step:
-    ldx #0
+    lda axf                 ; an arp crossfade is 15 steps, not 55: stretch it
+    beq :+
+    dec axf_sub
+    beq @slow
+    rts
+@slow:
+    lda #4
+    sta axf_sub
+:   ldx #0
 @l:
     lda xf_st,x
     beq @n
@@ -722,7 +773,20 @@ xf_step:
     dec xf_dly,x
     jmp @n
 :   lda xf_st,x
-    cmp #1
+    cmp #3
+    bne :+
+    lda mixv,x              ; old arp fading out
+    beq @hand
+    dec mixv,x
+    jmp @n
+@hand:
+    txa
+    pha
+    jsr axf_done
+    pla
+    tax
+    jmp @n
+:   cmp #1
     bne @in
     lda mixv,x              ; fading out
     beq @swap
@@ -750,6 +814,45 @@ xf_step:
 @n: inx
     cpx #2
     bne @l
+    rts
+
+; X = the other pulse. Keeps A.
+other_x:
+    pha
+    txa
+    eor #1
+    tax
+    pla
+    rts
+
+; swap the current chord's seq with the old one's
+seq_swap:
+    ldx #5
+:   lda seq,x
+    ldy oseq,x
+    sta oseq,x
+    tya
+    sta seq,x
+    dex
+    bpl :-
+    rts
+
+; arp crossfade over: the new chord's pulse leads, the old one comes back
+; in as its echo
+axf_done:
+    lda #0
+    sta axf
+    ldx lead
+    lda #2
+    sta xf_st,x
+    txa
+    eor #1
+    sta lead
+    tax
+    lda #15
+    sta mixv,x
+    lda #0
+    sta xf_st,x
     rts
 
 ; ---------------------------------------------------------------- settings menu
@@ -1540,6 +1643,8 @@ chord_on:
     lda #0                  ; cancel any fade
     sta xf_st
     sta xf_st+1
+    sta lead
+    sta axf
     sta rel_slow
     lda #15
     sta mixv
@@ -1585,6 +1690,15 @@ layer_ok:                   ; Z clear = layer can sound
 layer_start:
     jsr layer_ok
     beq layer_stop
+    lda #0                  ; the layer is pulse 2: the arp goes back to pulse 1
+    sta lead
+    sta axf
+    lda #15
+    sta mixv
+    sta mixv+1
+    lda #0
+    sta xf_st
+    sta xf_st+1
     jsr layer_note
     ldx #1
     jmp pulse_trig
@@ -1707,10 +1821,27 @@ audio_tick:
     cmp #ST_GATE
     bne :+
     jmp @gate
-:   ; one arp line on pulse 1, echoed a step late on pulse 2
+:   ; one arp line on the lead pulse, echoed a step late on the other
     jsr arp_k
+    sta arpk
     jsr tone
     pha
+    lda axf
+    beq @one
+    pla                     ; crossfade: the new chord's arp on the other
+    ldx lead                ; pulse, the old chord's on the lead, in step
+    jsr other_x
+    jsr pulse_trig
+    jsr seq_swap
+    lda arpk
+    jsr tone
+    pha
+    jsr seq_swap
+    pla
+    ldx lead
+    jsr pulse_trig
+    jmp @advance
+@one:
     jsr layer_ok
     beq :+
     jmp @solo
@@ -1720,21 +1851,24 @@ audio_tick:
     beq :+
     pla                     ; unison sounds: both pulses together, detuned
     pha
-    ldx #1
+    ldx lead
+    jsr other_x
     jsr pulse_trig
     jmp :++
 :   lda echo
     beq :+
-    lda vnote
-    ldx #1
+    ldx lead
+    lda vnote,x
+    jsr other_x
     jsr pulse_trig
 :   lda #1
     sta echo
 @solo:
     pla
-    ldx #0
+    ldx lead
     jsr pulse_trig
     jmp @advance
+
 
 @gate:                      ; rhythmic chord stabs
     lda stepi
@@ -2072,12 +2206,14 @@ audio_out:
     ; --- volume: echo / layer voice at half, swell, tremolo dips
 :   lda vvol,x
     sta tmp4
-    cpx #1
-    bne @full
     ldy style
     beq @full
     cpy #ST_GATE
     bcs @full
+    cpx lead                ; the arp itself
+    beq @full
+    lda axf                 ; mid arp crossfade: both are arps
+    bne @full
     jsr layer_ok
     bne @half
     lda fx
