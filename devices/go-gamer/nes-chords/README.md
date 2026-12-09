@@ -15,7 +15,8 @@ Each button does one thing.
 |---|---|
 | D-pad, 8 ways | Chord on that scale degree: Up **I**, Up-Right **ii**, Right **iii**, Down-Right **IV**, Down **V**, Down-Left **vi**, Left **vii°**, Up-Left **I** an octave up |
 | Hold **A** | **Hold + crossfade**, the ambient mode: the chord keeps ringing after you let go of the d-pad. Press a new chord and it crossfades in: pulse 2 fades out of the old chord and back in on the new one, then pulse 1 does the same, so old and new overlap and nothing slides in pitch. Let go of A and it fades away. Works over a playing loop too. (Under an arp the chord just changes and keeps ringing) |
-| Hold **B** | **Drum mode**: the d-pad plays the drums instead of chords, and the screen shows a d-pad map. Left / Right step through the styles, Up plays a fill to the end of the bar, Down drops the kick and snare out (again: back in), and the diagonals are hits: Up-Left kick, Up-Right snare, Down-Left clap, Down-Right open hat. Made for jamming the drums over a running chord loop |
+| Tap **B** | **Drums on / off.** They come back in on the right step of the bar, so a playing loop stays in time. Turning them back on brings back the last style (rock the first time) |
+| Hold **B** | **Drum mode**: the d-pad plays the drums instead of chords, and the screen shows a d-pad map. Up plays a fill to the end of the bar, Down drops the kick and snare out (again: back in), Left kick, Right snare, Up-Left clap, Up-Right open hat, Down-Left rim, Down-Right hi-hat. The style is picked in the settings, not here. Made for jamming the drums over a running chord loop |
 | **Start** | Open / close the **settings**: d-pad up/down picks a line, left/right changes it |
 | **Select** | **Loop**, acting the moment you press it: press to record (REC shows), play your chords, press to play it back. Then press to stop, press to play again. **Hold** to clear |
 
@@ -25,7 +26,10 @@ Settings, in order: **sound** (12 chip sounds, below), **arp** (off, up,
 down, up-down, random, octaves, gate), **xfade (A)** length in beats,
 locked to the tempo (1/2, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32; 4 by default,
 so at 112 BPM 4 beats is 2.1 s and 32 beats is 17 s), **drum** (14 styles, below),
-**tempo** (75–225 BPM) and **key** (C major, C minor, D♭ major, ... B
+**drum speed** (half, same, double: the drums run at half or twice the
+chords' speed, still locked to the same bars, so a loop recorded at one
+drum speed keeps time at another),
+**tempo** (75–225 BPM, the master: chords, arp, loop and crossfade all follow it) and **key** (C major, C minor, D♭ major, ... B
 minor), **chords** (the d-pad chord group, below). Clearing the loop is a
 long press on Select.
 
