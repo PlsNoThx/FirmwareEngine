@@ -10,12 +10,12 @@
 ;                    Down V, Down-Left vi, Left vii, Up-Left I (octave up)
 ;   A (hold)         flip major <-> minor
 ;   B (hold)         add the 7th
-;   Tap Start        loop: arm -> records from your first chord -> tap to
-;                    play it back -> tap to stop -> tap to play again
-;   Hold Start       settings menu: d-pad up/down picks a line, left/right
-;                    changes it (arp, beat, tempo, key, scale, sound, clear
-;                    loop). Let go of Start to play.
-;   Select           same as a Start tap (emulator stand-in for Reset)
+;   Start            open / close the settings: d-pad up/down picks a line,
+;                    left/right changes it (sound, arp, drum, tempo, key,
+;                    clear loop)
+;   Select           loop: press to arm (records from your first chord),
+;                    press to stop recording and play, press to stop, press
+;                    to play again. Hold to clear.
 ; ---------------------------------------------------------------------------
 
 PPUCTRL   = $2000
@@ -42,9 +42,15 @@ ST_UPDOWN   = 3
 ST_RANDOM   = 4
 ST_OCTAVES  = 5
 ST_GATE     = 6
-MENU_ITEMS  = 7
-MENU_DELAY  = 12            ; frames Start must be held before the menu opens
-NUM_PATCHES = 3
+MENU_ITEMS  = 6
+LONG_PRESS  = 40            ; frames Select must be held to clear the loop
+NUM_PATCHES = 12
+FX_VIB      = 1             ; sound effects, per patch (p_fx)
+FX_PWM      = 2
+FX_UNI      = 4
+FX_BLIP     = 8
+FX_ZAP      = 16
+FX_TREM     = 32
 NUM_TEMPOS  = 8
 NUM_DRUMS   = 3
 
@@ -151,7 +157,14 @@ spellflat:  .res 1
 dirty:      .res NUM_ROWS
 lit:        .res 12
 cur_mods:   .res 1
-start_hold: .res 1
+sel_hold:   .res 1
+sel_done:   .res 1
+vage:       .res 2      ; frames since each pulse note started
+lfo:        .res 1
+plo:        .res 1
+phi:        .res 1
+dd:         .res 1
+fx:         .res 1
 loop_st:    .res 1
 rec_t:      .res 2
 press_t:    .res 2
@@ -443,48 +456,52 @@ read_pad:
     rts
 
 handle_input:
-    ; --- Start: tap = loop button, hold = settings menu
+    ; --- Start: open / close the settings
     lda pad_new
     and #BTN_START
-    beq @no_press
-    lda #0
-    sta start_hold
-    lda rec_t
-    sta press_t
-    lda rec_t+1
-    sta press_t+1
-@no_press:
-    lda pad
-    and #BTN_START
-    beq @not_held
+    beq @sel
     lda menu_on
-    bne @dpad
-    inc start_hold
-    lda start_hold
-    cmp #MENU_DELAY
-    bcc @dpad
-    jsr menu_open
-    jmp @dpad
-@not_held:
-    lda pad_prev
-    and #BTN_START
-    beq @dpad
-    lda menu_on             ; Start let go
     beq :+
     jsr menu_close
-    jmp @dpad
-:   jsr loop_tap
-@dpad:
-    ; --- Select (emulator stand-in for the Go Gamer's Reset) also taps the loop
+    jmp @sel
+:   jsr menu_open
+@sel:
+    ; --- Select: the loop. Press = arm/stop/play, hold = clear
     lda pad_new
     and #BTN_SELECT
     beq :+
-    lda rec_t
+    lda #0
+    sta sel_hold
+    sta sel_done
+    lda rec_t               ; the loop ends where Select went down
     sta press_t
     lda rec_t+1
     sta press_t+1
+:   lda pad
+    and #BTN_SELECT
+    beq @sel_up
+    lda sel_done
+    bne @dpad
+    inc sel_hold
+    lda sel_hold
+    cmp #LONG_PRESS
+    bcc @dpad
+    lda #1
+    sta sel_done
+    jsr loop_clear
+    jmp @sel_menu
+@sel_up:
+    lda pad_prev
+    and #BTN_SELECT
+    beq @dpad
+    lda sel_done
+    bne @dpad
     jsr loop_tap
-:
+@sel_menu:
+    lda menu_on
+    beq @dpad
+    jsr draw_menu
+@dpad:
     ; --- d-pad with a short settle so diagonals register cleanly
     lda pad
     and #$0F
@@ -516,8 +533,7 @@ handle_input:
     cmp mods
     beq @r
     sta mods
-    lda pad
-    and #BTN_START
+    lda menu_on
     bne @r
     lda dir
     beq @r
@@ -531,13 +547,9 @@ handle_input:
     rts
 
 on_dir:
-    lda pad
-    and #BTN_START
+    lda menu_on
     beq @play
-    lda menu_on             ; d-pad while holding Start: settings
-    bne :+
-    jsr menu_open
-:   jmp menu_nav
+    jmp menu_nav            ; settings open: the d-pad drives them
 @play:
     lda pad
     and #(BTN_A|BTN_B)
@@ -557,7 +569,17 @@ on_dir:
 menu_open:
     lda #1
     sta menu_on
-    jmp draw_menu
+    lda dir                 ; let go of a chord you were holding
+    beq @d
+    lda loop_st
+    cmp #LS_PLAY
+    beq @d
+    lda #0
+    sta dir
+    sta cur_mods
+    jsr rec_live
+    jsr chord_off
+@d: jmp draw_menu
 
 menu_close:
     lda #0
@@ -611,6 +633,14 @@ menu_nav:
 ; tmp4 = +1 or -1
 menu_change:
     lda menu_sel
+    bne @not_sound
+    lda patch
+    ldx #NUM_PATCHES
+    jsr wrap_add
+    sta patch
+    rts
+@not_sound:
+    cmp #1
     bne @not_arp
     lda style
     ldx #NUM_STYLES
@@ -618,7 +648,7 @@ menu_change:
     sta style
     rts
 @not_arp:
-    cmp #1
+    cmp #2
     bne @not_beat
     lda drum_pat
     sta tmp3
@@ -627,16 +657,16 @@ menu_change:
     sta drum_pat
     cmp #0
     bne :+
-    sta hat_vol             ; beat off: silence
+    sta hat_vol             ; drums off: silence
     lda #$0F
     sta $4015
     rts
 :   lda tmp3
     bne :+
-    jmp drum_sync           ; beat just switched on: start on beat 1
+    jmp drum_sync           ; drums just switched on: start on beat 1
 :   rts
 @not_beat:
-    cmp #2
+    cmp #3
     bne @not_tempo
     lda tempo
     clc
@@ -647,29 +677,20 @@ menu_change:
     sta tempo
 :   rts
 @not_tempo:
-    cmp #3
-    bne @not_key
-    lda key
-    ldx #12
-    jsr wrap_add
-    sta key
-    rts
-@not_key:
     cmp #4
-    bne @not_scale
-    lda mode
-    eor #1
+    bne @not_key
+    lda key                 ; C major, C minor, Db major, ... B minor
+    asl a
+    ora mode
+    ldx #24
+    jsr wrap_add
+    lsr a
+    sta key
+    lda #0
+    rol a
     sta mode
     rts
-@not_scale:
-    cmp #5
-    bne @not_sound
-    lda patch
-    ldx #NUM_PATCHES
-    jsr wrap_add
-    sta patch
-    rts
-@not_sound:
+@not_key:
     jmp loop_clear
 
 ; A = value, tmp4 = +1/-1, X = count -> A = (value + step) wrapped into 0..X-1
@@ -742,35 +763,35 @@ draw_menu:
     lda mi
     cmp #MENU_ITEMS
     bne @item
-    rts
+    jmp loop_show
 
 ; value text for line `mi` -> string builder
 menu_value:
     lda mi
     bne :+
-    SBT style_lo, style_hi, style
+    SBT patch_lo, patch_hi, patch
     rts
 :   cmp #1
     bne :+
-    SBT drum_lo, drum_hi, drum_pat
+    SBT style_lo, style_hi, style
     rts
 :   cmp #2
+    bne :+
+    SBT drum_lo, drum_hi, drum_pat
+    rts
+:   cmp #3
     bne :+
     SBT bpm_lo, bpm_hi, tempo
     SBS s_bpm
     rts
-:   cmp #3
+:   cmp #4
     bne :+
     jsr calc_spell
     lda key
-    jmp sb_note
-:   cmp #4
-    bne :+
+    jsr sb_note
+    lda #' '
+    jsr sb_char
     SBT mode_lo, mode_hi, mode
-    rts
-:   cmp #5
-    bne :+
-    SBT patch_lo, patch_hi, patch
     rts
 :   lda loop_st
     bne :+
@@ -1002,10 +1023,6 @@ loop_tick:
     rts
 
 loop_show:
-    lda menu_on
-    beq :+
-    rts
-:
     ldx #ROW_LOOP
     jsr row_clear
     jsr sb_reset
@@ -1029,10 +1046,6 @@ loop_show:
 
 ; 16-cell progress bar, filled up to `cell`
 draw_bar:
-    lda menu_on
-    beq :+
-    rts
-:
     ldx #ROW_LOOP
     jsr set_rowptr
     ldx #0
@@ -1364,6 +1377,8 @@ pulse_trig:
     sta vdcnt,x
     lda #1
     sta vgate,x
+    lda #0
+    sta vage,x
     lda #$FF
     sta vlasthi,x
     rts
@@ -1410,7 +1425,16 @@ audio_tick:
     jsr arp_k
     jsr tone
     pha
-    lda echo
+    ldy patch
+    lda p_fx,y
+    and #FX_UNI
+    beq :+
+    pla                     ; unison sounds: both pulses together, detuned
+    pha
+    ldx #1
+    jsr pulse_trig
+    jmp :++
+:   lda echo
     beq :+
     lda vnote
     ldx #1
@@ -1572,8 +1596,13 @@ tone:
 :   rts
 
 env:
+    inc lfo
     ldx #0
 @el:
+    inc vage,x
+    bne :+
+    dec vage,x              ; stays at 255
+:
     lda vgate,x
     beq @rel
     jsr sust_rate
@@ -1613,45 +1642,162 @@ sust_rate:
     sta tmp2
 :   rts
 
-; write the APU registers from the voice state
+; write the APU registers from the voice state, with the sound's effects
 audio_out:
+    ldy patch
+    lda p_fx,y
+    sta fx
     ldx #0
-    lda #0
-    sta tmp3            ; register offset 0 / 4
+    stx tmp3            ; register offset 0 / 4
 @ch:
+    ; --- pitch: note plus the attack effects (blip / zap)
+    ldy vage,x
+    lda #0
+    sta tmp4
+    lda fx
+    and #FX_BLIP
+    beq :+
+    cpy #3
+    bcs :+
+    lda #12             ; blip: first 3 frames an octave up
+    sta tmp4
+:   lda fx
+    and #FX_ZAP
+    beq :+
+    cpy #8
+    bcs :+
+    lda zapoff,y        ; zap: falls 2 octaves into the note
+    sta tmp4
+:   lda vnote,x
+    clc
+    adc tmp4
+    cmp #128
+    bcc :+
     lda vnote,x
-    sec
+:   sec
     sbc #24
     tay
     lda per_lo,y
-    sta tmp4
+    sta plo
     lda per_hi,y
-    ldy tmp3
-    pha
-    lda tmp4
+    sta phi
+    ; --- vibrato, after the note has sounded for a moment
+    lda fx
+    and #FX_VIB
+    beq @novib
+    lda vage,x
+    cmp #10
+    bcc @novib
+    ldy #6
+    jsr pshift          ; dd = period / 64
+    lda lfo
+    lsr a
+    and #7
+    tay
+    lda vibmag,y
+    beq @novib
+    cmp #2
+    bne :+
+    asl dd
+:   cpy #4
+    bcs @vsub
+    lda plo
+    clc
+    adc dd
+    sta plo
+    bcc @novib
+    inc phi
+    jmp @novib
+@vsub:
+    lda plo
+    sec
+    sbc dd
+    sta plo
+    bcs @novib
+    dec phi
+@novib:
+    ; --- unison: pulse 2 sits a few cents flat of pulse 1
+    lda fx
+    and #FX_UNI
+    beq @nodet
+    cpx #1
+    bne @nodet
+    ldy #7
+    jsr pshift
+    lda plo
+    sec                 ; +1 extra
+    adc dd
+    sta plo
+    bcc @nodet
+    inc phi
+@nodet:
+    lda phi
+    cmp #8
+    bcc :+
+    lda #$FF
+    sta plo
+    lda #7
+    sta phi
+:   ldy tmp3
+    lda plo
     sta $4002,y
-    pla
+    lda phi
     cmp vlasthi,x
     beq :+
     sta vlasthi,x
     ora #$08
     sta $4003,y
+    ; --- volume: arp echo voice at half, tremolo dips
 :   lda vvol,x
     cpx #1
-    bne :+
-    pha
-    lda style
+    bne @full
+    ldy style
     beq @full
-    cmp #ST_GATE
+    cpy #ST_GATE
     bcs @full
-    pla
-    lsr a               ; arp echo voice at half volume
     pha
-@full:
+    lda fx
+    and #FX_UNI
+    tay
     pla
-:   sta tmp4
+    cpy #0
+    bne @full
+    lsr a
+@full:
+    sta tmp4
+    lda fx
+    and #FX_TREM
+    beq :+
+    lda lfo
+    lsr a
+    and #7
+    tay
+    lda tmp4
+    sec
+    sbc tremdip,y
+    bcs @tv
+    lda #0
+@tv:
+    sta tmp4
+:   ; --- duty: fixed, or swept for PWM sounds
+    lda fx
+    and #FX_PWM
+    beq @fixed
+    lda lfo
+    lsr a
+    lsr a
+    lsr a
+    stx tmp
+    clc
+    adc tmp
+    and #3
+    tay
+    lda pwmduty,y
+    jmp @duty
+@fixed:
     ldy patch
     lda p_duty,y
+@duty:
     ora #$30
     ora tmp4
     ldy tmp3
@@ -1660,8 +1806,9 @@ audio_out:
     sta tmp3
     inx
     cpx #2
-    bne @ch
-
+    beq :+
+    jmp @ch
+:
     lda trion
     beq @trioff
     lda #$FF
@@ -1682,6 +1829,17 @@ audio_out:
 @trioff:
     lda #$80
     sta $4008
+    rts
+
+; dd = (phi:plo) >> Y. Keeps X.
+pshift:
+    lda plo
+    sta dd
+    lda phi
+:   lsr a
+    ror dd
+    dey
+    bne :-
     rts
 
 ; ---------------------------------------------------------------- drums
@@ -2302,12 +2460,18 @@ flat_names:  .byte "C",0,"Db","D",0,"Eb","E",0,"F",0,"Gb","G",0,"Ab","A",0,"Bb",
 oct12:    .byte 12, 24, 36, 48, 60, 72      ; 12*(octave+1), octave 0..5
 bassbase: .byte 24, 24, 24, 24, 36, 48
 
-; patches: duty (pre-shifted), peak, sustain, frames per decay step
-;            SOFT  BRIGHT PLUCK
-p_duty: .byte $80,  $40,   $40
-p_peak: .byte 9,    11,    12
-p_sust: .byte 7,    6,     0
-p_rate: .byte 4,    3,     2
+; sounds: duty (pre-shifted), peak, sustain, frames per decay step, effects
+;          SOFT  BRIGHT NASAL PLUCK ORGAN CHORUS SWEEP VIBRA BLIP  LASER WOBBL DREAM
+p_duty: .byte $80,  $40,  $00,  $40,  $80,  $40,  $00,  $80,  $80,  $40,  $80,  $80
+p_peak: .byte 9,    11,   11,   12,   8,    10,   10,   10,   11,   12,   11,   8
+p_sust: .byte 7,    6,    6,    0,    8,    7,    7,    8,    4,    2,    9,    6
+p_rate: .byte 4,    3,    3,    2,    1,    4,    4,    6,    2,    2,    8,    8
+p_fx:   .byte 0,    0,    0,    0,    0,    FX_UNI, FX_PWM, FX_VIB, FX_BLIP, FX_ZAP, FX_TREM, FX_PWM|FX_VIB|FX_UNI
+
+zapoff:  .byte 24, 20, 16, 12, 9, 6, 3, 1     ; laser: semitones above the note
+vibmag:  .byte 0, 1, 2, 1, 0, 1, 2, 1         ; vibrato shape (second half goes sharp)
+tremdip: .byte 0, 1, 3, 5, 6, 5, 3, 1         ; wobble: volume dip
+pwmduty: .byte $00, $40, $80, $40             ; sweep: 12.5 -> 25 -> 50 -> 25 %
 
 tempo_frames: .byte 12, 10, 9, 8, 7, 6, 5, 4
 
@@ -2326,20 +2490,19 @@ drum_patterns:
     .byte K|H, 0,   H,   0,   S|H, 0,   H,   0,   K|H, 0,   K|H, 0,   S|H, 0,   H,   0   ; rock
     .byte K|H, H,   H,   K|H, S|H, H,   H,   H,   H,   H,   K|H, H,   S|H, H,   O,   H   ; funk
 s_arp:      .byte "ARP ", 0
-s_beat:     .byte "BEAT ", 0
-s_settings: .byte "SETTINGS  (LET GO OF START)", 0
+s_beat:     .byte "DRUM ", 0
+s_settings: .byte "SETTINGS   (START TO PLAY)", 0
 s_empty_loop: .byte "EMPTY", 0
 s_clear:    .byte "< CLEAR >", 0
+mlabel_o: .byte "SOUND", 0
 mlabel_a: .byte "ARP", 0
-mlabel_b: .byte "BEAT", 0
+mlabel_b: .byte "DRUM", 0
 mlabel_t: .byte "TEMPO", 0
 mlabel_k: .byte "KEY", 0
-mlabel_s: .byte "SCALE", 0
-mlabel_o: .byte "SOUND", 0
 mlabel_c: .byte "CLEAR LOOP", 0
-mlabel_lo: .lobytes mlabel_a, mlabel_b, mlabel_t, mlabel_k, mlabel_s, mlabel_o, mlabel_c
-mlabel_hi: .hibytes mlabel_a, mlabel_b, mlabel_t, mlabel_k, mlabel_s, mlabel_o, mlabel_c
-menu_rows: .byte ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB2, ROW_STYLE, ROW_SOUND, ROW_LOOP
+mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_b, mlabel_t, mlabel_k, mlabel_c
+mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_b, mlabel_t, mlabel_k, mlabel_c
+menu_rows: .byte ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB2, ROW_STYLE, ROW_SOUND
 d_off:   .byte "OFF", 0
 d_rock:  .byte "ROCK", 0
 d_funk:  .byte "FUNK", 0
@@ -2360,9 +2523,9 @@ s_ready: .byte "PRESS THE D-PAD", 0
 s_up8:   .byte " 8VA", 0
 s_empty: .byte 0
 
-l_empty: .byte "TAP START TO LOOP", 0
+l_empty: .byte "SELECT TO LOOP", 0
 l_armed: .byte "PLAY A CHORD TO RECORD", 0
-l_rec:   .byte "RECORDING - TAP START", 0
+l_rec:   .byte "RECORDING - SELECT", 0
 l_play:  .byte "LOOP", 0
 l_stop:  .byte "STOPPED", 0
 ls_lo: .lobytes l_empty, l_armed, l_rec, l_play, l_stop
@@ -2388,9 +2551,18 @@ gate_pattern: .byte %10110101, %10110110    ; 16-step trance gate
 
 pa_soft:  .byte "SOFT", 0
 pa_brt:   .byte "BRIGHT", 0
+pa_nas:   .byte "NASAL", 0
 pa_pl:    .byte "PLUCK", 0
-patch_lo: .lobytes pa_soft, pa_brt, pa_pl
-patch_hi: .hibytes pa_soft, pa_brt, pa_pl
+pa_org:   .byte "ORGAN", 0
+pa_cho:   .byte "CHORUS", 0
+pa_swp:   .byte "SWEEP", 0
+pa_vib:   .byte "VIBRATO", 0
+pa_blp:   .byte "BLIP", 0
+pa_las:   .byte "LASER", 0
+pa_wob:   .byte "WOBBLE", 0
+pa_drm:   .byte "DREAM", 0
+patch_lo: .lobytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm
+patch_hi: .hibytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm
 
 b0: .byte "75", 0
 b1: .byte "90", 0

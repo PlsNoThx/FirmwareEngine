@@ -9,21 +9,24 @@ onto the Go Gamer's own flash chip later (see `../README.md`, Path A).
 Open `chords.nes` in [Mesen](https://www.mesen.ca/) (or any NES emulator,
 including phone apps with a Bluetooth controller).
 
-It uses only the buttons the Go Gamer really has (d-pad, A, B, Start), and
-each one does one thing.
+Each button does one thing.
 
 | Button | Does |
 |---|---|
 | D-pad, 8 ways | Chord on that scale degree: Up **I**, Up-Right **ii**, Right **iii**, Down-Right **IV**, Down **V**, Down-Left **vi**, Left **vii°**, Up-Left **I** an octave up |
 | Hold **A** | Flip major ↔ minor |
 | Hold **B** | Add the 7th |
-| Tap **Start** | **Loop**: arm, record from your first chord, tap to play back, tap to stop, tap to play again |
-| Hold **Start** | **Settings** fill the screen: d-pad up/down picks a line, left/right changes it. Let go of Start to play |
-| Select (emulator only) | Same as a Start tap (stands in for the Go Gamer's Reset button) |
+| **Start** | Open / close the **settings**: d-pad up/down picks a line, left/right changes it |
+| **Select** | **Loop**: press to arm (records from your first chord), press to stop recording and play, press to stop, press to play again. **Hold** to clear |
 
-Settings: **arp** (off, up, down, up-down, random, octaves, gate), **beat**
-(off, rock, funk), **tempo** (75–225 BPM), **key** (C to B), **scale**
-(major, minor), **sound** (soft, bright, pluck) and **clear loop**.
+Settings, in order: **sound** (12 chip sounds, below), **arp** (off, up,
+down, up-down, random, octaves, gate), **drum** (off, rock, funk),
+**tempo** (75–225 BPM), **key** (C major, C minor, D♭ major, ... B minor)
+and **clear loop**.
+
+**On the real Go Gamer** there is no Select: the nearest button is Reset,
+and we don't yet know if the game can read it or if it hard-resets the
+chip. If it can't be read, the loop moves to a combo (hold B, press Start).
 
 **Looping:** the loop records chord changes (which degree, and A/B), not
 audio, so key, mode, style and sound changes apply to a playing loop. Play
@@ -68,9 +71,26 @@ to silence it.
 ## Sound
 
 Two pulse channels and the triangle. The triangle always plays the root as a
-bass note. In CHORD style the pulses play the 3rd and the 5th (or the 7th
+bass note. With the arp off the pulses play the 3rd and the 5th (or the 7th
 when B is held, a "shell" voicing), voice-led so each pulse moves to the
 nearest note of the next chord.
+
+The 12 sounds shape the two pulses:
+
+| Sound | What it is |
+|---|---|
+| SOFT | 50% square, gentle decay |
+| BRIGHT | 25% pulse, the classic NES lead |
+| NASAL | 12.5% pulse, thin and reedy |
+| PLUCK | 25% pulse, decays to nothing |
+| ORGAN | 50% square, no decay |
+| CHORUS | both pulses on the arp note, one a few cents flat |
+| SWEEP | pulse width sweeps 12.5 → 25 → 50% (PWM) |
+| VIBRATO | 50% square, vibrato fades in after the attack |
+| BLIP | starts an octave up for 3 frames, the chiptune "hard attack" |
+| LASER | pitch dives 2 octaves into each note |
+| WOBBLE | tremolo |
+| DREAM | sweep + vibrato + chorus, slow decay |
 
 ## Build
 
