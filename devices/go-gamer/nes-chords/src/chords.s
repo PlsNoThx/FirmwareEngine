@@ -2197,9 +2197,11 @@ audio_out:
     bcs @nosw
     sta tmp4
 @nosw:
-    lda mixv,x              ; fades
+    lda mixv,x              ; fades, on an equal-power curve
     cmp #15
     bcs @nomix
+    tay
+    lda eqpow,y
     tay
     lda #0
     cpy #0
@@ -3034,6 +3036,9 @@ xb9:  .byte "24 BEATS", 0
 xb10: .byte "32 BEATS", 0
 glide_lo: .lobytes xb0, xb1, xb2, xb3, xb4, xb5, xb6, xb7, xb8, xb9, xb10
 glide_hi: .hibytes xb0, xb1, xb2, xb3, xb4, xb5, xb6, xb7, xb8, xb9, xb10
+; fade position 0..15 -> gain /16 on a quarter sine, so a voice fading out
+; and one fading in add up to a steady loudness (no dip in the middle)
+eqpow:    .byte 0, 2, 3, 5, 7, 8, 9, 11, 12, 13, 14, 15, 15, 16, 16, 16
 mul11:    .byte 0, 11, 22, 33, 44, 55, 66, 77
 y_pad:   .byte "PAD", 0
 y_drone: .byte "DRONE", 0
