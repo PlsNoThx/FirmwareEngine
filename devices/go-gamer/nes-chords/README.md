@@ -57,11 +57,14 @@ off both pulses play the chord.
 and we don't yet know if the game can read it or if it hard-resets the
 chip. If it can't be read, the loop moves to a combo (hold B, press Start).
 
-**Looping:** with drums on, recording starts the moment you press Select,
-with the drums restarting on beat 1; with drums off it starts with your
-first chord (so there's no gap at the top). The second press snaps the
-length to the nearest beat (drums on) and the loop carries straight on
-from where the press lands, so nothing stops or jumps. The loop records
+**Looping:** loops snap to the tempo grid. With drums on, recording starts
+on a beat (the one you just passed, or the next one if you pressed more
+than half a beat after it; the drums never stop), and the second press
+rounds the length to whole bars. With drums off, recording starts with
+your first chord and the length rounds to whole beats. Chord changes are
+snapped to the nearest 16th note, so a slightly early or late press lands
+in time. Playback carries straight on from the second press with no stop
+or jump. The loop records
 chord changes (which degree, and whether A was held), not audio, so key,
 sound, arp and chord-group changes apply to a playing loop. A loop recorded
 while holding A keeps its crossfades and its slow fade-out when it plays

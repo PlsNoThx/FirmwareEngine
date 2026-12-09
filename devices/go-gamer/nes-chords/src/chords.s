@@ -181,6 +181,9 @@ xf_st:      .res 2      ; 0 idle, 1 fading out, 2 fading in
 xf_dly:     .res 2
 xf_note:    .res 2      ; note each pulse takes at the bottom of its fade
 xf_bass:    .res 1
+rec_wait:   .res 1      ; frames until recording starts on the beat
+rec_drums:  .res 1      ; loop was recorded over the drums
+rec_step:   .res 1      ; drum step the loop starts on
 rel_slow:   .res 1      ; letting go of A: long release
 xf_cnt:     .res 1
 glide_on:   .res 1      ; A held
@@ -1290,15 +1293,73 @@ loop_tap:
     cmp #LS_EMPTY
     bne @not_empty
     lda drum_pat
-    beq @wait
-    jsr rec_begin           ; drums on: recording starts now, on beat 1
-    jmp @first
-@wait:
-    lda #LS_ARMED           ; no drums: the clock starts with your first chord
+    bne @beat
+    lda #0                  ; no drums: the clock starts with your first chord
+    sta rec_drums
+    lda #LS_ARMED
     sta loop_st
-@first:
     jsr loop_show
     lda dir                 ; a chord already held is the first thing recorded
+    beq :+
+    jsr rec_live
+:   rts
+@beat:
+    ; drums on: the loop starts on a beat. Just after one, it counts from
+    ; that beat; otherwise it starts on the next one (at most half a beat
+    ; away). The drums carry on untouched.
+    lda #1
+    sta rec_drums
+    ldx tempo
+    lda tempo_frames,x
+    sta tmp                 ; f
+    lda drum_step           ; steps already played in this beat
+    sec
+    sbc #1
+    and #3
+    tay
+    lda tmp                 ; elapsed = steps * f + (f - drum_cnt)
+    sec
+    sbc drum_cnt
+    bcs :+
+    lda #0
+:   cpy #0
+    beq :+
+    clc
+    adc tmp
+    dey
+    jmp :-
+:   sta tmp2
+    lda drum_step
+    sec
+    sbc #1
+    and #$0C
+    sta rec_step            ; this beat's first step
+    lda tmp
+    asl a                   ; half a beat = 2 f
+    cmp tmp2
+    bcc @next
+    jsr rec_begin           ; just past the beat: start there
+    lda tmp2
+    sta rec_t
+    jmp @held
+@next:
+    lda tmp                 ; start on the next beat
+    asl a
+    asl a
+    sec
+    sbc tmp2
+    sta rec_wait
+    lda rec_step
+    clc
+    adc #4
+    and #15
+    sta rec_step
+    lda #LS_ARMED
+    sta loop_st
+    jmp loop_show
+@held:
+    jsr loop_show
+    lda dir
     beq :+
     jsr rec_live
 :   rts
@@ -1320,18 +1381,21 @@ loop_tap:
     jsr chord_off
 @show:
     jmp loop_show
-:   ; stopped -> play from the top
+:   ; stopped -> play from the top, drums on the step the loop began on
     lda #0
     sta loop_pos
     sta loop_pos+1
     jsr drum_sync
-    jmp loop_play_at
+    lda rec_drums
+    beq :+
+    lda rec_step
+    sta drum_step
+:   jmp loop_play_at
 
 ; start recording now
 rec_begin:
     lda #LS_REC
     sta loop_st
-    jsr drum_sync
     lda #0
     sta rec_t
     sta rec_t+1
@@ -1354,6 +1418,8 @@ rec_live:
     lda loop_st
     cmp #LS_ARMED
     bne @rec
+    lda rec_drums           ; drums: recording starts on the beat, not here
+    bne @r
     lda dir
     beq @r
     jsr rec_begin
@@ -1365,9 +1431,11 @@ rec_live:
     ldx ev_n
     cpx #MAX_EVENTS
     bcs @full
-    lda rec_t
+    jsr snap16              ; on the 16th-note grid
+    ldx ev_n
+    lda ptr2
     sta ev_tl,x
-    lda rec_t+1
+    lda ptr2+1
     sta ev_th,x
     lda glide_on            ; remember hold-A changes
     ora a_rel
@@ -1384,6 +1452,49 @@ rec_live:
     lda rec_t+1
     sta press_t+1
     jmp loop_finish
+
+; ptr2 = rec_t rounded to the nearest 16th note at the current tempo
+snap16:
+    ldx tempo
+    lda tempo_frames,x
+    sta tmp
+    lsr a
+    sta tmp3                ; half a 16th
+    lda rec_t
+    sta ptr
+    lda rec_t+1
+    sta ptr+1
+    lda #0
+    sta ptr2
+    sta ptr2+1
+@l:
+    lda ptr+1
+    bne @sub
+    lda ptr
+    cmp tmp
+    bcc @rem
+@sub:
+    lda ptr
+    sec
+    sbc tmp
+    sta ptr
+    lda ptr+1
+    sbc #0
+    sta ptr+1
+    jsr @add
+    jmp @l
+@rem:
+    lda ptr
+    cmp tmp3
+    bcc @d
+@add:
+    lda ptr2
+    clc
+    adc tmp
+    sta ptr2
+    bcc @d
+    inc ptr2+1
+@d: rts
 
 ; end recording at press_t and start playing
 loop_finish:
@@ -1489,6 +1600,18 @@ loop_play_at:
 ; once per frame
 loop_tick:
     lda loop_st
+    cmp #LS_ARMED           ; waiting for the beat to start recording
+    bne @nw
+    lda rec_wait
+    beq @r
+    dec rec_wait
+    bne @r
+    jsr rec_begin
+    jsr loop_show
+    lda dir
+    beq @r
+    jmp rec_live
+@nw:
     cmp #LS_REC
     bne :+
     inc rec_t
@@ -1526,7 +1649,10 @@ loop_tick:
     lda loop_pos+1
     cmp loop_len+1
     bne @cell
-    jsr drum_sync           ; wrap to the top, drums back to beat 1
+    lda rec_drums           ; wrap: a loop made over the drums is already
+    bne :+                  ; in time with them; otherwise lock them to it
+    jsr drum_sync
+:
     lda #0
     sta loop_pos
     sta loop_pos+1
@@ -2734,16 +2860,17 @@ drum_sync:
     sta drum_cnt
     rts
 
-; with drums on, snap the loop length to a whole number of beats
+; snap the loop length to whole bars (over drums) or beats (no drums)
 quantise_loop:
-    lda drum_pat
-    bne :+
-    rts
-:   ldx tempo
+    ldx tempo
     lda tempo_frames,x
     asl a
+    asl a                   ; a beat
+    ldy rec_drums
+    beq :+
+    asl a                   ; recorded over drums: a whole bar
     asl a
-    sta tmp                 ; f = frames per beat
+:   sta tmp                 ; f = frames per unit
     lsr a
     sta tmp2                ; f / 2
     lda loop_len
