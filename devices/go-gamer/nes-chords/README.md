@@ -25,7 +25,7 @@ Settings, in order: **sound** (12 chip sounds, below), **arp** (off, up,
 down, up-down, random, octaves, gate), **xfade (A)** length in beats,
 locked to the tempo (1/2, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32; 4 by default,
 so at 112 BPM 4 beats is 2.1 s and 32 beats is 17 s), **layer** (pad = the chord's middle note, drone = the key's root,
-octave = the chord root an octave up), **drum** (11 styles, below),
+octave = the chord root an octave up), **drum** (14 styles, below),
 **tempo** (75–225 BPM) and **key** (C major, C minor, D♭ major, ... B
 minor). Clearing the loop is a long press on Select.
 
@@ -66,8 +66,10 @@ half volume.
 
 ## Drums
 
-Eleven styles: rock, funk, boom bap (swung), house, disco, half-time,
-break, latin, trap, ballad and shuffle (swung). Swung styles stretch the
+Fourteen styles: rock, funk, boom bap (swung), house, disco, half-time,
+break, latin, trap, ballad, shuffle (swung), and three from Puerto Rico:
+reggaeton (the dembow), plena (the panderos: steady low hits, off-beat
+slaps) and bomba (sicá: the barril's 3-3-2 under the cuá sticks). Swung styles stretch the
 on-beat 16ths and shorten the off-beat ones, and the arp swings with them.
 
 The kick and the body of the snare are samples on the NES sample (DPCM)

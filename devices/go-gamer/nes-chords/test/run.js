@@ -132,7 +132,7 @@ shot("10_loop_cleared");
 // 7: every drum style, two bars each, on the up arp
 menu([[1, 1 - 3], [0, 0 - 5], [4, 1 - 2]]);   // arp up, sound soft, drums rock
 const DRUMS = ["ROCK", "FUNK", "BOOM BAP", "HOUSE", "DISCO", "HALF-TIME", "BREAK",
-  "LATIN", "TRAP", "BALLAD", "SHUFFLE"];
+  "LATIN", "TRAP", "BALLAD", "SHUFFLE", "REGGAETON", "PLENA", "BOMBA"];
 for (let i = 0; i < DRUMS.length; i++) {
   if (i) menu([[4, 1]], i === DRUMS.length - 1 ? "16_drums" : null);
   for (const d of ["I", "vi"]) chord(d, BEAT * 4 - 4);

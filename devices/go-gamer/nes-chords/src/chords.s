@@ -58,7 +58,7 @@ FX_ZAP      = 16
 FX_TREM     = 32
 FX_SWELL    = 64
 NUM_TEMPOS  = 8
-NUM_DRUMS   = 12
+NUM_DRUMS   = 15
 
 ; row ids (each has a 32-byte buffer and is copied to the screen in vblank)
 ROW_KEY   = 0
@@ -2996,7 +2996,11 @@ drum_patterns:
     .byte K|H, H,   H,   H,   H,   H,   H,   K|H, S|C, H,   H,   K|H, H,   H,   O,   H   ; trap
     .byte K|h, 0,   h,   0,   S|h, 0,   h,   0,   K|h, 0,   K|h, 0,   S|h, 0,   h,   0   ; ballad
     .byte K|H, 0,   H,   0,   S|H, 0,   H,   G,   K|H, 0,   H,   K,   S|H, 0,   H,   G   ; shuffle (swung)
-dr_swing: .byte 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1
+    ; Puerto Rico
+    .byte K|h, 0,   h,   S,   K|h, 0,   S,   0,   K|h, 0,   h,   S,   K|h, 0,   S,   0   ; reggaeton (dembow)
+    .byte K,   0,   C,   h,   K,   0,   C,   h,   K,   0,   C,   h,   K,   h,   C,   h   ; plena (panderos)
+    .byte K|h, 0,   G,   K|h, G,   G,   K|h, G,   h,   0,   G,   K|h, G,   G,   K|h, G   ; bomba (sica: barril + cua)
+dr_swing: .byte 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0
 
 ; noise instruments, in priority order (one noise voice): bit, start
 ; volume, frames per volume step, noise period (0 = highest), clap re-hits
@@ -3057,8 +3061,11 @@ d_latin: .byte "LATIN", 0
 d_trap:  .byte "TRAP", 0
 d_ball:  .byte "BALLAD", 0
 d_shuf:  .byte "SHUFFLE", 0
-drum_lo: .lobytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf
-drum_hi: .hibytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf
+d_regg:  .byte "REGGAETON", 0
+d_plena: .byte "PLENA", 0
+d_bomba: .byte "BOMBA", 0
+drum_lo: .lobytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf, d_regg, d_plena, d_bomba
+drum_hi: .hibytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf, d_regg, d_plena, d_bomba
 
 
 ; keyboard: white keys C D E F G A B
