@@ -49,7 +49,7 @@ ST_OCTAVES  = 5
 ST_GATE     = 6
 MENU_ITEMS  = 9
 G_MAX       = 8           ; garden: tallest plant, in tiles
-G_GROUND    = 18          ; first keyboard row: plants stand on it
+G_GROUND    = 17          ; the ground line, just above the keys: plants stand on it
 NUM_DSPEEDS = 3
 B_TAP       = 14          ; frames: a shorter B press is a tap (drums on/off)
 NUM_GROUPS  = 10
@@ -349,7 +349,8 @@ reset:
     bne @nt
 
     jsr draw_static
-    lda #$23                ; garden rows 10..17: palette 1
+    jsr garden_draw_all     ; (the ground line)
+    lda #$23                ; garden rows 8..17: palette 1
     sta PPUADDR
     lda #$D0
     sta PPUADDR
@@ -4105,6 +4106,15 @@ garden_draw_all:
     bne @col
     dec g_lvl
     bne @row
+    lda #>($2000+G_GROUND*32+1) ; the ground: a thin line that sets the
+    sta PPUADDR                 ; keys apart
+    lda #<($2000+G_GROUND*32+1)
+    sta PPUADDR
+    lda #G_GROUND_T
+    ldx #30
+:   sta PPUDATA
+    dex
+    bne :-
     lda #1
     sta gpal_req
     rts
@@ -4125,7 +4135,7 @@ garden_clear:
 .segment "RODATA"
 
 garden_attr:                ; attribute rows 2..4 (tile rows 8..19)
-    .byte $50,$50,$50,$50,$50,$50,$50,$50
+    .byte $55,$55,$55,$55,$55,$55,$55,$55
     .byte $55,$55,$55,$55,$55,$55,$55,$55
     .byte $05,$05,$05,$05,$05,$05,$05,$05
 pc_col:      .byte 0, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13   ; pitch class -> column on the keys
@@ -4141,7 +4151,7 @@ palette:
 ROWY_KEY   = 4
 ROWY_BIG   = 6
 ROWY_NUM   = 8
-ROWY_KB    = 18             ; the garden grows on rows 10..17, above the keys
+ROWY_KB    = 18             ; the garden grows on rows 9..16, the ground line is 17
 ROWY_STYLE = 22
 ROWY_SOUND = 24
 ROWY_LOOP  = 26

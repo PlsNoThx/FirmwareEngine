@@ -173,6 +173,7 @@ GARDEN_ART = {
  "DAISY":  ["...ww...", ".w.ww.w.", "..wffw..", "wwffffww", "..wffw..", ".w.gg.w.", "...gg...", "...gg..."],
  "BLOSSOM":["..ffff..", ".ffffff.", "fffwwfff", "fffwwfff", ".ffffff.", "..ffff..", "...gg...", "...gg..."],
  "BERRY":  ["........", ".ff..ff.", "fwf..fwf", ".ff..ff.", "..g..g..", "...gg...", "...gg...", "...gg..."],
+ "GROUND_T": ["gggggggg", "........", "........", "........", "........", "........", "........", "........"],
 }
 for name, art in GARDEN_ART.items():
     assert len(art) == 8 and all(len(r) == 8 for r in art), name
