@@ -33,7 +33,7 @@ so at 112 BPM 4 beats is 2.1 s and 32 beats is 17 s), **drum** (14 styles, below
 chords' speed, still locked to the same bars, so a loop recorded at one
 drum speed keeps time at another),
 **tempo** (40–240 BPM in steps of 1; hold left/right to sweep. It is the master: chords, arp, drums, a recorded loop and the crossfade all follow it, even mid-loop) and **key** (C major, C minor, D♭ major, ... B
-minor), **chords** (the d-pad chord group, below). Clearing the loop is a
+minor), **chords** (the d-pad chord group, below), **garden** (on/off, below). Clearing the loop is a
 long press on Select.
 
 **Chord groups.** CHORDS sets what the 8 d-pad directions play, in the
@@ -162,6 +162,21 @@ WAV:
 
     npm install jsnes@1 pngjs   # somewhere, then:
     NODE_PATH=<that>/node_modules node test/run.js build/chord-box.nes out/
+
+## The garden
+
+Little plants grow out of the keyboard as you play. Every note adds growth
+above its key (give or take a column), so the garden follows what you play:
+higher notes grow taller plants, each plant gets its own random leaves and
+twigs, and it opens one of four flowers (tulip, daisy, blossom, berries)
+picked from the note. When a spot is full grown the next notes spread to
+an empty spot nearby, or give it a new flower. On every beat the flowers
+brighten. Flower colours follow the key, and stems are lighter in major and
+deeper in minor. Stop playing for a few seconds and the garden slowly dies
+back, ready to regrow. GARDEN in the settings turns it off (and clears it).
+
+It is all background tiles (13 plant tiles) and two palette colours, drawn a
+couple of tiles a frame, so it costs the music nothing.
 
 ## Credits and licence
 

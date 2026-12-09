@@ -58,7 +58,7 @@ const BEAT = 30;
 // settings menu: Start opens it, d-pad up/down picks a line, left/right
 // changes it, Start closes it
 let sel = 0;
-const ITEMS = 8;   // sound, arp, xfade, drum, drum speed, tempo, key, chords
+const ITEMS = 9;   // sound, arp, xfade, drum, drum speed, tempo, key, chords, garden
 function menu(changes, shotName) {
   tap(["START"]);
   for (const [line, steps] of changes) {

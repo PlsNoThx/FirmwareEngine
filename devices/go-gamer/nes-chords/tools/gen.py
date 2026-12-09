@@ -156,6 +156,28 @@ def box(up, down, left, right):
 for parts in ((0, 0, 1, 1), (1, 1, 0, 0), (0, 1, 0, 1), (0, 1, 1, 0), (1, 0, 0, 1), (1, 0, 1, 0)):
     tiles.append(box(*parts))
 
+# garden tiles: plants that grow out of the keyboard.
+# . background, w white, g stem green, f flower colour
+GARDEN = len(tiles)
+GARDEN_ART = {
+ "STEM":   ["...gg...", "...gg...", "...gg...", "...gg...", "...gg...", "...gg...", "...gg...", "...gg..."],
+ "LEAF_L": ["...gg...", "g..gg...", "ggggg...", ".gggg...", "...gg...", "...gg...", "...gg...", "...gg..."],
+ "LEAF_R": ["...gg...", "...gg..g", "...ggggg", "...gggg.", "...gg...", "...gg...", "...gg...", "...gg..."],
+ "LEAF_B": ["...gg...", "g..gg..g", "gggggggg", ".gggggg.", "...gg...", "...gg...", "...gg...", "...gg..."],
+ "TWIG_L": [".f......", "..g.....", "...gg...", "...gg...", "...gg...", "...gg...", "...gg...", "...gg..."],
+ "TWIG_R": ["......f.", ".....g..", "...gg...", "...gg...", "...gg...", "...gg...", "...gg...", "...gg..."],
+ "SPROUT": ["........", "........", "........", "g......g", "gg....gg", ".gg..gg.", "..gggg..", "...gg..."],
+ "BUD":    ["........", "...ff...", "..ffff..", "..ffff..", "...ff...", "..gggg..", "...gg...", "...gg..."],
+ "STUB":   ["........", "........", "........", "........", "...gg...", "...gg...", "...gg...", "...gg..."],
+ "TULIP":  ["........", ".f.ff.f.", ".ffffff.", ".ffffff.", ".ffffff.", "..ffff..", "...gg...", "...gg..."],
+ "DAISY":  ["...ww...", ".w.ww.w.", "..wffw..", "wwffffww", "..wffw..", ".w.gg.w.", "...gg...", "...gg..."],
+ "BLOSSOM":["..ffff..", ".ffffff.", "fffwwfff", "fffwwfff", ".ffffff.", "..ffff..", "...gg...", "...gg..."],
+ "BERRY":  ["........", ".ff..ff.", "fwf..fwf", ".ff..ff.", "..g..g..", "...gg...", "...gg...", "...gg..."],
+}
+for name, art in GARDEN_ART.items():
+    assert len(art) == 8 and all(len(r) == 8 for r in art), name
+    tiles.append(tile([[".wgf".index(c) for c in r] for r in art]))
+
 assert len(tiles) <= 256, len(tiles)
 chr_data = b"".join(tiles).ljust(0x2000, b"\0")
 (out_dir / "chr.bin").write_bytes(chr_data)
@@ -210,5 +232,6 @@ xf_inc_lo:
 xf_inc_hi:
 {byterows([v >> 8 for v in xf_inc])}
 """
+inc += "".join(f"G_{n:8} = ${GARDEN + i:02X}\n" for i, n in enumerate(GARDEN_ART))
 (out_dir / "gen.inc").write_text(inc)
 print(f"tiles used: {len(tiles)}  big@{BIG_BASE:#x} kb@{KB_TA:#x}")

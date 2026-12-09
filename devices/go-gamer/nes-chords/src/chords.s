@@ -47,7 +47,9 @@ ST_UPDOWN   = 3
 ST_RANDOM   = 4
 ST_OCTAVES  = 5
 ST_GATE     = 6
-MENU_ITEMS  = 8
+MENU_ITEMS  = 9
+G_MAX       = 8           ; garden: tallest plant, in tiles
+G_GROUND    = 18          ; first keyboard row: plants stand on it
 NUM_DSPEEDS = 3
 B_TAP       = 14          ; frames: a shorter B press is a tap (drums on/off)
 NUM_GROUPS  = 10
@@ -127,6 +129,35 @@ tacc:       .res 1      ; clock: fraction of a tick
 tinc:       .res 2      ; ticks per frame, 8.8 (BPM / 75)
 nticks:     .res 1
 rep_cnt:    .res 1      ; settings: left/right held
+.segment "BSS"
+garden_on:  .res 1
+g_h:        .res 32     ; garden, per screen column: plant height (tiles)
+g_tgt:      .res 32     ; height it is growing to (0 = no plant)
+g_seed:     .res 32     ; its look: leaves and twigs
+g_kind:     .res 32     ; its flower
+g_en:       .res 32     ; growth waiting to happen (from notes played)
+g_wilt:     .res 32     ; shrinking back
+g_rng:      .res 1
+g_quiet:    .res 1      ; frames since the last note
+g_scan:     .res 1
+g_wscan:    .res 1
+g_clock:    .res 1
+g_tk:       .res 1      ; ticks into the beat
+g_flash:    .res 1      ; beat bloom countdown
+g_col:      .res 1
+g_lvl:      .res 1
+g_sx:       .res 1
+g_note:     .res 1
+g_tmp:      .res 1
+g_tile:     .res 1
+gq_n:       .res 1      ; tile writes for the NMI
+gq_hi:      .res 8
+gq_lo:      .res 8
+gq_t:       .res 8
+gpal_req:   .res 1      ; NMI: write the garden colours
+gpal_g:     .res 1
+gpal_f:     .res 1
+.segment "ZEROPAGE"
 numv:       .res 1
 numh:       .res 1
 pad:        .res 1
@@ -318,6 +349,16 @@ reset:
     bne @nt
 
     jsr draw_static
+    lda #$23                ; garden rows 10..17: palette 1
+    sta PPUADDR
+    lda #$D0
+    sta PPUADDR
+    ldx #0
+:   lda garden_attr,x
+    sta PPUDATA
+    inx
+    cpx #24
+    bne :-
 
     ; default settings
     lda #4
@@ -334,6 +375,10 @@ reset:
     lda #112
     sta tempo
     jsr set_tinc
+    lda #1
+    sta garden_on
+    lda #$5A
+    sta g_rng
     lda #1
     sta drum_spd            ; drums at the chords' speed
     lda #60
@@ -402,9 +447,17 @@ main:
     jsr drum_tick
     jsr arp_tick
     jsr xf_tick
-    dec nticks
+    inc g_tk                ; a beat: the flowers bloom
+    lda g_tk
+    cmp #4*TF
+    bcc :+
+    lda #0
+    sta g_tk
+    jsr g_beat
+:   dec nticks
     jmp @tick
 @frame:
+    jsr garden_tick
     jsr drum_frame
     jsr env
     jsr audio_out
@@ -448,7 +501,10 @@ nmi:
     tya
     pha
     lda #3
-    sta nmi_budget
+    ldx gq_n                ; garden tiles take a row's worth of time
+    beq :+
+    lda #2
+:   sta nmi_budget
     ldx #0
 @lp:
     lda dirty,x
@@ -463,6 +519,37 @@ nmi:
     cpx #NUM_ROWS
     bne @lp
 @done:
+    ldx gq_n                ; garden tiles
+    beq @gq_done
+    lda PPUSTATUS
+:   dex
+    lda gq_hi,x
+    sta PPUADDR
+    lda gq_lo,x
+    sta PPUADDR
+    lda gq_t,x
+    sta PPUDATA
+    cpx #0
+    bne :-
+    stx gq_n
+@gq_done:
+    lda gpal_req            ; garden colours (stems, flowers)
+    beq @pal_done
+    lda #0
+    sta gpal_req
+    lda #$3F
+    sta PPUADDR
+    lda #$06
+    sta PPUADDR
+    lda gpal_g
+    sta PPUDATA
+    lda gpal_f
+    sta PPUDATA
+    lda #$3F                ; (leave the address off the palette)
+    sta PPUADDR
+    lda #$00
+    sta PPUADDR
+@pal_done:
     lda #0
     sta PPUSCROLL
     sta PPUSCROLL
@@ -1204,12 +1291,12 @@ screen_swap:
     lda #0
     sta PPUMASK
     lda PPUSTATUS
-    lda #$20                ; clear rows 6..27
+    lda #$20                ; clear rows 3..28
     sta PPUADDR
-    lda #$C0
+    lda #$60
     sta PPUADDR
     lda #0
-    ldx #11
+    ldx #13
 @c: ldy #64
 :   sta PPUDATA
     dey
@@ -1217,6 +1304,7 @@ screen_swap:
     dex
     bne @c
     jsr flush_all
+    jsr garden_draw_all
     lda #0
     sta PPUSCROLL
     sta PPUSCROLL
@@ -1267,6 +1355,13 @@ menu_nav:
 ; tmp4 = +1 or -1
 menu_change:
     lda menu_sel
+    cmp #8
+    bne :+
+    lda garden_on           ; garden on / off
+    eor #1
+    sta garden_on
+    jmp garden_clear
+:   lda menu_sel
     bne @not_sound
     lda patch
     ldx #NUM_PATCHES
@@ -1419,6 +1514,11 @@ draw_menu:
 ; value text for line `mi` -> string builder
 menu_value:
     lda mi
+    cmp #8
+    bne :+
+    SBT onoff_lo, onoff_hi, garden_on
+    rts
+:   lda mi
     bne :+
     SBT patch_lo, patch_hi, patch
     rts
@@ -2375,6 +2475,7 @@ chord_off:
 ; X = channel, A = note
 pulse_trig:
     sta vnote,x
+    jsr garden_note         ; (keeps X)
     ldy patch
     lda p_peak,y
     sta vvol,x
@@ -3657,20 +3758,393 @@ put_tile:
     sta (ptr),y
     rts
 
+; ---------------------------------------------------------------- garden
+; Plants grow out of the keyboard as you play. Every note played adds
+; growth to the column above its key (a little to either side, at random);
+; a column that has grown all the way spreads to an empty one nearby, or
+; re-blooms. Each plant gets a random look (leaves, twigs) and a flower
+; picked from the note; higher notes grow taller plants. On every beat the
+; flowers brighten; the colours follow the key. When nothing has played for
+; a few seconds the garden slowly dies back.
+
+g_rand:
+    lda g_rng
+    asl a
+    bcc :+
+    eor #$1D
+:   sta g_rng
+    rts
+
+; A = MIDI note being played (keeps X)
+garden_note:
+    stx g_sx
+    ldx garden_on
+    bne :+
+    ldx g_sx
+    rts
+:   sta g_note
+    lda #0
+    sta g_quiet
+    lda g_note              ; pitch class
+:   cmp #12
+    bcc :+
+    sbc #12
+    jmp :-
+:   tay
+    jsr g_rand
+    and #3
+    clc
+    adc pc_col,y
+    adc #KB_COL-1
+    sta g_col
+    tya                     ; flower: from the note, with a little chance
+    sta g_lvl
+    jsr g_rand
+    and #1
+    clc
+    adc g_lvl
+    and #3
+    sta g_lvl               ; (flower kind for a new plant)
+    ldy #4                  ; full grown: spread to an empty spot nearby
+@find:
+    ldx g_col
+    lda g_tgt,x
+    bne @taken
+    lda g_tgt-1,x           ; empty, with room either side: plant here
+    ora g_tgt+1,x
+    beq @new
+    jmp @try
+@taken:
+    lda g_h,x
+    cmp g_tgt,x
+    bcc @feed
+@try:
+    dey
+    beq @rebloom
+    jsr g_rand
+    and #7
+    sec
+    sbc #3
+    bne :+
+    lda #4
+:   clc
+    adc g_col
+    cmp #1
+    bcc @find
+    cmp #31
+    bcs @find
+    sta g_col
+    jmp @find
+@rebloom:
+    ldx g_col               ; nowhere to go: a new flower here, if grown
+    lda g_tgt,x
+    beq @r
+    lda g_h,x
+    cmp g_tgt,x
+    bcc @feed
+    jsr g_rand
+    and #3
+    sta g_kind,x
+    stx g_col
+    lda g_h,x
+    sta g_lvl
+    jsr g_queue_at
+    jmp @r
+@new:
+    lda g_lvl
+    sta g_kind,x
+    jsr g_rand
+    sta g_seed,x
+    lda g_note              ; height: 2 + (note - 36) / 8, at most G_MAX
+    sec
+    sbc #36
+    bcs :+
+    lda #0
+:   lsr a
+    lsr a
+    lsr a
+    sta g_tmp
+    jsr g_rand              ; and a bit of chance
+    and #3
+    clc
+    adc g_tmp
+    adc #1
+    cmp #G_MAX+1
+    bcc :+
+    lda #G_MAX
+:   sta g_tgt,x
+@feed:
+    lda #0
+    sta g_wilt,x
+    lda g_en,x
+    cmp #12
+    bcs @r
+    adc #2
+    sta g_en,x
+@r: ldx g_sx
+    rts
+
+; per beat
+g_beat:
+    lda gate
+    ora drum_pat
+    beq :+
+    lda #8
+    sta g_flash
+:   rts
+
+; per frame
+garden_tick:
+    jsr g_rand              ; (time stirs the randomness)
+    lda gate                ; a chord ringing is not quiet
+    beq :+
+    lda #0
+    sta g_quiet
+:   lda g_quiet
+    cmp #255
+    beq :+
+    inc g_quiet
+:   lda garden_on
+    beq @r
+    lda menu_on
+    ora drum_scr
+    bne @r
+    jsr g_colours
+    inc g_clock
+    lda g_clock
+    and #3
+    bne @wilt
+    ldy #32                 ; grow: the next plant with growth waiting
+@scan:
+    ldx g_scan
+    inx
+    txa
+    and #31
+    sta g_scan
+    tax
+    lda g_en,x
+    beq @nx
+    lda g_h,x
+    cmp g_tgt,x
+    bcc @grow
+    dec g_en,x              ; grown: let it go
+@nx:
+    dey
+    bne @scan
+    jmp @wilt
+@grow:
+    dec g_en,x
+    stx g_col
+    inc g_h,x
+    lda g_h,x
+    sta g_lvl
+    jsr g_queue_at          ; new top
+    dec g_lvl
+    beq @wilt
+    jsr g_queue_at          ; the old top becomes stem
+@wilt:
+    lda g_quiet             ; quiet for 3 s: die back, a bit every 1/3 s
+    cmp #180
+    bcc @r
+    lda g_clock
+    and #15
+    bne @r
+    ldy #32
+@ws:
+    ldx g_wscan
+    inx
+    txa
+    and #31
+    sta g_wscan
+    tax
+    lda g_h,x
+    bne @shrink
+    dey
+    bne @ws
+@r: rts
+@shrink:
+    stx g_col
+    sta g_lvl
+    lda #0                  ; clear the top
+    jsr g_queue_tile
+    ldx g_col
+    lda #1
+    sta g_wilt,x
+    lda #0
+    sta g_en,x
+    dec g_h,x
+    lda g_h,x
+    sta g_lvl
+    bne :+
+    sta g_tgt,x             ; gone
+    rts
+:   jmp g_queue_at
+
+; garden colours: stems by major / minor, flowers by key, brighter on a beat
+g_colours:
+    lda g_clock
+    and #15
+    beq :+
+    lda g_flash
+    beq @r
+:   ldx key
+    lda key_flower,x
+    ldy g_flash
+    beq :+
+    dec g_flash
+    cpy #2
+    bcc :+
+    clc                     ; (blooming)
+    adc #$10
+:   sta gpal_f
+    ldx mode
+    lda mode_stem,x
+    sta gpal_g
+    lda #1
+    sta gpal_req
+@r: rts
+
+; queue the tile for (g_col, g_lvl)
+g_queue_at:
+    ldx g_col
+    ldy g_lvl
+    jsr g_tile_at
+; queue A for (g_col, g_lvl)
+g_queue_tile:
+    ldx gq_n
+    cpx #8
+    bcs @r                  ; (full: shows on the next redraw)
+    sta gq_t,x
+    lda #G_GROUND           ; row = G_GROUND - level
+    sec
+    sbc g_lvl
+    pha
+    lsr a
+    lsr a
+    lsr a
+    ora #$20
+    sta gq_hi,x
+    pla
+    asl a
+    asl a
+    asl a
+    asl a
+    asl a
+    ora g_col
+    sta gq_lo,x
+    inc gq_n
+@r: rts
+
+; X = column, Y = level (1 = bottom) -> A = tile
+g_tile_at:
+    tya
+    cmp g_h,x
+    beq @top
+    bcs @none
+    lda g_seed,x            ; a stem piece: leaves and twigs from the seed
+    eor lvl_mix,y
+    and #7
+    tay
+    lda stem_var,y
+    rts
+@none:
+    lda #0
+    rts
+@top:
+    lda g_wilt,x
+    beq :+
+    lda #G_STUB
+    rts
+:   lda g_h,x
+    cmp g_tgt,x
+    bcc :+
+    ldy g_kind,x            ; grown: in flower
+    lda flower_tile,y
+    rts
+:   cmp #1
+    bne :+
+    lda #G_SPROUT
+    rts
+:   lda #G_BUD
+    rts
+
+; rendering off: draw the whole garden
+garden_draw_all:
+    lda menu_on
+    ora drum_scr
+    beq :+
+    rts
+:   lda #0
+    sta gq_n
+    lda #G_MAX
+    sta g_lvl
+@row:
+    lda #G_GROUND
+    sec
+    sbc g_lvl
+    pha
+    lsr a
+    lsr a
+    lsr a
+    ora #$20
+    sta PPUADDR
+    pla
+    asl a
+    asl a
+    asl a
+    asl a
+    asl a
+    sta PPUADDR
+    ldx #0
+@col:
+    ldy g_lvl
+    jsr g_tile_at
+    sta PPUDATA
+    inx
+    cpx #32
+    bne @col
+    dec g_lvl
+    bne @row
+    lda #1
+    sta gpal_req
+    rts
+
+; menu: garden off (or on again): start empty
+garden_clear:
+    ldx #31
+    lda #0
+:   sta g_h,x
+    sta g_tgt,x
+    sta g_en,x
+    sta g_wilt,x
+    dex
+    bpl :-
+    rts
+
 ; ---------------------------------------------------------------- data
 .segment "RODATA"
 
+garden_attr:                ; attribute rows 2..4 (tile rows 8..19)
+    .byte $50,$50,$50,$50,$50,$50,$50,$50
+    .byte $55,$55,$55,$55,$55,$55,$55,$55
+    .byte $05,$05,$05,$05,$05,$05,$05,$05
+pc_col:      .byte 0, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13   ; pitch class -> column on the keys
+stem_var:    .byte G_STEM, G_LEAF_L, G_STEM, G_LEAF_R, G_LEAF_B, G_TWIG_L, G_STEM, G_TWIG_R
+lvl_mix:     .byte 0, $00, $5B, $A6, $3D, $C1, $72, $1E, $E9
+flower_tile: .byte G_TULIP, G_DAISY, G_BLOSSOM, G_BERRY
+key_flower:  .byte $16, $25, $28, $24, $27, $15, $22, $26, $14, $21, $17, $23
+mode_stem:   .byte $2A, $1A
 palette:
-    .byte $0F,$30,$27,$00, $0F,$30,$27,$00, $0F,$30,$27,$00, $0F,$30,$27,$00
+    .byte $0F,$30,$27,$00, $0F,$30,$2A,$25, $0F,$30,$27,$00, $0F,$30,$27,$00
     .byte $0F,$30,$27,$00, $0F,$30,$27,$00, $0F,$30,$27,$00, $0F,$30,$27,$00
 
-ROWY_KEY   = 8
-ROWY_BIG   = 11
-ROWY_NUM   = 14
-ROWY_KB    = 16
-ROWY_STYLE = 20
-ROWY_SOUND = 22
-ROWY_LOOP  = 24
+ROWY_KEY   = 4
+ROWY_BIG   = 6
+ROWY_NUM   = 8
+ROWY_KB    = 18             ; the garden grows on rows 10..17, above the keys
+ROWY_STYLE = 22
+ROWY_SOUND = 24
+ROWY_LOOP  = 26
 
 .define ROWPPU $2000+ROWY_KEY*32, $2000+ROWY_BIG*32, $2000+(ROWY_BIG+1)*32, $2000+ROWY_NUM*32, $2000+ROWY_KB*32, $2000+(ROWY_KB+1)*32, $2000+(ROWY_KB+2)*32, $2000+ROWY_STYLE*32, $2000+ROWY_SOUND*32, $2000+ROWY_LOOP*32
 rowppu_lo: .lobytes ROWPPU
@@ -3692,7 +4166,7 @@ rowoff_hi: .hibytes ROWOFF
 ; the name on screen: change it here (centred automatically, up to 32)
 .define TITLE "CHORD BOX"
 static_text:
-    AT 5, (32 - .strlen(TITLE)) / 2
+    AT 2, (32 - .strlen(TITLE)) / 2
     .byte TITLE, 0
     .byte $FF
 
@@ -3818,8 +4292,13 @@ mlabel_t: .byte "TEMPO", 0
 mlabel_k: .byte "KEY", 0
 mlabel_r: .byte "CHORDS", 0
 mlabel_ds: .byte "DRUM SPEED", 0
-mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_ds, mlabel_t, mlabel_k, mlabel_r
-mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_ds, mlabel_t, mlabel_k, mlabel_r
+mlabel_gd: .byte "GARDEN", 0
+s_off2: .byte "OFF", 0
+s_on2:  .byte "ON", 0
+onoff_lo: .lobytes s_off2, s_on2
+onoff_hi: .hibytes s_off2, s_on2
+mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_ds, mlabel_t, mlabel_k, mlabel_r, mlabel_gd
+mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_ds, mlabel_t, mlabel_k, mlabel_r, mlabel_gd
 ds_half: .byte "HALF", 0
 ds_same: .byte "SAME", 0
 ds_dbl:  .byte "DOUBLE", 0
@@ -3897,7 +4376,7 @@ semu_hi: .hibytes su0, su1, su2, su3, su4, su5, su6, su7, su8, su9, su10, su11
 seml_lo: .lobytes sl0, sl1, sl2, sl3, sl4, sl5, sl6, sl7, sl8, sl9, sl10, sl11
 seml_hi: .hibytes sl0, sl1, sl2, sl3, sl4, sl5, sl6, sl7, sl8, sl9, sl10, sl11
 
-menu_rows: .byte ROW_BIG0, ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB1, ROW_KB2, ROW_STYLE, ROW_SOUND
+menu_rows: .byte ROW_BIG0, ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB1, ROW_KB2, ROW_STYLE, ROW_SOUND, ROW_LOOP
 ; crossfade length in beats (tools/gen.py XF_BEATS must match)
 xb0:  .byte "1/2 BEAT", 0
 xb1:  .byte "1 BEAT", 0
