@@ -162,6 +162,7 @@ numv:       .res 1
 numh:       .res 1
 pad:        .res 1
 pad_prev:   .res 1
+pad_chk:    .res 1
 pad_new:    .res 1
 cand:       .res 1
 cand_cnt:   .res 1
@@ -646,24 +647,37 @@ draw_static:
     rts
 
 ; ---------------------------------------------------------------- input
+; The drum samples (DPCM) can steal a clock from a controller read and
+; drop a bit, which shifts every button: A goes missing, a phantom Start
+; opens the menu. So read until two reads in a row agree.
 read_pad:
     lda pad
     sta pad_prev
+    jsr read_joy
+@again:
+    lda pad
+    sta pad_chk
+    jsr read_joy
+    lda pad
+    cmp pad_chk
+    bne @again
+    lda pad_prev
+    eor #$FF
+    and pad
+    sta pad_new
+    rts
+
+read_joy:
     lda #1
     sta JOY1
     sta pad
     lsr a
     sta JOY1
-@l:
-    lda JOY1
+:   lda JOY1
     and #%00000011
     cmp #1
     rol pad
-    bcc @l
-    lda pad_prev
-    eor #$FF
-    and pad
-    sta pad_new
+    bcc :-
     rts
 
 handle_input:
