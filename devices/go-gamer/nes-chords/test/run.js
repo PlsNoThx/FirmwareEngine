@@ -51,14 +51,14 @@ run(30);
 shot("00_boot");
 holdShot("V", [], "01_G");
 holdShot("vii", [], "02_Bdim");
-holdShot("iii", ["B"], "03_Em_layer");
+holdShot("iii", [], "03_Em");
 
 samples.length = 0;
 const BEAT = 30;
 // settings menu: Start opens it, d-pad up/down picks a line, left/right
 // changes it, Start closes it
 let sel = 0;
-const ITEMS = 8;   // sound, arp, xfade, layer, drum, tempo, key, chords
+const ITEMS = 7;   // sound, arp, xfade, drum, tempo, key, chords
 function menu(changes, shotName) {
   tap(["START"]);
   for (const [line, steps] of changes) {
@@ -84,11 +84,6 @@ hold(["A"]); run(1);
 for (const d of ["I", "vi", "IV", "V", "I"]) { tap(DIRS[d], 8); run(BEAT * 5); }
 shot("15_arp_xfade");
 release(["A"]); run(BEAT * 3);
-// 3: hold B = layer (pad) under the arp; it rings on after the d-pad lets go
-hold(["B"]); run(1);
-for (const d of ["I", "V", "vi", "IV"]) chord(d, BEAT * 2);
-run(BEAT * 2); release(["B"]); run(BEAT);
-hold(["B"]); run(1); hold(DIRS.vi); run(37); shot("11_layer_a"); run(5); shot("12_layer_b"); release(DIRS.vi); release(["B"]); run(10);
 // 4: ambient: arp off, strings, hold A and tap chords; they blend into each other
 menu([[0, 4], [1, -1]], "04_menu");
 hold(["A"]); run(1);
@@ -102,14 +97,14 @@ for (const d of ["vi", "IV", "I"]) { tap(DIRS[d], 8); run(60 * 9); }
 release(["A"]); run(BEAT * 5);
 menu([[0, -7], [2, -4]]);
 // 5: drums on, back to the up arp, a quick tour of the other sounds with glide + layer
-menu([[1, 1], [4, 1]]);
+menu([[1, 1], [3, 1]]);
 let cur = 4;
 for (const sn of [1, 2, 3, 5, 6, 7, 8, 9, 10, 11]) {
   menu([[0, sn - cur]]); cur = sn;
-  chord("vi", BEAT * 2, sn % 2 ? ["B"] : ["A"]);
+  chord("vi", BEAT * 2, sn % 2 ? [] : ["A"]);
 }
 // 6: loop on chorus, up-down; then jam the layer and glide over it
-menu([[0, 5 - cur], [1, 2], [4, 1]]);
+menu([[0, 5 - cur], [1, 2], [3, 1]]);
 shot("05b_drums");
 tap(["SEL"]);                // arm
 shot("06_armed");
@@ -117,9 +112,8 @@ for (const d of ["vi", "IV", "I", "V"]) chord(d, BEAT * 2 - 7);
 tap(["SEL"]);                // end recording -> plays
 run(BEAT * 4);
 shot("07_loop_play");
-hold(["B"]); run(BEAT * 8); release(["B"]);
 hold(["A"]); run(BEAT * 8); release(["A"]);
-menu([[6, 14]]);             // key of G, loop keeps playing
+menu([[5, 14]]);             // key of G, loop keeps playing
 run(BEAT * 8);
 shot("08_loop_transposed");
 tap(["SEL"]);                // stop
@@ -130,19 +124,19 @@ run(10);
 shot("10_loop_cleared");
 
 // 7: every drum style, two bars each, on the up arp
-menu([[1, 1 - 3], [0, 0 - 5], [4, 1 - 2]]);   // arp up, sound soft, drums rock
+menu([[1, 1 - 3], [0, 0 - 5], [3, 1 - 2]]);   // arp up, sound soft, drums rock
 const DRUMS = ["ROCK", "FUNK", "BOOM BAP", "HOUSE", "DISCO", "HALF-TIME", "BREAK",
   "LATIN", "TRAP", "BALLAD", "SHUFFLE", "REGGAETON", "PLENA", "BOMBA"];
 for (let i = 0; i < DRUMS.length; i++) {
-  if (i) menu([[4, 1]], i === DRUMS.length - 1 ? "16_drums" : null);
+  if (i) menu([[3, 1]], i === DRUMS.length - 1 ? "16_drums" : null);
   for (const d of ["I", "vi"]) chord(d, BEAT * 4 - 4);
 }
-menu([[4, 1]]);              // back to off
+menu([[3, 1]]);              // back to off
 
 // 8: chord groups - the main progression runs clockwise Up, Right, Down, Left
 const DIRS4 = ["I", "iii", "V", "vii"];      // Up, Right, Down, Left in DIRS
 function groupDemo(steps, drum, shotName) {
-  menu([[7, steps], [4, drum]], shotName);
+  menu([[6, steps], [3, drum]], shotName);
   for (const d of DIRS4) chord(d, BEAT * 4 - 4);
 }
 groupDemo(1, 1, null);                        // POP, rock beat
@@ -151,10 +145,10 @@ groupDemo(1, 4, null);                        // FOLK, ballad... (rock -> ballad
 groupDemo(1, -4, "18_menu_rock");             // ROCK, back to rock beat
 groupDemo(3, 11, null);                       // REGGAETON, reggaeton beat
 shot("19_reggaeton");
-menu([[7, -6], [4, -12]]);                    // back to the scale, drums off
+menu([[6, -6], [3, -12]]);                    // back to the scale, drums off
 
 // 9: a loop recorded while holding A: playback keeps the crossfades
-menu([[0, -1], [1, -1], [4, 12], [7, 6]]);   // dream, arp off, reggaeton beat, REGGAETON chords
+menu([[0, -1], [1, -1], [3, 12], [6, 6]]);   // dream, arp off, reggaeton beat, REGGAETON chords
 tap(["SEL"]);
 hold(["A"]); run(1);
 for (const d of ["I", "iii", "V", "vii"]) { tap(DIRS[d], 6); run(BEAT * 4 - 14); }
@@ -164,7 +158,28 @@ run(BEAT * 16 * 2);          // two times round, still crossfading
 shot("20_fade_loop");
 tap(["SEL"]); run(30);       // stop
 tap(["SEL"], 50); run(10);   // hold: clear
-menu([[4, -12], [7, -6]]);
+menu([[3, -12], [6, -6]]);
+
+// 10: B = drum mode over a running chord loop
+menu([[1, 1], [3, 1]]);      // up arp, rock
+tap(["SEL"]);
+for (const d of ["vi", "IV", "I", "V"]) chord(d, BEAT * 4 - 4);
+tap(["SEL"]);                // loop plays
+run(BEAT * 8);
+hold(["B"]); run(10);
+shot("21_drum_mode");
+const pad = (d, n = BEAT * 8) => { hold(DIRS[d]); run(6); release(DIRS[d]); run(n); };
+pad("iii");                  // right: funk
+pad("iii", BEAT * 4);        // right: boom bap
+pad("I", BEAT * 4);          // up: fill
+pad("vii", BEAT * 4);        // left: back to funk
+for (const d of ["I8", "ii", "I8", "vi", "I8", "ii", "IV", "ii"]) pad(d, 14);  // hits
+pad("V");                    // down: drop
+shot("22_drop");
+pad("V", BEAT * 6);          // down: back in
+release(["B"]); run(BEAT * 4);
+tap(["SEL"]); run(20); tap(["SEL"], 50);
+menu([[3, -2]]);
 
 // WAV (mono 16-bit)
 const n = samples.length;

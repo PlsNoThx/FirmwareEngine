@@ -11,8 +11,8 @@
 ;   A (hold)         hold + crossfade: the chord rings on after you let go
 ;                    of the d-pad, and a new chord crossfades in over it,
 ;                    each note at its own pitch. Let go of A to fade out.
-;   B (hold)         layer: a sustained pad under the arp (keeps sounding
-;                    while B is held, even with the d-pad let go)
+;   B (hold)         drum mode: the d-pad plays the drums instead of chords
+;                    (left/right style, up fill, down drop, diagonals hits)
 ;   Start            open / close the settings: d-pad up/down picks a line,
 ;                    left/right changes it (sound, arp, glide speed, layer,
 ;                    drum, tempo, key)
@@ -45,7 +45,7 @@ ST_UPDOWN   = 3
 ST_RANDOM   = 4
 ST_OCTAVES  = 5
 ST_GATE     = 6
-MENU_ITEMS  = 8
+MENU_ITEMS  = 7
 NUM_GROUPS  = 10
 LONG_PRESS  = 40            ; frames Select must be held to clear the loop
 NUM_PATCHES = 12
@@ -185,6 +185,9 @@ xf_bass:    .res 1
 rel_slow:   .res 1      ; letting go of A: long release
 xf_cnt:     .res 1
 glide_on:   .res 1      ; A held
+b_mode:     .res 1      ; B held: d-pad plays the drums
+fill_on:    .res 1
+drop_on:    .res 1
 fade_now:   .res 1      ; this chord change is a hold-A one (live or from the loop)
 a_rel:      .res 1
 group:      .res 1      ; d-pad chord group (0 = the key's scale)
@@ -581,25 +584,173 @@ handle_input:
     bne :+
     jsr a_release
 :   lda pad
-    and #(BTN_A|BTN_B)
-    eor mods
     and #BTN_B
+    cmp b_mode
     beq @r
-    lda pad
-    and #(BTN_A|BTN_B)
-    sta mods
-    and #BTN_B
-    sta layer_on
+    sta b_mode
+    cmp #0
     beq :+
-    jmp layer_start
-:   jmp layer_stop
+    jmp b_down
+:   jmp b_up
 @r:
+    rts
+
+; ---------------------------------------------------------------- B: drum mode
+; Hold B and the d-pad plays the drums over whatever is going on (a loop,
+; held chords): Left / Right step through the styles, Up plays a fill to
+; the end of the bar, Down drops the kick and snare out (again: back in),
+; and the diagonals are hits: Up-Left kick, Up-Right snare, Down-Left
+; clap, Down-Right open hat.
+b_down:
+    lda dir                 ; let go of a live chord (unless A rings it on)
+    beq @s
+    lda glide_on
+    bne @s
+    lda loop_st
+    cmp #LS_PLAY
+    beq @s
+    lda #0
+    sta dir
+    sta fade_now
+    jsr rec_live
+    jsr chord_off
+@s: jmp drum_show
+
+b_up:
+    lda #0
+    sta dir                 ; the d-pad starts fresh for chords
+    jsr refresh_status
+    lda have_chord
+    beq :+
+    jmp show_chord
+:   jsr show_ready
+    jmp build_keyboard
+
+drum_dir:
+    lda dir
+    cmp #3
+    bne :+
+    lda #1                  ; right: next style
+    jmp @style
+:   cmp #7
+    bne :+
+    lda #$FF                ; left: previous style
+@style:
+    sta tmp4
+    lda drum_pat
+    ldx #NUM_DRUMS
+    jsr wrap_add
+    jsr drum_set
+    jmp drum_show
+:   cmp #1
+    bne :+
+    lda drum_pat            ; up: fill to the end of the bar
+    beq @r
+    lda #1
+    sta fill_on
+    rts
+:   cmp #5
+    bne :+
+    lda drop_on             ; down: drop kick + snare out / back in
+    eor #1
+    sta drop_on
+    jmp drum_show
+:   cmp #8
+    bne :+
+    ldx #0                  ; hits
+    jmp dmc_play
+:   cmp #2
+    bne :+
+    ldx #1
+    jsr dmc_play
+    ldx #1
+    jmp noise_start
+:   cmp #6
+    bne :+
+    ldx #0
+    jmp noise_start
+:   cmp #4
+    bne @r
+    ldx #3
+    jmp noise_start
+@r: rts
+
+; A = new drum style: start it on beat 1 if drums were off, silence if off
+drum_set:
+    ldx drum_pat
+    sta drum_pat
+    cmp #0
+    bne :+
+    sta hat_vol
+    sta fill_on
+    lda #$0F
+    sta $4015
+    rts
+:   cpx #0
+    bne :+
+    jmp drum_sync
+:   rts
+
+; drum mode screen: the style on the key row and a d-pad map where the
+; keyboard was (row 1 = up-left / up / up-right, and so on)
+drum_show:
+    jsr refresh_status
+    ldx #ROW_KEY
+    jsr row_clear
+    jsr sb_reset
+    SBS s_drums
+    SBT drum_lo, drum_hi, drum_pat
+    SBS s_drums2
+    ldx #ROW_KEY
+    ldy #2
+    jsr row_put
+    ldx #ROW_BIG0           ; the map takes the chord and keyboard rows
+:   jsr row_clear
+    inx
+    cpx #ROW_STYLE
+    bne :-
+    ldx #0
+@l:
+    stx mi
+    jsr sb_reset
+    ldx mi
+    lda dmap_lo,x
+    sta ptr
+    lda dmap_hi,x
+    sta ptr+1
+    cpx #7                  ; down: DROP or BACK
+    bne :+
+    lda drop_on
+    beq :+
+    lda #<dm_back
+    sta ptr
+    lda #>dm_back
+    sta ptr+1
+:   jsr sb_str
+    ldx mi
+    lda dmap_col,x
+    tay
+    lda dmap_row,x
+    tax
+    jsr row_put
+    ldx mi
+    inx
+    cpx #9
+    bne @l
+    ldx #NUM_ROWS-1
+:   lda #1
+    sta dirty,x
+    dex
+    bpl :-
     rts
 
 on_dir:
     lda menu_on
-    beq @play
+    beq :+
     jmp menu_nav            ; settings open: the d-pad drives them
+:   lda b_mode
+    beq @play
+    jmp drum_dir            ; B held: the d-pad plays the drums
 @play:
     lda #0
     sta cur_mods
@@ -957,32 +1108,13 @@ menu_change:
     rts
 @not_glide:
     cmp #3
-    bne @not_layer
-    lda layer
-    ldx #NUM_LAYERS
-    jsr wrap_add
-    sta layer
-    rts
-@not_layer:
-    cmp #4
     bne @not_beat
     lda drum_pat
-    sta tmp3
     ldx #NUM_DRUMS
     jsr wrap_add
-    sta drum_pat
-    cmp #0
-    bne :+
-    sta hat_vol             ; drums off: silence
-    lda #$0F
-    sta $4015
-    rts
-:   lda tmp3
-    bne :+
-    jmp drum_sync           ; drums just switched on: start on beat 1
-:   rts
+    jmp drum_set
 @not_beat:
-    cmp #5
+    cmp #4
     bne @not_tempo
     lda tempo
     clc
@@ -993,7 +1125,7 @@ menu_change:
     sta tempo
 :   rts
 @not_tempo:
-    cmp #6
+    cmp #5
     beq :+
     lda group
     ldx #NUM_GROUPS
@@ -1031,6 +1163,7 @@ draw_menu:
     ldx #NUM_ROWS-1
 :   lda #1
     sta dirty,x
+    jsr row_clear
     dex
     bpl :-
     ldx #ROW_KEY
@@ -1100,18 +1233,14 @@ menu_value:
     rts
 :   cmp #3
     bne :+
-    SBT layer_lo, layer_hi, layer
-    rts
-:   cmp #4
-    bne :+
     SBT drum_lo, drum_hi, drum_pat
     rts
-:   cmp #5
+:   cmp #4
     bne :+
     SBT bpm_lo, bpm_hi, tempo
     SBS s_bpm
     rts
-:   cmp #6
+:   cmp #5
     bne :+
     jsr calc_spell
     lda key
@@ -2443,7 +2572,14 @@ drum_tick:
     ora drum_step
     tax
     lda drum_patterns,x
-    sta tmp
+    ldx fill_on             ; B + up: the fill takes over to the end of the bar
+    beq :+
+    ldx drum_step
+    lda fill_pattern,x
+:   ldx drop_on             ; B + down: kick and snare out
+    beq :+
+    and #(DR_HAT|DR_OPEN|DR_SOFT)
+:   sta tmp
     and #(DR_KICK|DR_SNARE)     ; 1 kick, 2 snare, 3 both -> sample 0/1/2
     beq :+
     tax
@@ -2459,23 +2595,14 @@ drum_tick:
     bne @ni
     jmp @step
 @hit:
-    lda noise_vol,x
-    sta hat_vol
-    sta hat_peak
-    lda noise_rate,x
-    sta hat_rate
-    sta hat_cnt
-    lda noise_per,x
-    sta hat_per
-    lda noise_clap,x
-    sta clap_n
-    lda #3
-    sta clap_cnt
+    jsr noise_start
 @step:
     inc drum_step
     lda drum_step
     and #15
     sta drum_step
+    bne @noise
+    sta fill_on             ; a new bar: the fill is over
 @noise:
     lda clap_n              ; clap: a few quick re-hits
     beq @dec
@@ -2500,6 +2627,22 @@ drum_tick:
     sta $400C
     lda hat_per
     sta $400E
+    rts
+
+; X = noise instrument (index into the noise_ tables)
+noise_start:
+    lda noise_vol,x
+    sta hat_vol
+    sta hat_peak
+    lda noise_rate,x
+    sta hat_rate
+    sta hat_cnt
+    lda noise_per,x
+    sta hat_per
+    lda noise_clap,x
+    sta clap_n
+    lda #3
+    sta clap_cnt
     rts
 
 ; X = sample (0 kick, 1 snare, 2 kick + snare)
@@ -2764,6 +2907,7 @@ refresh_status:
 
 show_ready:
     lda menu_on
+    ora b_mode
     beq :+
     rts
 :
@@ -2791,6 +2935,7 @@ show_chord:
     lda #1
     sta have_chord
     lda menu_on
+    ora b_mode
     beq :+
     rts
 :
@@ -2933,6 +3078,7 @@ big_put:
 ; one-octave keyboard with the chord tones lit
 build_keyboard:
     lda menu_on
+    ora b_mode
     beq :+
     rts
 :
@@ -3138,6 +3284,9 @@ drum_patterns:
     .byte K|h, 0,   h,   S,   K|h, 0,   S,   0,   K|h, 0,   h,   S,   K|h, 0,   S,   0   ; reggaeton (dembow)
     .byte K,   0,   C,   h,   K,   0,   C,   h,   K,   0,   C,   h,   K,   h,   C,   h   ; plena (panderos)
     .byte K|h, 0,   G,   K|h, G,   G,   K|h, G,   h,   0,   G,   K|h, G,   G,   K|h, G   ; bomba (sica: barril + cua)
+; B + up: snare fill, building to the next bar (played from wherever it starts)
+fill_pattern:
+    .byte K|S, 0,   S,   0,   K|S, 0,   S,   G,   K|S, G,   S,   G,   S,   S,   S|K, S|C
 dr_swing: .byte 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0
 
 ; noise instruments, in priority order (one noise voice): bit, start
@@ -3151,6 +3300,23 @@ noise_clap: .byte 2,       0,        0,        0,       0,      0
 
 s_arp:      .byte "ARP ", 0
 s_beat:     .byte "DRUM ", 0
+s_drums:    .byte "B DRUMS   < ", 0
+s_drums2:   .byte " >", 0
+; d-pad map: up-left, up, up-right / left, centre, right / down-left, down, down-right
+dm_ul: .byte "KICK", 0
+dm_u:  .byte "^ FILL", 0
+dm_ur: .byte "SNARE", 0
+dm_l:  .byte "< STYLE", 0
+dm_c:  .byte "+", 0
+dm_r:  .byte "STYLE >", 0
+dm_dl: .byte "CLAP", 0
+dm_d:  .byte "v DROP", 0
+dm_dr: .byte "OPEN HAT", 0
+dm_back: .byte "v BACK", 0
+dmap_lo:  .lobytes dm_ul, dm_u, dm_ur, dm_l, dm_c, dm_r, dm_dl, dm_d, dm_dr
+dmap_hi:  .hibytes dm_ul, dm_u, dm_ur, dm_l, dm_c, dm_r, dm_dl, dm_d, dm_dr
+dmap_row: .byte ROW_BIG0, ROW_BIG0, ROW_BIG0, ROW_NUM, ROW_NUM, ROW_NUM, ROW_KB1, ROW_KB1, ROW_KB1
+dmap_col: .byte 3, 13, 23, 2, 15, 22, 3, 13, 22
 s_settings: .byte "SETTINGS   (START TO PLAY)", 0
 s_empty_loop: .byte "EMPTY", 0
 s_clear:    .byte "< CLEAR >", 0
@@ -3162,8 +3328,8 @@ mlabel_b: .byte "DRUM", 0
 mlabel_t: .byte "TEMPO", 0
 mlabel_k: .byte "KEY", 0
 mlabel_r: .byte "CHORDS", 0
-mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_g, mlabel_l, mlabel_b, mlabel_t, mlabel_k, mlabel_r
-mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_g, mlabel_l, mlabel_b, mlabel_t, mlabel_k, mlabel_r
+mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_t, mlabel_k, mlabel_r
+mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_t, mlabel_k, mlabel_r
 ; d-pad chord groups. 8 chords each, in d-pad order: Up, Up-Right, Right,
 ; Down-Right, Down, Down-Left, Left, Up-Left. Root = semitones above the
 ; key, then quality (0 maj 1 min 2 dim 3 aug 4 sus4 5 power) + 7th<<4

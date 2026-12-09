@@ -15,7 +15,7 @@ Each button does one thing.
 |---|---|
 | D-pad, 8 ways | Chord on that scale degree: Up **I**, Up-Right **ii**, Right **iii**, Down-Right **IV**, Down **V**, Down-Left **vi**, Left **vii°**, Up-Left **I** an octave up |
 | Hold **A** | **Hold + crossfade**, the ambient mode: the chord keeps ringing after you let go of the d-pad. Press a new chord and it crossfades in: pulse 2 fades out of the old chord and back in on the new one, then pulse 1 does the same, so old and new overlap and nothing slides in pitch. Let go of A and it fades away. Works over a playing loop too. (Under an arp the chord just changes and keeps ringing) |
-| Hold **B** | **Layer**: a held pad under the arp. It keeps ringing while B is held, even after you let go of the d-pad, so B alone holds the last chord's pad |
+| Hold **B** | **Drum mode**: the d-pad plays the drums instead of chords, and the screen shows a d-pad map. Left / Right step through the styles, Up plays a fill to the end of the bar, Down drops the kick and snare out (again: back in), and the diagonals are hits: Up-Left kick, Up-Right snare, Down-Left clap, Down-Right open hat. Made for jamming the drums over a running chord loop |
 | **Start** | Open / close the **settings**: d-pad up/down picks a line, left/right changes it |
 | **Select** | **Loop**: press to arm (records from your first chord), press to stop recording and play, press to stop, press to play again. **Hold** to clear |
 
@@ -24,8 +24,7 @@ The d-pad plays plain triads of the key; A and B no longer change the chord.
 Settings, in order: **sound** (12 chip sounds, below), **arp** (off, up,
 down, up-down, random, octaves, gate), **xfade (A)** length in beats,
 locked to the tempo (1/2, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32; 4 by default,
-so at 112 BPM 4 beats is 2.1 s and 32 beats is 17 s), **layer** (pad = the chord's middle note, drone = the key's root,
-octave = the chord root an octave up), **drum** (14 styles, below),
+so at 112 BPM 4 beats is 2.1 s and 32 beats is 17 s), **drum** (14 styles, below),
 **tempo** (75–225 BPM) and **key** (C major, C minor, D♭ major, ... B
 minor), **chords** (the d-pad chord group, below). Clearing the loop is a
 long press on Select.
@@ -51,8 +50,8 @@ Groups are built on the key's root; major/minor in KEY only changes SCALE.
 
 
 The NES has two pulse voices. Under an arp, pulse 1 plays the arp and
-pulse 2 is either its echo or, with B held, the layer. With the arp off
-both pulses play the chord, so the layer only sounds under an arp.
+pulse 2 is its echo (or, mid crossfade, the new chord's arp). With the arp
+off both pulses play the chord.
 
 **On the real Go Gamer** there is no Select: the nearest button is Reset,
 and we don't yet know if the game can read it or if it hard-resets the
@@ -123,7 +122,7 @@ The 12 sounds shape the two pulses:
 | BRIGHT | 25% pulse, the classic NES lead |
 | NASAL | 12.5% pulse, thin and reedy |
 | PLUCK | 25% pulse, decays to nothing |
-| STRINGS | fades in slowly, with vibrato (on the plain chord and the layer) |
+| STRINGS | fades in slowly, with vibrato (best with the arp off) |
 | CHORUS | both pulses on the arp note, one a few cents flat |
 | SWEEP | pulse width sweeps 12.5 → 25 → 50% (PWM) |
 | VIBRATO | 50% square, vibrato fades in after the attack |
