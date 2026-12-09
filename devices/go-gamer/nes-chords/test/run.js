@@ -160,7 +160,8 @@ tap(["SEL"]); run(30);       // stop
 tap(["SEL"], 50); run(10);   // hold: clear
 menu([[3, -12], [7, -6]]);
 
-// 10: B over a running chord loop: tap B = drums off / on, hold B = drum pad
+// 10: B over a running chord loop: tap B = drums off / on, hold B = the
+// d-pad cross: Up fill, Down drop / back, Left / Right drum speed
 menu([[1, 1], [3, 1]]);      // up arp, rock
 tap(["SEL"]);
 for (const d of ["vi", "IV", "I", "V"]) chord(d, BEAT * 4 - 4);
@@ -172,17 +173,22 @@ hold(["B"]); run(20);
 shot("21_drum_mode");
 const pad = (d, n = BEAT * 8) => { hold(DIRS[d]); run(6); release(DIRS[d]); run(n); };
 pad("I", BEAT * 4);          // up: fill
-for (const d of ["vii", "iii", "vii", "I8", "vii", "iii", "ii", "IV", "vi", "ii"]) pad(d, 14);  // hits
 pad("V");                    // down: drop
 shot("22_drop");
-pad("V", BEAT * 6);          // down: back in
+pad("I", BEAT * 8);          // up while dropped: fill, and the drums come back
+pad("iii", BEAT * 16);       // right: double speed
+shot("23_drum_speed");
+pad("vii", BEAT * 4);        // left: back to the same speed
+pad("vii", BEAT * 16);       // left: half speed
+pad("iii", BEAT * 2);        // right: same
+pad("V", BEAT * 4);          // down: drop
+pad("V", BEAT * 4);          // down: back
 release(["B"]); run(BEAT * 4);
-// 11: drum speed - the same loop with the drums at double, then half speed
-menu([[4, 1], [3, 8]], "23_drum_speed");     // double, trap
+shot("24_after_drums");
+// 11: drum speed from the settings menu too
+menu([[4, 1], [3, 8]], "25_menu_speed");     // double, trap
 run(BEAT * 16);
-menu([[4, -2], [3, -7]]);    // half speed, funk
-run(BEAT * 16);
-menu([[4, 1], [3, -2]]);     // same speed, off
+menu([[4, -1], [3, -9]]);    // same speed, off
 tap(["SEL"]); run(20); tap(["SEL"], 50);
 
 // WAV (mono 16-bit)

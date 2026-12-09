@@ -12,9 +12,8 @@
 ;                    of the d-pad, and a new chord crossfades in over it,
 ;                    each note at its own pitch. Let go of A to fade out.
 ;   B (tap)          drums on / off
-;   B (hold)         drum mode: the d-pad plays the drums instead of chords
-;                    (up fill, down drop, left kick, right snare, diagonals
-;                    clap / open hat / rim / hi-hat)
+;   B (hold)         drum mode, a d-pad cross on screen: up fill, down
+;                    drop / back, left / right drum speed
 ;   Start            open / close the settings: d-pad up/down picks a line,
 ;                    left/right changes it (sound, arp, glide speed, layer,
 ;                    drum, tempo, key)
@@ -192,6 +191,7 @@ rel_slow:   .res 1      ; letting go of A: long release
 xf_cnt:     .res 1
 glide_on:   .res 1      ; A held
 b_mode:     .res 1      ; B held: d-pad plays the drums
+drum_scr:   .res 1      ; the drum cross is on screen
 b_frames:   .res 1
 b_used:     .res 1      ; the d-pad did something in drum mode
 drum_last:  .res 1      ; style to come back to when B turns the drums on
@@ -425,6 +425,14 @@ irq:
 ; X = row id. Copies the row buffer to the screen. Keeps X.
 write_row:
     lda PPUSTATUS
+    lda drum_scr
+    beq @nd
+    lda drowppu_hi,x        ; drum mode: the cross on consecutive lines
+    sta PPUADDR
+    lda drowppu_lo,x
+    sta PPUADDR
+    jmp :++
+@nd:
     lda menu_on
     bne :+
     lda rowppu_hi,x
@@ -609,16 +617,16 @@ handle_input:
     lda b_frames
     cmp #B_TAP
     bne @r
-    jmp drum_show
+    jmp drum_enter
 @r:
     rts
 
 ; ---------------------------------------------------------------- B: drum mode
 ; Tap B to turn the drums on / off (they come back in time with the bar).
-; Hold B and the d-pad plays the drums over whatever is going on (a loop,
-; held chords): Up plays a fill to the end of the bar, Down drops the kick
-; and snare out (again: back in), Left kick, Right snare, and the
-; diagonals Up-Left clap, Up-Right open hat, Down-Left rim, Down-Right hat.
+; Hold B and the d-pad drives the drums over whatever is going on (a loop,
+; held chords), with a d-pad cross on screen: Up plays a fill to the end of
+; the bar, Down drops the kick and snare out (again: back in), Left / Right
+; set the drum speed.
 b_down:
     lda #0
     sta b_frames
@@ -648,12 +656,20 @@ b_up:
     jsr rec_live
     jsr chord_off
 @screen:
+    lda drum_scr
+    beq @r
+    lda #0                  ; back to the play screen
+    sta drum_scr
     jsr refresh_status
+    jsr loop_show
     lda have_chord
     beq :+
-    jmp show_chord
+    jsr show_chord
+    jmp screen_swap
 :   jsr show_ready
-    jmp build_keyboard
+    jsr build_keyboard
+    jmp screen_swap
+@r: jmp refresh_status      ; (a tap: DRUM on the status line)
 
 drum_toggle:
     lda drum_pat
@@ -667,43 +683,50 @@ drum_toggle:
     lda #1                  ; never set: rock
 :   jmp drum_set
 
+; hold B: Up = fill to the end of the bar (dropped: the fill brings the
+; drums back), Down = drop the kick + snare out / bring them back,
+; Left / Right = drum speed down / up (half, same, double)
 drum_dir:
     lda #1
     sta b_used
-    lda b_frames            ; drumming straight away: show the map now
-    cmp #B_TAP
-    bcs :+
+    lda drum_scr            ; drumming straight away: show the cross now
+    bne :+
     lda #B_TAP
     sta b_frames
-    jsr drum_show
+    jsr drum_enter
 :   lda dir
     cmp #1
     bne :+
-    lda drum_pat            ; up: fill to the end of the bar
+    lda drum_pat            ; up: fill
     beq @r
     lda #1
     sta fill_on
-    rts
+    lda drop_on
+    beq @r
+    lda #0                  ; dropped: come back with the fill
+    sta drop_on
+    jmp drum_show
 :   cmp #5
     bne :+
-    lda drop_on             ; down: drop kick + snare out / back in
+    lda drop_on             ; down: drop / back
     eor #1
     sta drop_on
     jmp drum_show
 :   cmp #7
     bne :+
-    ldx #0                  ; left: kick
-    jmp dmc_play
+    lda drum_spd            ; left: slower
+    beq @r
+    dec drum_spd
+    jmp @spd
 :   cmp #3
-    bne :+
-    ldx #1                  ; right: snare (body + crack)
-    jsr dmc_play
-    ldx #1
-    jmp noise_start
-:   tax                     ; diagonals: noise hits
-    lda diag_noise-2,x      ; dir 2, 4, 6, 8
-    tax
-    jmp noise_start
+    bne @r
+    lda drum_spd            ; right: faster
+    cmp #NUM_DSPEEDS-1
+    beq @r
+    inc drum_spd
+@spd:
+    jsr drum_phase          ; stay on the bar
+    jmp drum_show
 @r: rts
 
 ; A = new drum style: start it on beat 1 if drums were off, silence if off
@@ -762,6 +785,12 @@ dstep_len:
 
 ; drum mode screen: the style on the key row and a d-pad map where the
 ; keyboard was (row 1 = up-left / up / up-right, and so on)
+drum_enter:
+    lda #1
+    sta drum_scr
+    jsr drum_show
+    jmp screen_swap
+
 drum_show:
     jsr refresh_status
     ldx #ROW_KEY
@@ -769,43 +798,56 @@ drum_show:
     jsr sb_reset
     SBS s_drums
     SBT drum_lo, drum_hi, drum_pat
-    SBS s_drums2
+    lda #' '
+    jsr sb_char
+    lda drum_pat            ; what the drums are doing
+    beq @st
+    lda drop_on
+    bne :+
+    SBS dc_on
+    jmp @st
+:   SBS dc_drop
+@st:
     ldx #ROW_KEY
     ldy #2
     jsr row_put
-    ldx #ROW_BIG0           ; the map takes the chord and keyboard rows
-:   jsr row_clear
+    ldx #0                  ; the cross takes the chord, keyboard and
+:   lda dcross,x            ; status rows
+    sta rowbuf+ROW_BIG0*32,x
     inx
-    cpx #ROW_STYLE
+    cpx #7*32
     bne :-
-    ldx #0
-@l:
-    stx mi
     jsr sb_reset
-    ldx mi
-    lda dmap_lo,x
-    sta ptr
-    lda dmap_hi,x
-    sta ptr+1
-    cpx #7                  ; down: DROP or BACK
-    bne :+
-    lda drop_on
-    beq :+
-    lda #<dm_back
-    sta ptr
-    lda #>dm_back
-    sta ptr+1
-:   jsr sb_str
-    ldx mi
-    lda dmap_col,x
-    tay
-    lda dmap_row,x
-    tax
+    SBS dm_fill
+    ldx #ROW_BIG0+1
+    ldy #13
     jsr row_put
-    ldx mi
-    inx
-    cpx #9
-    bne @l
+    jsr sb_reset
+    lda drop_on
+    bne :+
+    SBS dm_drop
+    jmp :++
+:   SBS dm_back
+:   ldx #ROW_BIG0+5
+    ldy #13
+    jsr row_put
+    jsr sb_reset
+    SBS dm_slow
+    ldx #ROW_BIG0+3
+    ldy #2
+    jsr row_put
+    jsr sb_reset
+    SBS dm_fast
+    ldx #ROW_BIG0+3
+    ldy #22
+    jsr row_put
+    jsr sb_reset            ; middle: the drum speed
+    SBT dcx_lo, dcx_hi, drum_spd
+    ldx drum_spd
+    lda dcx_col,x
+    tay
+    ldx #ROW_BIG0+3
+    jsr row_put
     ldx #NUM_ROWS-1
 :   lda #1
     sta dirty,x
@@ -3164,6 +3206,7 @@ calc_spell:
 ; ptr <- table_lo/hi[X] helper is inlined below
 refresh_status:
     lda menu_on
+    ora drum_scr
     beq :+
     rts
 :   jsr calc_spell
@@ -3519,6 +3562,9 @@ rowppu_hi: .hibytes ROWPPU
 ; settings screen: title on row 7, the eight lines on rows 9, 11, ... 23
 .define MROWPPU $2000+7*32, $2000+9*32, $2000+11*32, $2000+13*32, $2000+15*32, $2000+17*32, $2000+19*32, $2000+21*32, $2000+23*32, $2000+25*32
 mrowppu_lo: .lobytes MROWPPU
+.define DROWPPU $2000+ROWY_KEY*32, $2000+11*32, $2000+12*32, $2000+13*32, $2000+14*32, $2000+15*32, $2000+16*32, $2000+17*32, $2000+ROWY_SOUND*32, $2000+ROWY_LOOP*32
+drowppu_lo: .lobytes DROWPPU
+drowppu_hi: .hibytes DROWPPU
 mrowppu_hi: .hibytes MROWPPU
 .define ROWOFF rowbuf, rowbuf+32, rowbuf+64, rowbuf+96, rowbuf+128, rowbuf+160, rowbuf+192, rowbuf+224, rowbuf+256, rowbuf+288
 rowoff_lo: .lobytes ROWOFF
@@ -3619,23 +3665,30 @@ noise_clap: .byte 2,       0,        0,        0,       0,      0
 
 s_arp:      .byte "ARP ", 0
 s_beat:     .byte "DRUM ", 0
-s_drums:    .byte "B DRUMS ", 0
-s_drums2:   .byte "  TAP:ON/OFF", 0
+s_drums:    .byte "DRUMS ", 0
 ; d-pad map: up-left, up, up-right / left, centre, right / down-left, down, down-right
-dm_ul: .byte "CLAP", 0
-dm_u:  .byte "^ FILL", 0
-dm_ur: .byte "OPEN HAT", 0
-dm_l:  .byte "< KICK", 0
-dm_c:  .byte "+", 0
-dm_r:  .byte "SNARE >", 0
-dm_dl: .byte "RIM", 0
-dm_d:  .byte "v DROP", 0
-dm_dr: .byte "HI-HAT", 0
+; the d-pad cross drawn in drum mode (7 rows x 32 tiles, rows BIG0..STYLE)
+dcross:
+    .byte 0,0,0,0,0,0,0,0,0,0,0,BOX_TL,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_TR,0,0,0,0,0,0,0,0,0,0,0
+    .byte 0,0,0,0,0,0,0,0,0,0,0,BOX_V,0,0,0,0,0,0,0,0,BOX_V,0,0,0,0,0,0,0,0,0,0,0
+    .byte 0,BOX_TL,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_BR,0,0,0,0,0,0,0,0,BOX_BL,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_TR,0
+    .byte 0,BOX_V,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,BOX_V,0
+    .byte 0,BOX_BL,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_TR,0,0,0,0,0,0,0,0,BOX_TL,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_BR,0
+    .byte 0,0,0,0,0,0,0,0,0,0,0,BOX_V,0,0,0,0,0,0,0,0,BOX_V,0,0,0,0,0,0,0,0,0,0,0
+    .byte 0,0,0,0,0,0,0,0,0,0,0,BOX_BL,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_H,BOX_BR,0,0,0,0,0,0,0,0,0,0,0
+dm_fill: .byte "^ FILL", 0
+dm_drop: .byte "v DROP", 0
 dm_back: .byte "v BACK", 0
-dmap_lo:  .lobytes dm_ul, dm_u, dm_ur, dm_l, dm_c, dm_r, dm_dl, dm_d, dm_dr
-dmap_hi:  .hibytes dm_ul, dm_u, dm_ur, dm_l, dm_c, dm_r, dm_dl, dm_d, dm_dr
-dmap_row: .byte ROW_BIG0, ROW_BIG0, ROW_BIG0, ROW_NUM, ROW_NUM, ROW_NUM, ROW_KB1, ROW_KB1, ROW_KB1
-dmap_col: .byte 3, 13, 23, 2, 15, 22, 3, 13, 22
+dc_on:   .byte "ON", 0
+dc_drop: .byte "DROPPED", 0
+dm_slow: .byte "< SLOWER", 0
+dm_fast: .byte "FASTER >", 0
+dcx_h:   .byte "x1/2", 0
+dcx_1:   .byte "x1", 0
+dcx_2:   .byte "x2", 0
+dcx_lo:  .lobytes dcx_h, dcx_1, dcx_2
+dcx_hi:  .hibytes dcx_h, dcx_1, dcx_2
+dcx_col: .byte 14, 15, 15
 s_settings: .byte "SETTINGS   (START TO PLAY)", 0
 s_empty_loop: .byte "EMPTY", 0
 s_clear:    .byte "< CLEAR >", 0
@@ -3655,7 +3708,7 @@ ds_same: .byte "SAME", 0
 ds_dbl:  .byte "DOUBLE", 0
 dspd_lo: .lobytes ds_half, ds_same, ds_dbl
 dspd_hi: .hibytes ds_half, ds_same, ds_dbl
-diag_noise: .byte 3, 0, 4, 0, 2, 0, 0    ; dir 2 UR open hat, 4 DR hat, 6 DL rim, 8 UL clap
+
 ; d-pad chord groups. 8 chords each, in d-pad order: Up, Up-Right, Right,
 ; Down-Right, Down, Down-Left, Left, Up-Left. Root = semitones above the
 ; key, then quality (0 maj 1 min 2 dim 3 aug 4 sus4 5 power) + 7th<<4

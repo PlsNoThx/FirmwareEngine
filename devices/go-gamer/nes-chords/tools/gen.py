@@ -140,6 +140,22 @@ for side in (0, 1):
     for w in (0, 1):
         tiles.append(kb_bottom(side, w))
 
+# box-drawing tiles for the drum-mode d-pad cross, colour 1:
+# horizontal, vertical, top-left, top-right, bottom-left, bottom-right
+BOX = len(tiles)
+def box(up, down, left, right):
+    pix = [[0] * 8 for _ in range(8)]
+    for y in range(8):
+        for x in range(8):
+            mid_y, mid_x = y in (3, 4), x in (3, 4)
+            if mid_y and ((left and x <= 4) or (right and x >= 3)):
+                pix[y][x] = 1
+            if mid_x and ((up and y <= 4) or (down and y >= 3)):
+                pix[y][x] = 1
+    return tile(pix)
+for parts in ((0, 0, 1, 1), (1, 1, 0, 0), (0, 1, 0, 1), (0, 1, 1, 0), (1, 0, 0, 1), (1, 0, 1, 0)):
+    tiles.append(box(*parts))
+
 assert len(tiles) <= 256, len(tiles)
 chr_data = b"".join(tiles).ljust(0x2000, b"\0")
 (out_dir / "chr.bin").write_bytes(chr_data)
@@ -174,6 +190,12 @@ BIG_BASE = ${BIG_BASE:02X}
 KB_TA    = ${KB_TA:02X}
 KB_TB    = ${KB_TB:02X}
 KB_BOT   = ${KB_BOT:02X}
+BOX_H    = ${BOX:02X}
+BOX_V    = ${BOX+1:02X}
+BOX_TL   = ${BOX+2:02X}
+BOX_TR   = ${BOX+3:02X}
+BOX_BL   = ${BOX+4:02X}
+BOX_BR   = ${BOX+5:02X}
 
 .segment "RODATA"
 bigmap:
