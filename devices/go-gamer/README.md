@@ -7,7 +7,8 @@ _Dec 8, 2026, updated after the teardown photos. Research only, no firmware yet.
 - **Model DGUN-3910** (Go Gamer Classic, 300 games). Board **DR2864-06-COB**, date code 231230.
 - **Main chip: chip-on-board epoxy blob**, the NES-on-a-chip type. It can't be identified or reprogrammed.
 - **Game flash: a small parallel NOR chip (probably 128 Mbit) on its own little carrier board, marked "057-128" and dated 231230.** The carrier is soldered to the main board by two rows of castellated edge pads, about 24 per side. It is *not* SPI, so there's no clip-on reflash, but the carrier is much easier to work with than a bare TSOP-48 (see "Flash carrier" below).
-- **USB-C is power only**, through a slide power switch next to it. The 3×AAA bay is wired in with red/black leads.
+- **USB-C is power only, confirmed (board rev DR2864-06-COB-T).** It's a **6-pin** USB-C receptacle (VBUS, GND, CC1, CC2 only), so it physically has no D+/D− pins. R15/R20 are 5.1 kΩ CC pull-downs, which ask a charger for 5 V. D2/D3/D4 look like diodes that OR the USB 5 V and the 3×AAA battery together. **U1** (3-pin SOT-89 package by C3) is the LDO regulator making the logic rail, most likely 3.0–3.3 V, which fits the 2.7–3.1 V flash. The two round pads beside C3 are a likely spot to measure that rail. There's no charging circuit, since the AAA cells aren't rechargeable.
+- Getting USB data (flashing or USB-MIDI through the original port) would mean swapping in a 16-pin USB-C receptacle and running new D+/D− wires. That matters only for the ESP32 path.
 - **Audio:** an 8-pin mono amp (U4) sits next to the switched 3.5 mm jack (marked PHOTO-JACK). The speaker is on 2 leads to SPK OUT. The jack's switch cuts the speaker when headphones go in.
 - **Buttons:** carbon-pad contacts printed on the main board for the d-pad, A, B, Start and Reset, plus two small side tact switches on the top edge (probably volume). LED1–LED5 backlight the buttons.
 - **Screen:** about 2.4", portrait 3:4 (most likely 240×320), on a hot-bar-soldered orange flex. A flex that wide almost always means an 8-bit parallel (8080) bus. The ESP32-S3 can drive that natively with `esp_lcd` i80.
@@ -117,7 +118,7 @@ The epoxy chip has to be stopped. Cut its supply trace (or hold its RESET pad lo
 | Battery | 1S LiPo, flat ~503040 (~600 mAh) or 503450 (~1000 mAh) | AAA bay, under the boards |
 | Button inputs | **PCF8574 / MCP23017 I2C expander** if the screen ends up on i80 (it eats ~12 pins) | Glued to the back of the stock board |
 
-**USB-C choice:** simplest is to route the stock USB-C's 5 V to the XIAO's 5 V pin (charging works) and leave data unconnected. Firmware updates then need the case open. Better: run the stock USB-C's D+/D− to the S3 too (the stock board probably doesn't route them; check under a loupe) to get **flashing and USB-MIDI through the original port**.
+**USB-C choice:** simplest is to route the stock USB-C's 5 V to the XIAO's 5 V pin (charging works) and leave data unconnected. Firmware updates then need the case open. Better: replace the stock 6-pin power-only USB-C receptacle with a 16-pin one and wire its D+/D− to the S3 to get **flashing and USB-MIDI through the original port**.
 
 ## Control mapping (unchanged)
 
