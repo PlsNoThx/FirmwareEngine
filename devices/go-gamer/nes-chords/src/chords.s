@@ -28,7 +28,6 @@ PPUSCROLL = $2005
 PPUADDR   = $2006
 PPUDATA   = $2007
 JOY1      = $4016
-OAM       = $0200       ; sprite page, DMA'd every frame
 
 BTN_A      = $80
 BTN_B      = $40
@@ -59,7 +58,7 @@ FX_ZAP      = 16
 FX_TREM     = 32
 FX_SWELL    = 64
 NUM_TEMPOS  = 8
-NUM_DRUMS   = 3
+NUM_DRUMS   = 12
 
 ; row ids (each has a 32-byte buffer and is copied to the screen in vblank)
 ROW_KEY   = 0
@@ -177,13 +176,6 @@ plo:        .res 1
 phi:        .res 1
 dd:         .res 1
 fx:         .res 1
-spawn:      .res 2      ; a pulse just started a note: throw a spark
-flash:      .res 1
-bgcol:      .res 1
-accent:     .res 1
-accent2:    .res 1
-bx:         .res 3      ; ball x per voice
-sp_i:       .res 1
 mixv:       .res 2      ; per-pulse fade level 0..15
 xf_st:      .res 2      ; 0 idle, 1 fading out, 2 fading in
 xf_dly:     .res 2
@@ -213,6 +205,9 @@ hat_vol:    .res 1
 hat_rate:   .res 1
 hat_cnt:    .res 1
 hat_per:    .res 1
+clap_n:     .res 1      ; clap: re-hits left
+clap_cnt:   .res 1
+hat_peak:   .res 1
 rng:        .res 1
 lastk:      .res 1
 menu_on:    .res 1
@@ -224,11 +219,6 @@ sb:         .res 20
 
 .segment "BSS"
 rowbuf:     .res NUM_ROWS * 32
-NUM_SPARKS = 12
-sp_x:       .res NUM_SPARKS
-sp_y:       .res NUM_SPARKS
-sp_dx:      .res NUM_SPARKS
-sp_life:    .res NUM_SPARKS
 ev_tl:      .res MAX_EVENTS
 ev_th:      .res MAX_EVENTS
 ev_v:       .res MAX_EVENTS
@@ -266,10 +256,6 @@ reset:
     sta $0700,x
     inx
     bne @clr
-    lda #$FF                ; all sprites off screen
-:   sta OAM,x
-    inx
-    bne :-
 @vb2:
     bit PPUSTATUS
     bpl @vb2
@@ -364,7 +350,7 @@ reset:
     lda #0
     sta PPUSCROLL
     sta PPUSCROLL
-    lda #%00011110          ; background + sprites
+    lda #%00001010
     sta PPUMASK
 
 main:
@@ -375,7 +361,6 @@ main:
     jsr drum_tick
     jsr audio_tick
     jsr audio_out
-    jsr vis_tick
     jmp main
 
 ; ---------------------------------------------------------------- nmi
@@ -385,32 +370,7 @@ nmi:
     pha
     tya
     pha
-    lda #0                  ; sprites
-    sta $2003
-    lda #>OAM
-    sta $4014
-    lda PPUSTATUS           ; colours: background flash + the sound's colour
-    lda #$3F
-    sta PPUADDR
-    lda #$00
-    sta PPUADDR
-    lda bgcol
-    sta PPUDATA
-    lda #$30
-    sta PPUDATA
-    lda accent
-    sta PPUDATA
-    lda #$3F
-    sta PPUADDR
-    lda #$11
-    sta PPUADDR
-    lda #$30
-    sta PPUDATA
-    lda accent
-    sta PPUDATA
-    lda accent2
-    sta PPUDATA
-    lda #2                  ; rows per vblank (after the sprite DMA)
+    lda #3
     sta nmi_budget
     ldx #0
 @lp:
@@ -1777,8 +1737,6 @@ pulse_trig:
     sta vgate,x
     lda #0
     sta vage,x
-    lda #1
-    sta spawn,x
     lda #$FF
     sta vlasthi,x
     rts
@@ -2338,247 +2296,39 @@ pshift:
     bne :-
     rts
 
-; ---------------------------------------------------------------- visuals
-; Balls bounce on the keyboard keys each voice is playing (pulses above the
-; keys, the bass below), sparks fly up from every new note, the screen
-; thumps with the kick, and each sound has its own colour.
-BALL_Y = ROWY_KB*8 - 9
-BASS_Y = (ROWY_KB+3)*8
-SPR_BALL  = SPR_BASE
-SPR_MID   = SPR_BASE+1
-SPR_DOT   = SPR_BASE+2
-SPR_SPARK = SPR_BASE+3
-SPR_SPK2  = SPR_BASE+4
-SPR_BASS  = SPR_BASE+5
-
-vis_tick:
-    ldx patch               ; colours
-    lda sound_col,x
-    sta accent
-    clc
-    adc #$10
-    cmp #$40
-    bcc :+
-    lda #$30
-:   sta accent2
-    lda #$0F
-    ldx flash
-    beq :+
-    dec flash
-    lda accent
-    and #$0F                ; the darkest shade of the sound's colour
-:   sta bgcol
-    lda menu_on
-    beq :+
-    jmp vis_hide
-:
-    ; --- pulse balls (sprites 0, 1)
-    ldx #0
-@ball:
-    lda vvol,x
-    bne :+
-    lda #$F0
-    jmp @by
-:   pha
-    lda vnote,x
-    jsr note_x
-    jsr ease
-    pla
-    ldy #SPR_DOT
-    cmp #3
-    bcc :+
-    ldy #SPR_MID
-    cmp #6
-    bcc :+
-    ldy #SPR_BALL
-:   tya
-    jsr oam_idx
-    sta OAM+1,y
-    lda #0
-    sta OAM+2,y
-    lda bx,x
-    sta OAM+3,y
-    lda vage,x
-    cmp #8
-    bcc :+
-    lda #8
-:   tay
-    lda #BALL_Y
-    sec
-    sbc hop,y
-@by:
-    pha
-    jsr oam_idx
-    pla
-    sta OAM,y
-    lda spawn,x             ; new note: spark
-    beq :+
-    lda #0
-    sta spawn,x
-    lda vvol,x
-    beq :+
-    jsr spark_new
-:   inx
-    cpx #2
-    bne @ball
-
-    ; --- bass (sprite 2)
-    lda #$F0
-    ldy trion
-    beq @bass_y
-    ldx #2
-    lda trinote
-    jsr note_x
-    jsr ease
-    lda #SPR_BASS
-    sta OAM+9
-    lda #0
-    sta OAM+10
-    lda bx+2
-    sta OAM+11
-    lda #BASS_Y
-@bass_y:
-    sta OAM+8
-
-    ; --- sparks (sprites 3..)
-    ldx #0
-@sp:
-    txa
-    clc
-    adc #3
-    asl a
-    asl a
-    tay
-    lda sp_life,x
-    bne :+
-    lda #$F0
-    sta OAM,y
-    jmp @spn
-:   dec sp_life,x
-    dec sp_y,x
-    lda sp_life,x
-    and #1
-    bne :+
-    lda sp_x,x
-    clc
-    adc sp_dx,x
-    sta sp_x,x
-:   lda sp_y,x
-    sta OAM,y
-    lda sp_life,x
-    cmp #10
-    lda #SPR_SPARK          ; fades to a small spark
-    bcs :+
-    lda #SPR_SPK2
-:   sta OAM+1,y
-    lda #0
-    sta OAM+2,y
-    lda sp_x,x
-    sta OAM+3,y
-@spn:
-    inx
-    cpx #NUM_SPARKS
-    bne @sp
-    rts
-
-; Y = OAM offset of sprite X (0 or 1). Keeps A, X.
-oam_idx:
-    pha
-    txa
-    asl a
-    asl a
-    tay
-    pla
-    rts
-
-; new spark at ball X's position
-spark_new:
-    ldy sp_i
-    lda bx,x
-    sta sp_x,y
-    lda #BALL_Y-6
-    sta sp_y,y
-    lda #24
-    sta sp_life,y
-    lda rng                 ; drift left, straight or right
-    asl a
-    bcc :+
-    eor #$1D
-:   sta rng
-    and #3
-    tay
-    lda drift,y
-    ldy sp_i
-    sta sp_dx,y
-    iny
-    cpy #NUM_SPARKS
-    bcc :+
-    ldy #0
-:   sty sp_i
-    rts
-
-; A = note -> tmp2 = x of its key on the keyboard. Keeps X.
-note_x:
-:   cmp #12
-    bcc :+
-    sbc #12
-    jmp :-
-:   tay
-    lda key_x,y
-    sta tmp2
-    rts
-
-; ball X moves a quarter of the way to tmp2 (snaps when hidden or close)
-ease:
-    lda bx,x
-    bne :+
-    lda tmp2
-    sta bx,x
-    rts
-:   lda tmp2
-    sec
-    sbc bx,x
-    cmp #$80
-    ror a
-    cmp #$80
-    ror a
-    bne :+
-    lda tmp2
-    sta bx,x
-    rts
-:   clc
-    adc bx,x
-    sta bx,x
-    rts
-
-vis_hide:
-    lda #$F0
-    ldx #0
-:   sta OAM,x
-    inx
-    inx
-    inx
-    inx
-    cpx #(3+NUM_SPARKS)*4
-    bne :-
-    lda #0
-    ldx #NUM_SPARKS-1
-:   sta sp_life,x
-    dex
-    bpl :-
-    rts
-
 ; ---------------------------------------------------------------- drums
 ; kick + snare on the sample (DPCM) channel, hi-hats on the noise channel,
 ; 16 steps of 16th notes at the current tempo
 drum_tick:
     lda drum_pat
-    beq @hat
-    dec drum_cnt
-    bne @hat
-    ldx tempo
-    lda tempo_frames,x
+    bne :+
+    jmp @noise
+:   dec drum_cnt
+    beq :+
+    jmp @noise
+:   ldx tempo               ; next 16th: swung patterns lengthen the on-beat
+    lda tempo_frames,x      ; 16ths and shorten the off-beat ones
     sta drum_cnt
+    ldx drum_pat
+    lda dr_swing,x
+    beq @nosw
+    lda drum_cnt
+    lsr a
+    lsr a
+    sta tmp
+    lda drum_step
+    and #1
+    bne :+
+    lda drum_cnt
+    clc
+    adc tmp
+    sta drum_cnt
+    jmp @nosw
+:   lda drum_cnt
+    sec
+    sbc tmp
+    sta drum_cnt
+@nosw:
     lda drum_pat
     asl a
     asl a
@@ -2589,39 +2339,48 @@ drum_tick:
     lda drum_patterns,x
     sta tmp
     and #(DR_KICK|DR_SNARE)     ; 1 kick, 2 snare, 3 both -> sample 0/1/2
-    beq @hats
-    cmp #DR_SNARE
     beq :+
-    ldx #4
-    stx flash               ; kick: the screen thumps
-:   tax
+    tax
     dex
     jsr dmc_play
-@hats:
+:   ldx #0                  ; noise: the first instrument this step has
+@ni:
     lda tmp
-    and #DR_HAT
-    beq :+
-    lda #7
+    and noise_bit,x
+    bne @hit
+    inx
+    cpx #NUM_NOISE
+    bne @ni
+    jmp @step
+@hit:
+    lda noise_vol,x
     sta hat_vol
-    lda #1
+    sta hat_peak
+    lda noise_rate,x
     sta hat_rate
     sta hat_cnt
+    lda noise_per,x
     sta hat_per
-:   lda tmp
-    and #DR_OPEN
-    beq :+
-    lda #6
-    sta hat_vol
+    lda noise_clap,x
+    sta clap_n
     lda #3
-    sta hat_rate
-    sta hat_cnt
-    lda #2
-    sta hat_per
-:   inc drum_step
+    sta clap_cnt
+@step:
+    inc drum_step
     lda drum_step
     and #15
     sta drum_step
-@hat:
+@noise:
+    lda clap_n              ; clap: a few quick re-hits
+    beq @dec
+    dec clap_cnt
+    bne @dec
+    lda #3
+    sta clap_cnt
+    dec clap_n
+    lda hat_peak
+    sta hat_vol
+@dec:
     lda hat_vol
     beq @out
     dec hat_cnt
@@ -3141,14 +2900,6 @@ put_tile:
 ; ---------------------------------------------------------------- data
 .segment "RODATA"
 
-; x of each pitch class's key (sprite left edge), keyboard at column KB_COL
-key_x:  .byte 76, 84, 92, 100, 108, 124, 132, 140, 148, 156, 164, 172
-hop:    .byte 0, 4, 7, 8, 8, 7, 4, 2, 0     ; ball bounce over one 16th
-drift:  .byte $FF, 0, 1, 0
-; each sound's colour (NES palette)
-;               SOFT BRIGHT NASAL PLUCK STRNG CHORUS SWEEP VIBRA BLIP LASER WOBBL DREAM
-sound_col: .byte $27, $28,  $2A,  $26,  $24,  $21,   $2C,  $23,  $29, $16,  $25,  $22
-
 palette:
     .byte $0F,$30,$27,$00, $0F,$30,$27,$00, $0F,$30,$27,$00, $0F,$30,$27,$00
     .byte $0F,$30,$27,$00, $0F,$30,$27,$00, $0F,$30,$27,$00, $0F,$30,$27,$00
@@ -3213,20 +2964,47 @@ pwmduty: .byte $00, $40, $80, $40             ; sweep: 12.5 -> 25 -> 50 -> 25 %
 
 tempo_frames: .byte 12, 10, 9, 8, 7, 6, 5, 4
 
-; drum patterns: 16 steps each. K kick, S snare, H closed hat, O open hat
+; drum patterns: 16 steps each. K kick, S snare (sample + noise crack),
+; H closed hat, h soft hat, O open hat, G ghost snare / rim, C clap
 DR_KICK  = 1
 DR_SNARE = 2
 DR_HAT   = 4
 DR_OPEN  = 8
+DR_SOFT  = 16
+DR_CLAP  = 32
+DR_GHOST = 64
 K = DR_KICK
 S = DR_SNARE
 H = DR_HAT
 O = DR_OPEN
+h = DR_SOFT
+C = DR_CLAP
+G = DR_GHOST
 drum_patterns:
     ;     1    e    +    a    2    e    +    a    3    e    +    a    4    e    +    a
     .byte 0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0   ; off
-    .byte K|H, 0,   H,   0,   S|H, 0,   H,   0,   K|H, 0,   K|H, 0,   S|H, 0,   H,   0   ; rock
-    .byte K|H, H,   H,   K|H, S|H, H,   H,   H,   H,   H,   K|H, H,   S|H, H,   O,   H   ; funk
+    .byte K|H, 0,   H,   0,   S|H, 0,   H,   0,   K|H, 0,   K|H, 0,   S|H, 0,   H,   h   ; rock
+    .byte K|H, h,   H,   K|h, S|H, h,   G,   h,   H,   G,   K|H, h,   S|H, h,   O,   K|h ; funk
+    .byte K|H, 0,   H,   0,   S|H, 0,   H,   K,   K|H, 0,   K|H, 0,   S|H, 0,   H,   G   ; boom bap (swung)
+    .byte K,   h,   O,   h,   K|C, h,   O,   h,   K,   h,   O,   h,   K|C, h,   O,   h   ; house
+    .byte K|H, h,   O,   h,   K|S, h,   O,   h,   K|H, h,   O,   h,   K|S, h,   O,   H   ; disco
+    .byte K|H, 0,   H,   0,   H,   0,   H,   K,   S|H, 0,   H,   0,   H,   0,   K|H, h   ; half-time
+    .byte K|H, 0,   K|H, 0,   S|H, 0,   H,   G,   H,   G,   K|H, K,   S|H, 0,   H,   G   ; break
+    .byte K|G, h,   h,   K|G, K|h, h,   G,   K|h, K|h, h,   G,   K|h, K|h, G,   h,   K|h ; latin
+    .byte K|H, H,   H,   H,   H,   H,   H,   K|H, S|C, H,   H,   K|H, H,   H,   O,   H   ; trap
+    .byte K|h, 0,   h,   0,   S|h, 0,   h,   0,   K|h, 0,   K|h, 0,   S|h, 0,   h,   0   ; ballad
+    .byte K|H, 0,   H,   0,   S|H, 0,   H,   G,   K|H, 0,   H,   K,   S|H, 0,   H,   G   ; shuffle (swung)
+dr_swing: .byte 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1
+
+; noise instruments, in priority order (one noise voice): bit, start
+; volume, frames per volume step, noise period (0 = highest), clap re-hits
+NUM_NOISE = 6
+noise_bit:  .byte DR_CLAP, DR_SNARE, DR_GHOST, DR_OPEN, DR_HAT, DR_SOFT
+noise_vol:  .byte 12,      11,       6,        8,       9,      5
+noise_rate: .byte 1,       2,        1,        4,       1,      1
+noise_per:  .byte 4,       5,        6,        1,       0,      0
+noise_clap: .byte 2,       0,        0,        0,       0,      0
+
 s_arp:      .byte "ARP ", 0
 s_beat:     .byte "DRUM ", 0
 s_settings: .byte "SETTINGS   (START TO PLAY)", 0
@@ -3265,8 +3043,17 @@ layer_hi: .hibytes y_pad, y_drone, y_oct
 d_off:   .byte "OFF", 0
 d_rock:  .byte "ROCK", 0
 d_funk:  .byte "FUNK", 0
-drum_lo: .lobytes d_off, d_rock, d_funk
-drum_hi: .hibytes d_off, d_rock, d_funk
+d_boom:  .byte "BOOM BAP", 0
+d_house: .byte "HOUSE", 0
+d_disco: .byte "DISCO", 0
+d_half:  .byte "HALF-TIME", 0
+d_brk:   .byte "BREAK", 0
+d_latin: .byte "LATIN", 0
+d_trap:  .byte "TRAP", 0
+d_ball:  .byte "BALLAD", 0
+d_shuf:  .byte "SHUFFLE", 0
+drum_lo: .lobytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf
+drum_hi: .hibytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf
 
 
 ; keyboard: white keys C D E F G A B

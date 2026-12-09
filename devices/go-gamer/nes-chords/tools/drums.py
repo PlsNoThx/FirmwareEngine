@@ -20,31 +20,37 @@ want_wav = "--wav" in sys.argv
 
 RATE_INDEX = 13                 # 21307 Hz on NTSC
 RATE_HZ = 21307
-CENTER = 32                     # DMC level at rest (kept low so the triangle stays loud)
+CENTER = 40                     # DMC level at rest (low, so the triangle stays loud)
 
 random.seed(7)
 
 
 def kick(n):
+    """Punchy 808-ish kick: fast pitch dive, round body, a click on top."""
     s, ph = [], 0.0
     for i in range(n):
         t = i / RATE_HZ
-        f = 45 + 110 * math.exp(-t * 28)        # pitch drop 155 -> 45 Hz
+        f = 48 + 140 * math.exp(-t * 38)        # 188 -> 48 Hz
         ph += 2 * math.pi * f / RATE_HZ
-        amp = math.exp(-t * 14)
-        click = math.exp(-t * 900) * 0.6
-        s.append(amp * math.sin(ph) + click)
+        amp = math.exp(-t * 9)
+        body = math.tanh(1.8 * math.sin(ph)) / math.tanh(1.8)   # a little drive
+        click = math.exp(-t * 700) * 0.7
+        s.append(amp * body + click)
     return s
 
 
 def snare(n):
-    s, ph = [], 0.0
+    """Snare body: two drum-head tones and a burst of low noise. The bright
+    crack comes from the noise channel, layered on top in the ROM."""
+    s, ph1, ph2, lp = [], 0.0, 0.0, 0.0
     for i in range(n):
         t = i / RATE_HZ
-        ph += 2 * math.pi * 185 / RATE_HZ
-        tone = math.sin(ph) * math.exp(-t * 40) * 0.7
-        noise = (random.random() * 2 - 1) * math.exp(-t * 22)
-        s.append(tone + noise * 0.9)
+        ph1 += 2 * math.pi * (190 + 40 * math.exp(-t * 60)) / RATE_HZ
+        ph2 += 2 * math.pi * 330 / RATE_HZ
+        tone = (math.sin(ph1) * 0.8 + math.sin(ph2) * 0.4) * math.exp(-t * 35)
+        lp += 0.35 * ((random.random() * 2 - 1) - lp)    # the DMC can't do hiss anyway
+        noise = lp * 1.6 * math.exp(-t * 20)
+        s.append(tone + noise)
     return s
 
 
@@ -96,11 +102,11 @@ def write_wav(path, decoded):
 blob = bytearray()
 entries = []
 def kicksnare(n):
-    return [0.6 * k + 0.6 * sn for k, sn in zip(kick(n), snare(n))]
+    return [0.75 * k + 0.5 * sn for k, sn in zip(kick(n), snare(n))]
 
 
-for name, fn, length_s, amp in (("kick", kick, 0.22, 30), ("snare", snare, 0.16, 26),
-                                ("kicksnare", kicksnare, 0.2, 30)):
+for name, fn, length_s, amp in (("kick", kick, 0.30, 40), ("snare", snare, 0.18, 34),
+                                ("kicksnare", kicksnare, 0.26, 40)):
     data, L, dec = encode(fn(int(RATE_HZ * length_s)), amp)
     while len(blob) % 64:
         blob.append(0x55)

@@ -25,7 +25,7 @@ Settings, in order: **sound** (12 chip sounds, below), **arp** (off, up,
 down, up-down, random, octaves, gate), **xfade (A)** length in beats,
 locked to the tempo (1/2, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32; 4 by default,
 so at 112 BPM 4 beats is 2.1 s and 32 beats is 17 s), **layer** (pad = the chord's middle note, drone = the key's root,
-octave = the chord root an octave up), **drum** (off, rock, funk),
+octave = the chord root an octave up), **drum** (11 styles, below),
 **tempo** (75–225 BPM) and **key** (C major, C minor, D♭ major, ... B
 minor). Clearing the loop is a long press on Select.
 
@@ -66,10 +66,17 @@ half volume.
 
 ## Drums
 
-Two beats, rock and funk. Kick and snare are real samples on the NES sample (DPCM) channel, made by
-`tools/drums.py` (a pitch-dropping sine kick, a tone + noise snare, and a
-combined hit for when both land together). The hi-hats are on the noise
-channel. Patterns are 16 steps of 16th notes at the current tempo.
+Eleven styles: rock, funk, boom bap (swung), house, disco, half-time,
+break, latin, trap, ballad and shuffle (swung). Swung styles stretch the
+on-beat 16ths and shorten the off-beat ones, and the arp swings with them.
+
+The kick and the body of the snare are samples on the NES sample (DPCM)
+channel, made by `tools/drums.py`: a driven 808-style kick with a fast
+pitch dive and a click, a two-tone snare head with low noise, and a
+combined hit for when both land together. The noise channel adds the
+bright part: the snare's crack, closed / soft / open hats, a ghost snare
+or rim, and a three-hit clap. It is one voice, so each step plays the
+loudest thing in it (clap, snare, ghost, open, hat, soft hat).
 
 With drums on, the loop locks to them: recording starts the beat on your
 first chord, the loop length snaps to the nearest 16th step when you end
@@ -100,13 +107,6 @@ The 12 sounds shape the two pulses:
 | LASER | pitch dives 2 octaves into each note |
 | WOBBLE | tremolo |
 | DREAM | sweep + vibrato + chorus, slow decay |
-
-## Screen
-
-Balls bounce on the keys the two pulse voices are playing (above the
-keyboard) and a pill marks the bass note under it. They slide when you
-glide. Every new note throws a spark, the background thumps with the
-kick, and each sound has its own colour.
 
 ## Build
 

@@ -88,7 +88,7 @@ release(["A"]); run(BEAT * 3);
 hold(["B"]); run(1);
 for (const d of ["I", "V", "vi", "IV"]) chord(d, BEAT * 2);
 run(BEAT * 2); release(["B"]); run(BEAT);
-hold(["B"]); run(1); hold(DIRS.vi); run(37); shot("11_balls"); run(5); shot("12_balls"); release(DIRS.vi); release(["B"]); run(10);
+hold(["B"]); run(1); hold(DIRS.vi); run(37); shot("11_layer_a"); run(5); shot("12_layer_b"); release(DIRS.vi); release(["B"]); run(10);
 // 4: ambient: arp off, strings, hold A and tap chords; they blend into each other
 menu([[0, 4], [1, -1]], "04_menu");
 hold(["A"]); run(1);
@@ -128,6 +128,16 @@ shot("09_loop_stopped");
 tap(["SEL"], 50);            // hold Select: clear
 run(10);
 shot("10_loop_cleared");
+
+// 7: every drum style, two bars each, on the up arp
+menu([[1, 1 - 3], [0, 0 - 5], [4, 1 - 2]]);   // arp up, sound soft, drums rock
+const DRUMS = ["ROCK", "FUNK", "BOOM BAP", "HOUSE", "DISCO", "HALF-TIME", "BREAK",
+  "LATIN", "TRAP", "BALLAD", "SHUFFLE"];
+for (let i = 0; i < DRUMS.length; i++) {
+  if (i) menu([[4, 1]], i === DRUMS.length - 1 ? "16_drums" : null);
+  for (const d of ["I", "vi"]) chord(d, BEAT * 4 - 4);
+}
+menu([[4, 1]]);              // back to off
 
 // WAV (mono 16-bit)
 const n = samples.length;
