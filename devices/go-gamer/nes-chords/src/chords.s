@@ -185,6 +185,8 @@ xf_bass:    .res 1
 rel_slow:   .res 1      ; letting go of A: long release
 xf_cnt:     .res 1
 glide_on:   .res 1      ; A held
+fade_now:   .res 1      ; this chord change is a hold-A one (live or from the loop)
+a_rel:      .res 1
 group:      .res 1      ; d-pad chord group (0 = the key's scale)
 glide_spd:  .res 1      ; 0 short 1 medium 2 long
 layer_on:   .res 1      ; B held
@@ -614,7 +616,9 @@ on_dir:
     bne :+
     lda loop_val
     jmp apply_val
-:   lda dir
+:   lda glide_on
+    sta fade_now
+    lda dir
     jmp apply_dir
 
 ; A held, new chord: a crossfade. Pulse 2 fades out from the old chord,
@@ -691,7 +695,11 @@ a_release:
     bne @r
     lda gate
     beq @r
+    lda #1
+    sta a_rel
     jsr rec_live
+    lda #0
+    sta a_rel
     lda loop_st
     cmp #LS_PLAY
     bne :+
@@ -1121,8 +1129,13 @@ apply_dir:
     bne :+
     ldx glide_on            ; A held: let it ring
     bne @r
+    ldx fade_now            ; a recorded let-go of A: fade out slowly
+    beq @off
+    ldx #1
+    stx rel_slow
+@off:
     jmp chord_off
-:   ldx glide_on            ; A held over a sounding chord: fade into the new one
+:   ldx fade_now            ; A held over a sounding chord: fade into the new one
     beq :+
     ldx gate
     beq :+
@@ -1135,13 +1148,15 @@ apply_dir:
     jmp show_chord
 @r: rts
 
-; A = recorded state byte: low nibble dir, bits 4-5 = A/B
+; A = recorded state byte: low nibble dir, bit 5 = recorded while A was
+; held (so the loop plays its crossfades and slow fade-outs too)
 apply_val:
     pha
-    and #$30
-    asl a
-    asl a
-    sta cur_mods
+    and #$20
+    sta fade_now
+    lda glide_on            ; or A held live over the loop
+    ora fade_now
+    sta fade_now
     pla
     and #$0F
     jmp apply_dir
@@ -1213,10 +1228,11 @@ rec_live:
     sta ev_tl,x
     lda rec_t+1
     sta ev_th,x
-    lda cur_mods
-    lsr a
-    lsr a
-    ora dir
+    lda glide_on            ; remember hold-A changes
+    ora a_rel
+    beq :+
+    lda #$20
+:   ora dir
     sta ev_v,x
     inc ev_n
 @r:

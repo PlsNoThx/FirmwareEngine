@@ -27,7 +27,28 @@ locked to the tempo (1/2, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32; 4 by default,
 so at 112 BPM 4 beats is 2.1 s and 32 beats is 17 s), **layer** (pad = the chord's middle note, drone = the key's root,
 octave = the chord root an octave up), **drum** (14 styles, below),
 **tempo** (75–225 BPM) and **key** (C major, C minor, D♭ major, ... B
-minor). Clearing the loop is a long press on Select.
+minor), **chords** (the d-pad chord group, below). Clearing the loop is a
+long press on Select.
+
+**Chord groups.** CHORDS sets what the 8 d-pad directions play, in the
+current key. In each group the main progression runs clockwise Up, Right,
+Down, Left; the diagonals are the useful extras.
+
+| Group | Up / Right / Down / Left | Diagonals (UR, DR, DL, UL) |
+|---|---|---|
+| SCALE | the key's own chords, as at the top | |
+| POP | I, V, vi, IV | ii, iii, bVII, Imaj7 |
+| FOLK | I, IV, V, vi | ii, Vsus4, iii, Isus4 |
+| ROCK | I5, IV5, V5, bVII5 (power chords) | bIII5, vi, bVI5, I |
+| DOO-WOP | I, vi, IV, V | ii, iii, V7, I7 |
+| BLUES | I7, IV7, V7, bVII7 | #iv dim7, ii7, bIII, I |
+| REGGAETON | i, VI, III, VII | iv, v, V7, i7 |
+| SAD | i, iv, VI, V | III, bVII, ii half-dim, i7 |
+| JAZZ | Imaj7, ii7, V7, vi7 | iii7, IVmaj7, VI7, #iv half-dim |
+| LO-FI | Imaj7, IVmaj7, vi7, iii7 | ii7, V7, bVIImaj7, bIIImaj7 |
+
+Groups are built on the key's root; major/minor in KEY only changes SCALE.
+
 
 The NES has two pulse voices. Under an arp, pulse 1 plays the arp and
 pulse 2 is either its echo or, with B held, the layer. With the arp off
@@ -38,7 +59,8 @@ and we don't yet know if the game can read it or if it hard-resets the
 chip. If it can't be read, the loop moves to a combo (hold B, press Start).
 
 **Looping:** the loop records chord changes (which degree, and A/B), not
-audio, so key, mode, style and sound changes apply to a playing loop. Play
+audio, so key, mode, style and sound changes apply to a playing loop. A loop recorded while holding A keeps its crossfades and its slow fade-out
+when it plays back. Play
 the d-pad over a running loop to jam: your chord takes over, and the loop
 comes back when you let go. Up to 128 chord changes per loop; free length
 (no quantising), ending exactly where you tap.

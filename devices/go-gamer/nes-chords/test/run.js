@@ -153,6 +153,19 @@ groupDemo(3, 11, null);                       // REGGAETON, reggaeton beat
 shot("19_reggaeton");
 menu([[7, -6], [4, -12]]);                    // back to the scale, drums off
 
+// 9: a loop recorded while holding A: playback keeps the crossfades
+menu([[0, -1], [1, -1], [4, 12], [7, 6]]);   // dream, arp off, reggaeton beat, REGGAETON chords
+tap(["SEL"]);
+hold(["A"]); run(1);
+for (const d of ["I", "iii", "V", "vii"]) { tap(DIRS[d], 6); run(BEAT * 4 - 14); }
+tap(["SEL"]);                // stop recording -> plays
+release(["A"]);
+run(BEAT * 16 * 2);          // two times round, still crossfading
+shot("20_fade_loop");
+tap(["SEL"]); run(30);       // stop
+tap(["SEL"], 50); run(10);   // hold: clear
+menu([[4, -12], [7, -6]]);
+
 // WAV (mono 16-bit)
 const n = samples.length;
 const buf = Buffer.alloc(44 + n * 2);
