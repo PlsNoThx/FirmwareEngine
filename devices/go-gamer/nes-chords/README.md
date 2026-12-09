@@ -17,7 +17,7 @@ Each button does one thing.
 | Hold **A** | **Hold + crossfade**, the ambient mode: the chord keeps ringing after you let go of the d-pad. Press a new chord and it crossfades in: pulse 2 fades out of the old chord and back in on the new one, then pulse 1 does the same, so old and new overlap and nothing slides in pitch. Let go of A and it fades away. Works over a playing loop too. (Under an arp the chord just changes and keeps ringing) |
 | Hold **B** | **Drum mode**: the d-pad plays the drums instead of chords, and the screen shows a d-pad map. Left / Right step through the styles, Up plays a fill to the end of the bar, Down drops the kick and snare out (again: back in), and the diagonals are hits: Up-Left kick, Up-Right snare, Down-Left clap, Down-Right open hat. Made for jamming the drums over a running chord loop |
 | **Start** | Open / close the **settings**: d-pad up/down picks a line, left/right changes it |
-| **Select** | **Loop**: press to arm (records from your first chord), press to stop recording and play, press to stop, press to play again. **Hold** to clear |
+| **Select** | **Loop**, acting the moment you press it: press to record (REC shows), play your chords, press to play it back. Then press to stop, press to play again. **Hold** to clear |
 
 The d-pad plays plain triads of the key; A and B no longer change the chord.
 
@@ -57,12 +57,16 @@ off both pulses play the chord.
 and we don't yet know if the game can read it or if it hard-resets the
 chip. If it can't be read, the loop moves to a combo (hold B, press Start).
 
-**Looping:** the loop records chord changes (which degree, and A/B), not
-audio, so key, mode, style and sound changes apply to a playing loop. A loop recorded while holding A keeps its crossfades and its slow fade-out
-when it plays back. Play
-the d-pad over a running loop to jam: your chord takes over, and the loop
-comes back when you let go. Up to 128 chord changes per loop; free length
-(no quantising), ending exactly where you tap.
+**Looping:** with drums on, recording starts the moment you press Select,
+with the drums restarting on beat 1; with drums off it starts with your
+first chord (so there's no gap at the top). The second press snaps the
+length to the nearest beat (drums on) and the loop carries straight on
+from where the press lands, so nothing stops or jumps. The loop records
+chord changes (which degree, and whether A was held), not audio, so key,
+sound, arp and chord-group changes apply to a playing loop. A loop recorded
+while holding A keeps its crossfades and its slow fade-out when it plays
+back. Play the d-pad over a running loop to jam: your chord takes over,
+and the loop comes back when you let go. Up to 128 chord changes.
 
 The screen shows the chord name, its Roman numeral, and a keyboard with the
 chord tones lit.

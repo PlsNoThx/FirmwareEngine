@@ -170,7 +170,6 @@ dirty:      .res NUM_ROWS
 lit:        .res 12
 cur_mods:   .res 1
 sel_hold:   .res 1
-sel_done:   .res 1
 vage:       .res 2      ; frames since each pulse note started
 lfo:        .res 1
 plo:        .res 1
@@ -511,37 +510,30 @@ handle_input:
     jmp @sel
 :   jsr menu_open
 @sel:
-    ; --- Select: the loop. Press = arm/stop/play, hold = clear
+    ; --- Select: the loop. Acts the moment it goes down: record -> play ->
+    ; stop -> play. Held down, it clears the loop.
     lda pad_new
     and #BTN_SELECT
     beq :+
     lda #0
     sta sel_hold
-    sta sel_done
     lda rec_t               ; the loop ends where Select went down
     sta press_t
     lda rec_t+1
     sta press_t+1
+    jsr loop_tap
+    jmp @sel_menu
 :   lda pad
     and #BTN_SELECT
-    beq @sel_up
-    lda sel_done
-    bne @dpad
+    beq @dpad
+    lda sel_hold
+    cmp #LONG_PRESS
+    beq @dpad               ; already cleared
     inc sel_hold
     lda sel_hold
     cmp #LONG_PRESS
-    bcc @dpad
-    lda #1
-    sta sel_done
-    jsr loop_clear
-    jmp @sel_menu
-@sel_up:
-    lda pad_prev
-    and #BTN_SELECT
-    beq @dpad
-    lda sel_done
     bne @dpad
-    jsr loop_tap
+    jsr loop_clear
 @sel_menu:
     lda menu_on
     beq @dpad
@@ -1296,13 +1288,24 @@ apply_val:
 loop_tap:
     lda loop_st
     cmp #LS_EMPTY
-    bne :+
-    lda #LS_ARMED
+    bne @not_empty
+    lda drum_pat
+    beq @wait
+    jsr rec_begin           ; drums on: recording starts now, on beat 1
+    jmp @first
+@wait:
+    lda #LS_ARMED           ; no drums: the clock starts with your first chord
     sta loop_st
-    jmp loop_show
-:   cmp #LS_ARMED
+@first:
+    jsr loop_show
+    lda dir                 ; a chord already held is the first thing recorded
+    beq :+
+    jsr rec_live
+:   rts
+@not_empty:
+    cmp #LS_ARMED
     bne :+
-    lda #LS_EMPTY
+    lda #LS_EMPTY           ; nothing played yet: cancel
     sta loop_st
     jmp loop_show
 :   cmp #LS_REC
@@ -1318,7 +1321,22 @@ loop_tap:
 @show:
     jmp loop_show
 :   ; stopped -> play from the top
-    jmp loop_start_play
+    lda #0
+    sta loop_pos
+    sta loop_pos+1
+    jsr drum_sync
+    jmp loop_play_at
+
+; start recording now
+rec_begin:
+    lda #LS_REC
+    sta loop_st
+    jsr drum_sync
+    lda #0
+    sta rec_t
+    sta rec_t+1
+    sta ev_n
+    rts
 
 loop_clear:
     lda #LS_EMPTY
@@ -1338,13 +1356,7 @@ rec_live:
     bne @rec
     lda dir
     beq @r
-    lda #LS_REC
-    sta loop_st
-    jsr drum_sync
-    lda #0
-    sta rec_t
-    sta rec_t+1
-    sta ev_n
+    jsr rec_begin
     jsr loop_show
 @rec:
     lda loop_st
@@ -1400,20 +1412,75 @@ loop_finish:
     bne :-
     sta cell_len
     ora cell_len+1
-    bne loop_start_play
+    bne :+
     lda #1
     sta cell_len
-loop_start_play:
+:   lda press_t             ; play on from wherever the press lands in the
+    sta loop_pos            ; (snapped) loop, so nothing stops or jumps
+    lda press_t+1
+    sta loop_pos+1
+@mod:
+    lda loop_pos
+    cmp loop_len
+    lda loop_pos+1
+    sbc loop_len+1
+    bcc loop_play_at
+    lda loop_pos
+    sec
+    sbc loop_len
+    sta loop_pos
+    lda loop_pos+1
+    sbc loop_len+1
+    sta loop_pos+1
+    jmp @mod
+
+; play the loop from loop_pos: find the next event, the chord in force and
+; the progress bar cell
+loop_play_at:
     lda #LS_PLAY
     sta loop_st
-    jsr drum_sync
-    lda #0
-    sta loop_pos
-    sta loop_pos+1
-    sta ev_i
-    sta cell
+    ldx #0
+    stx loop_val
+@ev:
+    cpx ev_n
+    bcs @evd
+    lda ev_tl,x
+    cmp loop_pos
+    lda ev_th,x
+    sbc loop_pos+1
+    bcs @evd                ; event at or after loop_pos: next to play
+    lda ev_v,x
     sta loop_val
-    lda cell_len
+    inx
+    bne @ev
+@evd:
+    stx ev_i
+    lda loop_pos            ; cell = loop_pos / cell_len
+    sta tmp
+    lda loop_pos+1
+    sta tmp2
+    lda #0
+    sta cell
+@c:
+    lda tmp
+    cmp cell_len
+    lda tmp2
+    sbc cell_len+1
+    bcc @cd
+    lda tmp
+    sec
+    sbc cell_len
+    sta tmp
+    lda tmp2
+    sbc cell_len+1
+    sta tmp2
+    lda cell
+    cmp #15
+    bcs @cd
+    inc cell
+    jmp @c
+@cd:
+    lda cell_len            ; (the current cell restarts: close enough)
     sta cell_cnt
     lda cell_len+1
     sta cell_cnt+1
@@ -2667,14 +2734,16 @@ drum_sync:
     sta drum_cnt
     rts
 
-; with drums on, snap the loop length to a whole number of 16th steps
+; with drums on, snap the loop length to a whole number of beats
 quantise_loop:
     lda drum_pat
     bne :+
     rts
 :   ldx tempo
     lda tempo_frames,x
-    sta tmp                 ; f = frames per step
+    asl a
+    asl a
+    sta tmp                 ; f = frames per beat
     lsr a
     sta tmp2                ; f / 2
     lda loop_len
@@ -3457,9 +3526,9 @@ s_ready: .byte "PRESS THE D-PAD", 0
 s_up8:   .byte " 8VA", 0
 s_empty: .byte 0
 
-l_empty: .byte "SELECT TO LOOP", 0
-l_armed: .byte "PLAY A CHORD TO RECORD", 0
-l_rec:   .byte "RECORDING - SELECT", 0
+l_empty: .byte "SELECT: RECORD A LOOP", 0
+l_armed: .byte "REC  (STARTS ON A CHORD)", 0
+l_rec:   .byte "REC  - SELECT TO PLAY", 0
 l_play:  .byte "LOOP", 0
 l_stop:  .byte "STOPPED", 0
 ls_lo: .lobytes l_empty, l_armed, l_rec, l_play, l_stop
