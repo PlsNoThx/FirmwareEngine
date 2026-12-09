@@ -14,7 +14,7 @@ Each button does one thing.
 | Button | Does |
 |---|---|
 | D-pad, 8 ways | Chord on that scale degree: Up **I**, Up-Right **ii**, Right **iii**, Down-Right **IV**, Down **V**, Down-Left **vi**, Left **vii°**, Up-Left **I** an octave up |
-| Hold **A** | **Hold + fade**, the ambient mode: the chord keeps ringing after you let go of the d-pad, and each new chord fades down, glides and swells back up out of the last one (pulse 2 a beat behind pulse 1, so they blend). Let go of A and it fades away. Works over a playing loop too |
+| Hold **A** | **Hold + crossfade**, the ambient mode: the chord keeps ringing after you let go of the d-pad. Press a new chord and it crossfades in: pulse 2 fades out of the old chord and back in on the new one, then pulse 1 does the same, so old and new overlap and nothing slides in pitch. Let go of A and it fades away. Works over a playing loop too. (Under an arp the chord just changes and keeps ringing) |
 | Hold **B** | **Layer**: a held pad under the arp. It keeps ringing while B is held, even after you let go of the d-pad, so B alone holds the last chord's pad |
 | **Start** | Open / close the **settings**: d-pad up/down picks a line, left/right changes it |
 | **Select** | **Loop**: press to arm (records from your first chord), press to stop recording and play, press to stop, press to play again. **Hold** to clear |
@@ -22,7 +22,7 @@ Each button does one thing.
 The d-pad plays plain triads of the key; A and B no longer change the chord.
 
 Settings, in order: **sound** (12 chip sounds, below), **arp** (off, up,
-down, up-down, random, octaves, gate), **fade (A)** time (short, medium,
+down, up-down, random, octaves, gate), **xfade (A)** time (short, medium,
 long; long by default), **layer** (pad = the chord's middle note, drone = the key's root,
 octave = the chord root an octave up), **drum** (off, rock, funk),
 **tempo** (75–225 BPM) and **key** (C major, C minor, D♭ major, ... B

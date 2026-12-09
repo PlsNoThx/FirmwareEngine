@@ -8,9 +8,9 @@
 ;   D-pad (8 ways)   play the chord on that scale degree
 ;                    Up I, Up-Right ii, Right iii, Down-Right IV,
 ;                    Down V, Down-Left vi, Left vii, Up-Left I (octave up)
-;   A (hold)         hold + fade: the chord rings on after you let go of
-;                    the d-pad, and each new chord fades and glides out of
-;                    the last one. Let go of A and it fades away.
+;   A (hold)         hold + crossfade: the chord rings on after you let go
+;                    of the d-pad, and a new chord crossfades in over it,
+;                    each note at its own pitch. Let go of A to fade out.
 ;   B (hold)         layer: a sustained pad under the arp (keeps sounding
 ;                    while B is held, even with the d-pad let go)
 ;   Start            open / close the settings: d-pad up/down picks a line,
@@ -182,14 +182,13 @@ sp_i:       .res 1
 mixv:       .res 2      ; per-pulse fade level 0..15
 xf_st:      .res 2      ; 0 idle, 1 fading out, 2 fading in
 xf_dly:     .res 2
-xf_note:    .res 2      ; note to move to at the bottom of the fade ($FF none)
+xf_note:    .res 2      ; note each pulse takes at the bottom of its fade
+xf_bass:    .res 1
 rel_slow:   .res 1      ; letting go of A: long release
 glide_on:   .res 1      ; A held
 glide_spd:  .res 1      ; 0 short 1 medium 2 long
 layer_on:   .res 1      ; B held
 layer:      .res 1      ; 0 pad 1 drone 2 octave
-gcl:        .res 3      ; gliding period per voice (pulse 1, pulse 2, triangle)
-gch:        .res 3
 loop_st:    .res 1
 rec_t:      .res 2
 press_t:    .res 2
@@ -642,9 +641,10 @@ on_dir:
 :   lda dir
     jmp apply_dir
 
-; A held, new chord: each pulse fades down, moves (gliding) to its new
-; note and fades back up, pulse 2 a little after pulse 1, so the chords
-; blend into each other. The bass glides across.
+; A held, new chord: a crossfade. Pulse 2 fades out from the old chord,
+; takes its note in the new one while silent and fades in; once it is half
+; up, pulse 1 does the same (the bass changes with it). The old and new
+; notes overlap and nothing ever slides in pitch. Arps just change chord.
 fade_to:                    ; A = 1..8
     sec
     sbc #1
@@ -653,28 +653,23 @@ fade_to:                    ; A = 1..8
     lda #0
     sta rel_slow
     lda style
-    bne @arp
-    lda bv1
+    beq :+
+    jsr chord_retune        ; arp: keeps running on the new chord
+    jmp show_chord
+:   lda bv1
     sta xf_note
     lda bv2
     sta xf_note+1
-    jmp @go
-@arp:
-    lda #$FF                ; arps pick up the new chord themselves
-    sta xf_note
-    sta xf_note+1
-    jsr chord_retune
-@go:
+    lda bassm
+    sta xf_bass
     lda #1
     sta xf_st
     sta xf_st+1
     lda #0
-    sta xf_dly
+    sta xf_dly+1
     ldx glide_spd
     lda xf_delay_t,x
-    sta xf_dly+1
-    lda bassm
-    jsr tri_on
+    sta xf_dly
     jmp show_chord
 
 ; A let go: with nothing on the d-pad, the held chord fades away
@@ -714,15 +709,17 @@ xf_tick:
     cmp #1
     bne @in
     lda mixv,x              ; fading out
-    cmp #4
-    bcc @swap
+    beq @swap
     dec mixv,x
     jmp @n
-@swap:
+@swap:                      ; silent: take the new note
     lda xf_note,x
-    cmp #$FF
-    beq :+
     sta vnote,x
+    cpx #0
+    bne :+
+    lda xf_bass
+    jsr tri_on
+    ldx #0
 :   lda #2
     sta xf_st,x
     jmp @n
@@ -1990,7 +1987,6 @@ audio_out:
     sta plo
     lda per_hi,y
     sta phi
-    jsr glide_per
     ; --- vibrato, after the note has sounded for a moment
     lda fx
     and #FX_VIB
@@ -2165,8 +2161,6 @@ audio_out:
     sta plo
     lda per_hi,y
     sta phi
-    ldx #2
-    jsr glide_per
     lda plo
     sta $400A
     lda phi
@@ -2179,56 +2173,6 @@ audio_out:
 @trioff:
     lda #$80
     sta $4008
-    rts
-
-; Glide: while A is held, voice X's period moves part of the way from
-; where it was toward plo/phi each frame. Otherwise it jumps. Keeps X.
-glide_per:
-    lda glide_on
-    beq @snap
-    lda gch,x
-    ora gcl,x
-    beq @snap               ; nothing to glide from yet
-    lda plo                 ; tmp2:dd = target - current
-    sec
-    sbc gcl,x
-    sta dd
-    lda phi
-    sbc gch,x
-    sta tmp2
-    ora dd
-    beq @snap
-    ldy glide_spd
-    lda glide_k,y
-    tay
-@sh:
-    lda tmp2                ; signed shift right
-    cmp #$80
-    ror tmp2
-    ror dd
-    dey
-    bne @sh
-    lda tmp2
-    ora dd
-    bne @add
-    lda #1                  ; closer than one step: creep the last bit
-    sta dd
-@add:
-    lda gcl,x
-    clc
-    adc dd
-    sta gcl,x
-    sta plo
-    lda gch,x
-    adc tmp2
-    sta gch,x
-    sta phi
-    rts
-@snap:
-    lda plo
-    sta gcl,x
-    lda phi
-    sta gch,x
     rts
 
 ; dd = (phi:plo) >> Y. Keeps X.
@@ -3138,7 +3082,7 @@ s_empty_loop: .byte "EMPTY", 0
 s_clear:    .byte "< CLEAR >", 0
 mlabel_o: .byte "SOUND", 0
 mlabel_a: .byte "ARP", 0
-mlabel_g: .byte "FADE (A)", 0
+mlabel_g: .byte "XFADE (A)", 0
 mlabel_l: .byte "LAYER (B)", 0
 mlabel_b: .byte "DRUM", 0
 mlabel_t: .byte "TEMPO", 0
@@ -3151,9 +3095,8 @@ g_med:   .byte "MEDIUM", 0
 g_long:  .byte "LONG", 0
 glide_lo: .lobytes g_short, g_med, g_long
 glide_hi: .hibytes g_short, g_med, g_long
-glide_k:  .byte 2, 3, 4                       ; period moves 1/2^k of the way per frame
 xf_mask_t: .byte 0, 1, 3                      ; fade steps every 1 / 2 / 4 frames
-xf_delay_t: .byte 6, 12, 24                   ; pulse 2 starts its fade this much later
+xf_delay_t: .byte 23, 46, 92                  ; pulse 1 starts once pulse 2 is half back up
 y_pad:   .byte "PAD", 0
 y_drone: .byte "DRONE", 0
 y_oct:   .byte "OCTAVE", 0
