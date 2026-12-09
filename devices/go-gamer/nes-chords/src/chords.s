@@ -137,7 +137,6 @@ trilasthi:  .res 1
 echo:       .res 1
 stepcnt:    .res 1
 stepi:      .res 1
-strum_t:    .res 1
 spellflat:  .res 1
 dirty:      .res NUM_ROWS
 lit:        .res 12
@@ -1176,7 +1175,6 @@ chord_on:
     sta stepcnt
     lda #0
     sta stepi
-    sta strum_t
     sta echo
     lda style
     bne @not_block
@@ -1249,7 +1247,7 @@ tri_off:
     sta trion
     rts
 
-; per-frame sequencing (strum, arpeggio, oom-pah) and envelopes
+; per-frame arpeggiator steps and envelopes
 audio_tick:
     lda gate
     bne :+
