@@ -61,7 +61,9 @@ FX_BLIP     = 8
 FX_ZAP      = 16
 FX_TREM     = 32
 FX_SWELL    = 64
-NUM_TEMPOS  = 8
+TF          = 12          ; clock ticks per 16th note (48 a beat)
+TEMPO_MIN   = 40
+TEMPO_MAX   = 240
 NUM_DRUMS   = 15
 
 ; row ids (each has a 32-byte buffer and is copied to the screen in vblank)
@@ -120,6 +122,12 @@ tmp:        .res 1
 tmp2:       .res 1
 tmp3:       .res 1
 tmp4:       .res 1
+tacc:       .res 1      ; clock: fraction of a tick
+tinc:       .res 2      ; ticks per frame, 8.8 (BPM / 75)
+nticks:     .res 1
+rep_cnt:    .res 1      ; settings: left/right held
+numv:       .res 1
+numh:       .res 1
 pad:        .res 1
 pad_prev:   .res 1
 pad_new:    .res 1
@@ -196,7 +204,7 @@ b_frames:   .res 1
 b_used:     .res 1      ; the d-pad did something in drum mode
 drum_last:  .res 1      ; style to come back to when B turns the drums on
 drum_spd:   .res 1      ; 0 half, 1 same as the chords, 2 double
-beat_pos:   .res 1      ; frames into the bar at the chord tempo
+beat_pos:   .res 1      ; clock ticks into the bar (192 a bar)
 dsub:       .res 1
 fill_on:    .res 1
 drop_on:    .res 1
@@ -322,8 +330,9 @@ reset:
     sta mixv+1
     lda #ST_UP
     sta style
-    lda #3
+    lda #112
     sta tempo
+    jsr set_tinc
     lda #1
     sta drum_spd            ; drums at the chords' speed
     lda #60
@@ -378,11 +387,57 @@ main:
     jsr wait_nmi
     jsr read_pad
     jsr handle_input
+    lda tacc                ; the music clock: BPM / 75 ticks a frame,
+    clc                     ; 12 ticks a 16th note
+    adc tinc
+    sta tacc
+    lda #0
+    adc tinc+1
+    sta nticks
+@tick:
+    lda nticks
+    beq @frame
     jsr loop_tick
     jsr drum_tick
-    jsr audio_tick
+    jsr arp_tick
+    jsr xf_tick
+    dec nticks
+    jmp @tick
+@frame:
+    jsr drum_frame
+    jsr env
     jsr audio_out
     jmp main
+
+; tinc = tempo * 256 / 75 = tempo * 3 + tempo * 106 / 256
+set_tinc:
+    lda tempo
+    sta tmp
+    lda #106
+    sta tmp2
+    lda #0
+    ldx #8
+:   lsr tmp2
+    bcc :+
+    clc
+    adc tmp
+:   ror a
+    ror tmp3
+    dex
+    bne :--
+    sta tinc
+    lda #0
+    sta tinc+1
+    ldx #3
+:   lda tinc
+    clc
+    adc tempo
+    sta tinc
+    bcc :+
+    inc tinc+1
+:   dex
+    bne :--
+    rts
 
 ; ---------------------------------------------------------------- nmi
 nmi:
@@ -585,8 +640,29 @@ handle_input:
     cmp dir
     beq @dir_done
     sta dir
+    lda #0
+    sta rep_cnt
     jsr on_dir
 @dir_done:
+    lda menu_on             ; settings: hold left / right to keep changing
+    beq @norep              ; (tempo: every frame, the rest every 6)
+    lda dir
+    cmp #3
+    beq :+
+    cmp #7
+    bne @norep
+:   inc rep_cnt
+    lda rep_cnt
+    cmp #20
+    bcc @norep
+    ldx #19
+    lda menu_sel
+    cmp #5
+    beq :+
+    ldx #14
+:   stx rep_cnt
+    jsr menu_nav
+@norep:
     ; --- A = glide, B = layer, while held
     lda menu_on
     bne @r
@@ -772,8 +848,7 @@ drum_phase:
 
 ; A = frames per drum step at the drum speed (half: 2 x, double: / 2)
 dstep_len:
-    ldx tempo
-    lda tempo_frames,x
+    lda #TF
     ldx drum_spd
     bne :+
     asl a
@@ -974,14 +1049,10 @@ a_release:
 
 ; per frame: run the fades
 ; A crossfade is XF_STEPS steps long, spread over the XFADE (A) number
-; of beats at the current tempo: xf_inc (8.8 steps per frame, from
-; tools/gen.py) is added up each frame and the whole steps are run.
+; of beats: xf_inc (8.8 steps per clock tick, from tools/gen.py) is added
+; up each tick and the whole steps are run, so it follows the tempo.
 xf_tick:
-    ldx tempo
-    lda mul11,x
-    clc
-    adc glide_spd
-    tax
+    ldx glide_spd
     lda xf_cnt              ; (fraction)
     clc
     adc xf_inc_lo,x
@@ -1241,13 +1312,15 @@ menu_change:
     sbc #1
     cmp #4
     bne @not_tempo
-    lda tempo
+    lda tempo               ; 40..240 BPM in 1s
     clc
     adc tmp4
-    bmi :+
-    cmp #NUM_TEMPOS
+    cmp #TEMPO_MIN
+    bcc :+
+    cmp #TEMPO_MAX+1
     bcs :+
     sta tempo
+    jmp set_tinc
 :   rts
 @not_tempo:
     cmp #5
@@ -1366,7 +1439,8 @@ menu_value:
     rts
 :   cmp #5
     bne :+
-    SBT bpm_lo, bpm_hi, tempo
+    lda tempo
+    jsr sb_num
     SBS s_bpm
     rts
 :   cmp #6
@@ -1443,8 +1517,7 @@ loop_tap:
     ; away). The drums carry on untouched.
     lda #1
     sta rec_drums
-    ldx tempo
-    lda tempo_frames,x
+    lda #TF
     sta tmp                 ; f
     asl a
     asl a
@@ -1513,8 +1586,7 @@ loop_tap:
     jsr drum_sync
     lda rec_drums
     beq @top
-    ldx tempo               ; bar clock back to where the loop began
-    lda tempo_frames,x
+    lda #TF               ; bar clock back to where the loop began
     sta tmp
     lda #0
     ldy rec_step
@@ -1592,8 +1664,7 @@ rec_live:
 
 ; ptr2 = rec_t rounded to the nearest 16th note at the current tempo
 snap16:
-    ldx tempo
-    lda tempo_frames,x
+    lda #TF
     sta tmp
     lsr a
     sta tmp3                ; half a 16th
@@ -1672,7 +1743,7 @@ loop_finish:
     cmp loop_len
     lda loop_pos+1
     sbc loop_len+1
-    bcc loop_play_at
+    bcc @play
     lda loop_pos
     sec
     sbc loop_len
@@ -1681,6 +1752,18 @@ loop_finish:
     sbc loop_len+1
     sta loop_pos+1
     jmp @mod
+@play:
+    jsr loop_play_at
+    lda dir                 ; pressed just after the loop's end, with nothing
+    bne @r                  ; sounding: bring in the chord it is on now
+    lda gate
+    bne @r
+    lda loop_val
+    and #$0F
+    beq @r
+    lda loop_val
+    jmp apply_val
+@r: rts
 
 ; play the loop from loop_pos: find the next event, the chord in force and
 ; the progress bar cell
@@ -2320,19 +2403,18 @@ tri_off:
     sta trion
     rts
 
-; per-frame arpeggiator steps and envelopes
-audio_tick:
+; per clock tick: arpeggiator steps (env runs the envelopes each frame)
+arp_tick:
     lda gate
     bne :+
-    jmp env
+    rts
 :   lda style
     bne :+
-    jmp env                 ; plain chord: nothing to sequence
+    rts                 ; plain chord: nothing to sequence
 :   dec stepcnt
     beq :+
-    jmp env
-:   ldx tempo               ; next step in one 16th...
-    lda tempo_frames,x
+    rts
+:   lda #TF               ; next step in one 16th...
     sta stepcnt
     lda drum_pat            ; ...or on the drum grid when drums run
     beq :+
@@ -2430,7 +2512,7 @@ audio_tick:
     bcc :+
     lda #0
     sta stepi
-:   jmp env
+:   rts
 
 ; A = steps in one cycle of the current arp (n = notes in the chord)
 arp_period:
@@ -2545,7 +2627,6 @@ tone:
 
 env:
     inc lfo
-    jsr xf_tick
     lda rel_slow            ; slow release over: bass off
     beq :+
     lda gate
@@ -2869,8 +2950,7 @@ pshift:
 ; 16 steps of 16th notes at the current tempo
 drum_tick:
     inc beat_pos            ; bar clock at the chord tempo (16 x 16ths)
-    ldx tempo
-    lda tempo_frames,x
+    lda #TF
     asl a
     asl a
     asl a
@@ -2883,17 +2963,16 @@ drum_tick:
     sta beat_pos
 :   lda drum_pat
     bne :+
-    jmp @noise
+    rts
 :   dec drum_cnt
     beq :+
-    jmp @noise
+    rts
 :   jsr dstep_len           ; next step: swung patterns lengthen the on-beat
     sta drum_cnt            ; 16ths and shorten the off-beat ones
     ldx drum_spd
     cpx #2
     bne :+
-    ldx tempo               ; double: odd tempos alternate floor / ceil
-    lda tempo_frames,x
+    lda #TF               ; double: odd tempos alternate floor / ceil
     lsr a
     bcc @nosw               ; (no swing at double speed)
     lda drum_step
@@ -2958,9 +3037,11 @@ drum_tick:
     lda drum_step
     and #15
     sta drum_step
-    bne @noise
+    bne :+
     sta fill_on             ; a new bar: the fill is over
-@noise:
+:   rts
+; per frame: the noise channel's hits and decay
+drum_frame:
     lda clap_n              ; clap: a few quick re-hits
     beq @dec
     dec clap_cnt
@@ -3027,8 +3108,7 @@ drum_sync:
 
 ; snap the loop length to whole bars (over drums) or beats (no drums)
 quantise_loop:
-    ldx tempo
-    lda tempo_frames,x
+    lda #TF
     asl a
     asl a                   ; a beat
     ldy rec_drums
@@ -3110,6 +3190,40 @@ sb_char:
     rts
 
 ; ptr -> zero-terminated string
+; A = 0..255 in decimal, no leading zeros
+sb_num:
+    ldx #0
+@h: cmp #100
+    bcc @hd
+    sbc #100
+    inx
+    jmp @h
+@hd:
+    sta numv
+    stx numh
+    txa
+    beq :+
+    ora #'0'
+    jsr sb_char
+:   lda numv
+    ldx #0
+@t: cmp #10
+    bcc @td
+    sbc #10
+    inx
+    jmp @t
+@td:
+    sta numv
+    txa
+    ora numh
+    beq :+
+    txa
+    ora #'0'
+    jsr sb_char
+:   lda numv
+    ora #'0'
+    jmp sb_char
+
 sb_str:
     ldy #0
 @l:
@@ -3255,7 +3369,8 @@ refresh_status:
     ldy #2
     jsr row_put
     jsr sb_reset
-    SBT bpm_lo, bpm_hi, tempo
+    lda tempo
+    jsr sb_num
     SBS s_bpm
     ldx #ROW_SOUND
     ldy #17
@@ -3613,7 +3728,6 @@ vibmag:  .byte 0, 1, 2, 1, 0, 1, 2, 1         ; vibrato shape (second half goes 
 tremdip: .byte 0, 1, 3, 5, 6, 5, 3, 1         ; wobble: volume dip
 pwmduty: .byte $00, $40, $80, $40             ; sweep: 12.5 -> 25 -> 50 -> 25 %
 
-tempo_frames: .byte 12, 10, 9, 8, 7, 6, 5, 4
 
 ; drum patterns: 16 steps each. K kick, S snare (sample + noise crack),
 ; H closed hat, h soft hat, O open hat, G ghost snare / rim, C clap
@@ -3798,7 +3912,6 @@ glide_hi: .hibytes xb0, xb1, xb2, xb3, xb4, xb5, xb6, xb7, xb8, xb9, xb10
 ; fade position 0..15 -> gain /16 on a quarter sine, so a voice fading out
 ; and one fading in add up to a steady loudness (no dip in the middle)
 eqpow:    .byte 0, 2, 3, 5, 7, 8, 9, 11, 12, 13, 14, 15, 15, 16, 16, 16
-mul11:    .byte 0, 11, 22, 33, 44, 55, 66, 77
 y_pad:   .byte "PAD", 0
 y_drone: .byte "DRONE", 0
 y_oct:   .byte "OCTAVE", 0
@@ -3877,16 +3990,6 @@ pa_drm:   .byte "DREAM", 0
 patch_lo: .lobytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm
 patch_hi: .hibytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm
 
-b0: .byte "75", 0
-b1: .byte "90", 0
-b2: .byte "100", 0
-b3: .byte "112", 0
-b4: .byte "129", 0
-b5: .byte "150", 0
-b6: .byte "180", 0
-b7: .byte "225", 0
-bpm_lo: .lobytes b0, b1, b2, b3, b4, b5, b6, b7
-bpm_hi: .hibytes b0, b1, b2, b3, b4, b5, b6, b7
 
 ; chord-name suffixes, index quality*4 + sevcode
 c_m:     .byte "m", 0

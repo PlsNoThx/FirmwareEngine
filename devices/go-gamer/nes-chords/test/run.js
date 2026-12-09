@@ -188,7 +188,14 @@ shot("24_after_drums");
 // 11: drum speed from the settings menu too
 menu([[4, 1], [3, 8]], "25_menu_speed");     // double, trap
 run(BEAT * 16);
-menu([[4, -1], [3, -9]]);    // same speed, off
+menu([[4, -1], [3, -8]]);    // same speed, rock
+run(BEAT * 8);
+// 12: any tempo, 40-240 BPM in 1s: the loop, arp and drums all follow
+menu([[5, -32]], "26_tempo_80");             // 80 BPM
+run(60 * 8);
+menu([[5, 80]], "27_tempo_160");             // 160 BPM
+run(60 * 6);
+menu([[5, -48], [3, -1]]);   // back to 112, drums off
 tap(["SEL"]); run(20); tap(["SEL"], 50);
 
 // WAV (mono 16-bit)

@@ -29,7 +29,7 @@ so at 112 BPM 4 beats is 2.1 s and 32 beats is 17 s), **drum** (14 styles, below
 **drum speed** (half, same, double: the drums run at half or twice the
 chords' speed, still locked to the same bars, so a loop recorded at one
 drum speed keeps time at another),
-**tempo** (75–225 BPM, the master: chords, arp, loop and crossfade all follow it) and **key** (C major, C minor, D♭ major, ... B
+**tempo** (40–240 BPM in steps of 1; hold left/right to sweep. It is the master: chords, arp, drums, a recorded loop and the crossfade all follow it, even mid-loop) and **key** (C major, C minor, D♭ major, ... B
 minor), **chords** (the d-pad chord group, below). Clearing the loop is a
 long press on Select.
 
