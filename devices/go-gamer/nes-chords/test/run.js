@@ -52,23 +52,37 @@ shot("00_boot");
 holdShot("V", ["B"], "01_G7");
 holdShot("vii", ["B"], "02_Bm7b5");
 holdShot("iii", ["A"], "03_E_flip");
-holdShot("I", ["A", "B"], "04_Csus4");
 
 samples.length = 0;
 const BEAT = 30;
-function startCombo(btns) { hold(["START"]); run(2); for (const b of btns) tap([b]); release(["START"]); run(4); }
-// 1: plain chords
-for (const d of ["I", "V", "vi", "IV"]) chord(d, BEAT * 2);
-// 2: drums on (rock), pluck-ish "pulse" sound, then every arp mode for two chords
-startCombo(["D", "B"]);
-const prog = [["vi", []], ["IV", ["B"]]];
-for (let st = 1; st <= 10; st++) {
-  startCombo(["A"]);
-  if (st === 3) shot("05b_drums");
-  for (const [d, m] of prog) chord(d, BEAT * 3, m);
+// settings menu: hold Start, d-pad up/down picks a line, left/right changes it
+let sel = 0;
+const ITEMS = 7;   // arp, beat, tempo, key, scale, sound, clear loop
+function menu(changes, shotName) {
+  hold(["START"]); run(16);
+  for (const [line, steps] of changes) {
+    while (sel !== line) { const down = ((line - sel + ITEMS) % ITEMS) <= ITEMS / 2;
+      tap([down ? "D" : "U"]); sel = (sel + (down ? 1 : ITEMS - 1)) % ITEMS; }
+    for (let i = 0; i < Math.abs(steps); i++) tap([steps > 0 ? "R" : "L"]);
+  }
+  run(8);
+  if (shotName) shot(shotName);
+  release(["START"]); run(6);
 }
-// 3: up-down arp, record a loop over the drums, jam, transpose, stop, clear
-startCombo(["A", "A", "A", "A"]);     // gate -> chord -> up -> down -> up-down
+// 1: default arp (up), no beat
+for (const d of ["I", "V", "vi", "IV"]) chord(d, BEAT * 3);
+// 2: beat on (rock)
+menu([[1, 1]], "04_menu");
+for (const [d, m] of [["I", []], ["V", []], ["vi", ["B"]], ["IV", ["B"]]]) chord(d, BEAT * 3, m);
+// 3: every other arp, two chords each
+for (let st = 0; st < 6; st++) {
+  menu([[0, 1]]);
+  for (const [d, m] of [["vi", []], ["IV", ["B"]]]) chord(d, BEAT * 3, m);
+}
+// now on OFF (plain chord); go to up-down, pluck sound
+menu([[0, 3], [5, 2]]);
+shot("05b_drums");
+// 4: loop over the beat
 tap(["START"]);              // arm
 shot("06_armed");
 for (const d of ["vi", "IV", "I", "V"]) chord(d, BEAT * 2 - 7);
@@ -78,14 +92,13 @@ shot("07_loop_play");
 run(BEAT * 4);
 hold(["B"]); run(1); hold(DIRS["iii"]); run(BEAT * 2); release(DIRS["iii"]); release(["B"]);
 run(BEAT * 6);
-startCombo(["R"]);           // key of G
+menu([[3, 7]]);              // key of G, loop keeps playing
 run(BEAT * 8);
 shot("08_loop_transposed");
 tap(["START"]);              // stop
-startCombo(["D", "D", "D", "D"]);   // drums back to off
 run(30);
 shot("09_loop_stopped");
-hold(["START"]); run(60); release(["START"]); run(4);   // hold = clear
+menu([[6, 1], [1, -1]]);     // clear loop, beat off
 shot("10_loop_cleared");
 
 // WAV (mono 16-bit)

@@ -9,23 +9,21 @@ onto the Go Gamer's own flash chip later (see `../README.md`, Path A).
 Open `chords.nes` in [Mesen](https://www.mesen.ca/) (or any NES emulator,
 including phone apps with a Bluetooth controller).
 
-Only the buttons the Go Gamer really has are used: d-pad, A, B and Start.
+It uses only the buttons the Go Gamer really has (d-pad, A, B, Start), and
+each one does one thing.
 
 | Button | Does |
 |---|---|
 | D-pad, 8 ways | Chord on that scale degree: Up **I**, Up-Right **ii**, Right **iii**, Down-Right **IV**, Down **V**, Down-Left **vi**, Left **vii°**, Up-Left **I** an octave up |
-| Hold **A** | Flip major ↔ minor (borrowed chords) |
+| Hold **A** | Flip major ↔ minor |
 | Hold **B** | Add the 7th |
-| Hold **A+B** | sus4 |
-| Tap **Start** | **Loop**: first tap arms it, recording starts on your first chord, tap again to play it back, tap to stop, tap to play again |
-| Hold **Start** (¾ s) | Clear the loop |
-| Start + Left/Right | Key down/up a fifth (transposes a playing loop too) |
-| Start + Up | Octave (2–5, wraps round) |
-| Start + Down | Drum pattern: off, rock, disco, half-time, funk |
-| Start + A / Start + B | Play style (see below) / sound (square, pulse, thin, pluck, bell) |
-| Start + Up-Right / Down-Right | Tempo up/down (75–225 BPM) |
-| Start + Up-Left / Down-Left | Mode: major, minor, dorian, mixolydian, harmonic minor |
-| Select (emulator only) | Same as a Start tap. It stands in for the Go Gamer's Reset button, in case that can be read |
+| Tap **Start** | **Loop**: arm, record from your first chord, tap to play back, tap to stop, tap to play again |
+| Hold **Start** | **Settings** fill the screen: d-pad up/down picks a line, left/right changes it. Let go of Start to play |
+| Select (emulator only) | Same as a Start tap (stands in for the Go Gamer's Reset button) |
+
+Settings: **arp** (off, up, down, up-down, random, octaves, gate), **beat**
+(off, rock, funk), **tempo** (75–225 BPM), **key** (C to B), **scale**
+(major, minor), **sound** (soft, bright, pluck) and **clear loop**.
 
 **Looping:** the loop records chord changes (which degree, and A/B), not
 audio, so key, mode, style and sound changes apply to a playing loop. Play
@@ -36,24 +34,19 @@ comes back when you let go. Up to 128 chord changes per loop; free length
 The screen shows the chord name, its Roman numeral, and a keyboard with the
 chord tones lit.
 
-## Play styles
+## Arps
 
-One plain mode and ten arpeggiators (Start + A steps through them). The
-triangle always holds the root in the bass. Arps run in 16th notes at the
-tempo, and lock to the drum grid when drums are on.
+Arps run in 16th notes at the tempo and lock to the beat when it's on. The
+triangle always holds the root in the bass.
 
-| Style | What it plays |
+| Arp | What it plays |
 |---|---|
-| CHORD | The chord held: 3rd + 5th/7th on the pulses, voice-led |
-| ARP UP | Root, 3rd, 5th, (7th), octave, repeat |
-| ARP DOWN | The same, falling |
+| OFF | The plain chord: 3rd + 5th/7th on the pulses, voice-led |
+| UP | Root, 3rd, 5th, (7th), octave, repeat |
+| DOWN | The same, falling |
 | UP-DOWN | Up then down, without repeating the top and bottom notes |
-| UP 2 OCT | Up through two octaves |
 | RANDOM | A random chord tone each step, never the same twice in a row |
-| ALBERTI | Root, 5th, 3rd, 5th (classic piano left hand) |
-| PEDAL | Alternates the root with each chord tone going up |
 | OCTAVES | Each chord tone, then the same note an octave higher |
-| MIRROR | Both pulses arpeggiate at once, one climbing, one falling |
 | GATE | The full chord chopped in a 16-step trance-gate rhythm |
 
 In the single-line arps the second pulse echoes the first a step late, at
@@ -61,7 +54,7 @@ half volume.
 
 ## Drums
 
-Kick and snare are real samples on the NES sample (DPCM) channel, made by
+Two beats, rock and funk. Kick and snare are real samples on the NES sample (DPCM) channel, made by
 `tools/drums.py` (a pitch-dropping sine kick, a tone + noise snare, and a
 combined hit for when both land together). The hi-hats are on the noise
 channel. Patterns are 16 steps of 16th notes at the current tempo.
@@ -69,8 +62,8 @@ channel. Patterns are 16 steps of 16th notes at the current tempo.
 With drums on, the loop locks to them: recording starts the beat on your
 first chord, the loop length snaps to the nearest 16th step when you end
 it, and the pattern restarts on beat 1 every time the loop comes round.
-Drums keep running when the loop stops, and Start + Down back to "off"
-silences them.
+The beat keeps running when the loop stops; set it to off in the settings
+to silence it.
 
 ## Sound
 
