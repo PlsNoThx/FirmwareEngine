@@ -49,16 +49,16 @@ function holdShot(deg, mods, name) {
 
 run(30);
 shot("00_boot");
-holdShot("V", ["B"], "01_G7");
-holdShot("vii", ["B"], "02_Bm7b5");
-holdShot("iii", ["A"], "03_E_flip");
+holdShot("V", [], "01_G");
+holdShot("vii", [], "02_Bdim");
+holdShot("iii", ["B"], "03_Em_layer");
 
 samples.length = 0;
 const BEAT = 30;
 // settings menu: Start opens it, d-pad up/down picks a line, left/right
 // changes it, Start closes it
 let sel = 0;
-const ITEMS = 6;   // sound, arp, drum, tempo, key, clear loop
+const ITEMS = 7;   // sound, arp, glide, layer, drum, tempo, key
 function menu(changes, shotName) {
   tap(["START"]);
   for (const [line, steps] of changes) {
@@ -70,26 +70,33 @@ function menu(changes, shotName) {
   if (shotName) shot(shotName);
   tap(["START"]); run(2);
 }
-// 1: default (soft sound, up arp), no drums
-for (const d of ["I", "V", "vi", "IV"]) chord(d, BEAT * 2);
-// 2: drums on (rock)
-menu([[2, 1]]);
-// 3: tour of the sounds over the up arp
-const SOUNDS = ["BRIGHT", "NASAL", "PLUCK", "ORGAN", "CHORUS", "SWEEP", "VIBRATO",
-  "BLIP", "LASER", "WOBBLE", "DREAM"];
-for (let i = 0; i < SOUNDS.length; i++) {
-  menu([[0, 1]], i === SOUNDS.length - 1 ? "04_menu" : null);
-  for (const [d, m] of [["vi", []], ["IV", ["B"]]]) chord(d, BEAT * 2, m);
+// legato: chords back to back with no gap, `mods` held throughout
+function legato(degs, frames, mods) {
+  hold(mods); run(1);
+  for (const d of degs) { hold(DIRS[d]); run(frames); release(DIRS[d]); }
+  run(2); release(mods); run(3);
 }
-// 4: plain chords (arp off) on dream, vibrato and wobble
-menu([[1, -1], [2, -1]]);
-for (const [d, m] of [["I", ["B"]], ["vi", ["B"]]]) chord(d, BEAT * 3, m);
-menu([[0, -4]]);             // vibrato
-for (const [d, m] of [["IV", []], ["V", ["B"]]]) chord(d, BEAT * 3, m);
-menu([[0, 3]]);              // wobble
-for (const [d, m] of [["ii", ["B"]], ["V", []]]) chord(d, BEAT * 3, m);
-// 5: loop with chorus, up-down arp, funk
-menu([[0, -5], [1, 3], [2, 2]]);
+// 1: default (soft sound, up arp)
+for (const d of ["I", "V", "vi", "IV"]) chord(d, BEAT * 2);
+// 2: hold A = glide, over the arp
+legato(["I", "V", "vi", "IV"], BEAT * 2, ["A"]);
+// 3: hold B = layer (pad) under the arp; it rings on after the d-pad lets go
+hold(["B"]); run(1);
+for (const d of ["I", "V", "vi", "IV"]) chord(d, BEAT * 2);
+run(BEAT * 2); release(["B"]); run(BEAT);
+hold(["B"]); run(1); hold(DIRS.vi); run(37); shot("11_balls"); run(5); shot("12_balls"); release(DIRS.vi); release(["B"]); run(10);
+// 4: arp off, strings, glide: chords slide into each other
+menu([[0, 4], [1, -1]], "04_menu");
+legato(["I", "vi", "IV", "V", "I"], BEAT * 3, ["A"]);
+// 5: drums on, back to the up arp, a quick tour of the other sounds with glide + layer
+menu([[1, 1], [4, 1]]);
+let cur = 4;
+for (const sn of [1, 2, 3, 5, 6, 7, 8, 9, 10, 11]) {
+  menu([[0, sn - cur]]); cur = sn;
+  chord("vi", BEAT * 2, sn % 2 ? ["B"] : ["A"]);
+}
+// 6: loop on chorus, up-down; then jam the layer and glide over it
+menu([[0, 5 - cur], [1, 2], [4, 1]]);
 shot("05b_drums");
 tap(["SEL"]);                // arm
 shot("06_armed");
@@ -97,10 +104,9 @@ for (const d of ["vi", "IV", "I", "V"]) chord(d, BEAT * 2 - 7);
 tap(["SEL"]);                // end recording -> plays
 run(BEAT * 4);
 shot("07_loop_play");
-run(BEAT * 4);
-hold(["B"]); run(1); hold(DIRS["iii"]); run(BEAT * 2); release(DIRS["iii"]); release(["B"]);
-run(BEAT * 6);
-menu([[0, 4], [4, 14]]);     // laser sound, key of G, loop keeps playing
+hold(["B"]); run(BEAT * 8); release(["B"]);
+hold(["A"]); run(BEAT * 8); release(["A"]);
+menu([[6, 14]]);             // key of G, loop keeps playing
 run(BEAT * 8);
 shot("08_loop_transposed");
 tap(["SEL"]);                // stop
@@ -109,7 +115,6 @@ shot("09_loop_stopped");
 tap(["SEL"], 50);            // hold Select: clear
 run(10);
 shot("10_loop_cleared");
-menu([[2, -2]]);             // drums off
 
 // WAV (mono 16-bit)
 const n = samples.length;

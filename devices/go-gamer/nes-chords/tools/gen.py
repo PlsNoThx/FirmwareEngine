@@ -140,6 +140,73 @@ for side in (0, 1):
     for w in (0, 1):
         tiles.append(kb_bottom(side, w))
 
+# sprites: 1 = white, 2 = the sound's colour, 3 = its light shade
+def sprite(art):
+    return tile([[".123".index(c) if c in ".123" else 0 for c in row] for row in art])
+
+
+SPR_BASE = len(tiles)
+tiles.append(sprite([   # big ball
+    "..2222..",
+    ".233222.",
+    "22312222",
+    "22222222",
+    "22222222",
+    "22222222",
+    ".222222.",
+    "..2222..",
+]))
+tiles.append(sprite([   # mid ball
+    "........",
+    "...22...",
+    "..2312..",
+    ".222222.",
+    ".222222.",
+    "..2222..",
+    "...22...",
+    "........",
+]))
+tiles.append(sprite([   # dot
+    "........",
+    "........",
+    "...22...",
+    "..2222..",
+    "..2222..",
+    "...22...",
+    "........",
+    "........",
+]))
+tiles.append(sprite([   # spark
+    "........",
+    "...1....",
+    "...1....",
+    ".11311..",
+    "...1....",
+    "...1....",
+    "........",
+    "........",
+]))
+tiles.append(sprite([   # small spark
+    "........",
+    "........",
+    "...3....",
+    "..313...",
+    "...3....",
+    "........",
+    "........",
+    "........",
+]))
+tiles.append(sprite([   # bass pill
+    "........",
+    "........",
+    ".333333.",
+    "33111133",
+    "33111133",
+    ".333333.",
+    "........",
+    "........",
+]))
+
 assert len(tiles) <= 256, len(tiles)
 chr_data = b"".join(tiles).ljust(0x2000, b"\0")
 (out_dir / "chr.bin").write_bytes(chr_data)
@@ -167,6 +234,7 @@ BIG_BASE = ${BIG_BASE:02X}
 KB_TA    = ${KB_TA:02X}
 KB_TB    = ${KB_TB:02X}
 KB_BOT   = ${KB_BOT:02X}
+SPR_BASE = ${SPR_BASE:02X}
 
 .segment "RODATA"
 bigmap:

@@ -14,15 +14,23 @@ Each button does one thing.
 | Button | Does |
 |---|---|
 | D-pad, 8 ways | Chord on that scale degree: Up **I**, Up-Right **ii**, Right **iii**, Down-Right **IV**, Down **V**, Down-Left **vi**, Left **vii°**, Up-Left **I** an octave up |
-| Hold **A** | Flip major ↔ minor |
-| Hold **B** | Add the 7th |
+| Hold **A** | **Glide**: notes and chords slide into each other (speed in the settings) |
+| Hold **B** | **Layer**: a held pad under the arp. It keeps ringing while B is held, even after you let go of the d-pad, so B alone holds the last chord's pad |
 | **Start** | Open / close the **settings**: d-pad up/down picks a line, left/right changes it |
 | **Select** | **Loop**: press to arm (records from your first chord), press to stop recording and play, press to stop, press to play again. **Hold** to clear |
 
+The d-pad plays plain triads of the key; A and B no longer change the chord.
+
 Settings, in order: **sound** (12 chip sounds, below), **arp** (off, up,
-down, up-down, random, octaves, gate), **drum** (off, rock, funk),
-**tempo** (75–225 BPM), **key** (C major, C minor, D♭ major, ... B minor)
-and **clear loop**.
+down, up-down, random, octaves, gate), **glide** speed (short, medium,
+long), **layer** (pad = the chord's middle note, drone = the key's root,
+octave = the chord root an octave up), **drum** (off, rock, funk),
+**tempo** (75–225 BPM) and **key** (C major, C minor, D♭ major, ... B
+minor). Clearing the loop is a long press on Select.
+
+The NES has two pulse voices. Under an arp, pulse 1 plays the arp and
+pulse 2 is either its echo or, with B held, the layer. With the arp off
+both pulses play the chord, so the layer only sounds under an arp.
 
 **On the real Go Gamer** there is no Select: the nearest button is Reset,
 and we don't yet know if the game can read it or if it hard-resets the
@@ -83,7 +91,7 @@ The 12 sounds shape the two pulses:
 | BRIGHT | 25% pulse, the classic NES lead |
 | NASAL | 12.5% pulse, thin and reedy |
 | PLUCK | 25% pulse, decays to nothing |
-| ORGAN | 50% square, no decay |
+| STRINGS | fades in slowly, with vibrato (on the plain chord and the layer) |
 | CHORUS | both pulses on the arp note, one a few cents flat |
 | SWEEP | pulse width sweeps 12.5 → 25 → 50% (PWM) |
 | VIBRATO | 50% square, vibrato fades in after the attack |
@@ -91,6 +99,13 @@ The 12 sounds shape the two pulses:
 | LASER | pitch dives 2 octaves into each note |
 | WOBBLE | tremolo |
 | DREAM | sweep + vibrato + chorus, slow decay |
+
+## Screen
+
+Balls bounce on the keys the two pulse voices are playing (above the
+keyboard) and a pill marks the bass note under it. They slide when you
+glide. Every new note throws a spark, the background thumps with the
+kick, and each sound has its own colour.
 
 ## Build
 

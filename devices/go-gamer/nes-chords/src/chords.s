@@ -8,11 +8,12 @@
 ;   D-pad (8 ways)   play the chord on that scale degree
 ;                    Up I, Up-Right ii, Right iii, Down-Right IV,
 ;                    Down V, Down-Left vi, Left vii, Up-Left I (octave up)
-;   A (hold)         flip major <-> minor
-;   B (hold)         add the 7th
+;   A (hold)         glide: notes slide into each other
+;   B (hold)         layer: a sustained pad under the arp (keeps sounding
+;                    while B is held, even with the d-pad let go)
 ;   Start            open / close the settings: d-pad up/down picks a line,
-;                    left/right changes it (sound, arp, drum, tempo, key,
-;                    clear loop)
+;                    left/right changes it (sound, arp, glide speed, layer,
+;                    drum, tempo, key)
 ;   Select           loop: press to arm (records from your first chord),
 ;                    press to stop recording and play, press to stop, press
 ;                    to play again. Hold to clear.
@@ -25,6 +26,7 @@ PPUSCROLL = $2005
 PPUADDR   = $2006
 PPUDATA   = $2007
 JOY1      = $4016
+OAM       = $0200       ; sprite page, DMA'd every frame
 
 BTN_A      = $80
 BTN_B      = $40
@@ -42,15 +44,18 @@ ST_UPDOWN   = 3
 ST_RANDOM   = 4
 ST_OCTAVES  = 5
 ST_GATE     = 6
-MENU_ITEMS  = 6
+MENU_ITEMS  = 7
 LONG_PRESS  = 40            ; frames Select must be held to clear the loop
 NUM_PATCHES = 12
+NUM_GLIDES  = 3
+NUM_LAYERS  = 3
 FX_VIB      = 1             ; sound effects, per patch (p_fx)
 FX_PWM      = 2
 FX_UNI      = 4
 FX_BLIP     = 8
 FX_ZAP      = 16
 FX_TREM     = 32
+FX_SWELL    = 64
 NUM_TEMPOS  = 8
 NUM_DRUMS   = 3
 
@@ -165,6 +170,19 @@ plo:        .res 1
 phi:        .res 1
 dd:         .res 1
 fx:         .res 1
+spawn:      .res 2      ; a pulse just started a note: throw a spark
+flash:      .res 1
+bgcol:      .res 1
+accent:     .res 1
+accent2:    .res 1
+bx:         .res 3      ; ball x per voice
+sp_i:       .res 1
+glide_on:   .res 1      ; A held
+glide_spd:  .res 1      ; 0 short 1 medium 2 long
+layer_on:   .res 1      ; B held
+layer:      .res 1      ; 0 pad 1 drone 2 octave
+gcl:        .res 3      ; gliding period per voice (pulse 1, pulse 2, triangle)
+gch:        .res 3
 loop_st:    .res 1
 rec_t:      .res 2
 press_t:    .res 2
@@ -194,6 +212,11 @@ sb:         .res 20
 
 .segment "BSS"
 rowbuf:     .res NUM_ROWS * 32
+NUM_SPARKS = 12
+sp_x:       .res NUM_SPARKS
+sp_y:       .res NUM_SPARKS
+sp_dx:      .res NUM_SPARKS
+sp_life:    .res NUM_SPARKS
 ev_tl:      .res MAX_EVENTS
 ev_th:      .res MAX_EVENTS
 ev_v:       .res MAX_EVENTS
@@ -231,6 +254,10 @@ reset:
     sta $0700,x
     inx
     bne @clr
+    lda #$FF                ; all sprites off screen
+:   sta OAM,x
+    inx
+    bne :-
 @vb2:
     bit PPUSTATUS
     bpl @vb2
@@ -271,6 +298,8 @@ reset:
     sta octave
     lda #$A7
     sta rng
+    lda #1
+    sta glide_spd           ; medium glide
     lda #ST_UP
     sta style
     lda #3
@@ -320,7 +349,7 @@ reset:
     lda #0
     sta PPUSCROLL
     sta PPUSCROLL
-    lda #%00001010
+    lda #%00011110          ; background + sprites
     sta PPUMASK
 
 main:
@@ -331,6 +360,7 @@ main:
     jsr drum_tick
     jsr audio_tick
     jsr audio_out
+    jsr vis_tick
     jmp main
 
 ; ---------------------------------------------------------------- nmi
@@ -340,7 +370,32 @@ nmi:
     pha
     tya
     pha
-    lda #3
+    lda #0                  ; sprites
+    sta $2003
+    lda #>OAM
+    sta $4014
+    lda PPUSTATUS           ; colours: background flash + the sound's colour
+    lda #$3F
+    sta PPUADDR
+    lda #$00
+    sta PPUADDR
+    lda bgcol
+    sta PPUDATA
+    lda #$30
+    sta PPUDATA
+    lda accent
+    sta PPUDATA
+    lda #$3F
+    sta PPUADDR
+    lda #$11
+    sta PPUADDR
+    lda #$30
+    sta PPUDATA
+    lda accent
+    sta PPUDATA
+    lda accent2
+    sta PPUDATA
+    lda #2                  ; rows per vblank (after the sprite DMA)
     sta nmi_budget
     ldx #0
 @lp:
@@ -527,22 +582,25 @@ handle_input:
     sta dir
     jsr on_dir
 @dir_done:
-    ; --- A/B changes while a chord is held re-voice it
-    lda pad
-    and #(BTN_A|BTN_B)
-    cmp mods
-    beq @r
-    sta mods
+    ; --- A = glide, B = layer, while held
     lda menu_on
     bne @r
-    lda dir
+    lda pad
+    and #BTN_A
+    sta glide_on
+    lda pad
+    and #(BTN_A|BTN_B)
+    eor mods
+    and #BTN_B
     beq @r
-    lda mods
-    sta cur_mods
-    jsr rec_live
-    jsr compute_chord
-    jsr chord_retune
-    jsr show_chord
+    lda pad
+    and #(BTN_A|BTN_B)
+    sta mods
+    and #BTN_B
+    sta layer_on
+    beq :+
+    jmp layer_start
+:   jmp layer_stop
 @r:
     rts
 
@@ -551,8 +609,7 @@ on_dir:
     beq @play
     jmp menu_nav            ; settings open: the d-pad drives them
 @play:
-    lda pad
-    and #(BTN_A|BTN_B)
+    lda #0
     sta cur_mods
     jsr rec_live
     lda dir
@@ -649,6 +706,22 @@ menu_change:
     rts
 @not_arp:
     cmp #2
+    bne @not_glide
+    lda glide_spd
+    ldx #NUM_GLIDES
+    jsr wrap_add
+    sta glide_spd
+    rts
+@not_glide:
+    cmp #3
+    bne @not_layer
+    lda layer
+    ldx #NUM_LAYERS
+    jsr wrap_add
+    sta layer
+    rts
+@not_layer:
+    cmp #4
     bne @not_beat
     lda drum_pat
     sta tmp3
@@ -666,7 +739,7 @@ menu_change:
     jmp drum_sync           ; drums just switched on: start on beat 1
 :   rts
 @not_beat:
-    cmp #3
+    cmp #5
     bne @not_tempo
     lda tempo
     clc
@@ -677,8 +750,6 @@ menu_change:
     sta tempo
 :   rts
 @not_tempo:
-    cmp #4
-    bne @not_key
     lda key                 ; C major, C minor, Db major, ... B minor
     asl a
     ora mode
@@ -690,8 +761,6 @@ menu_change:
     rol a
     sta mode
     rts
-@not_key:
-    jmp loop_clear
 
 ; A = value, tmp4 = +1/-1, X = count -> A = (value + step) wrapped into 0..X-1
 wrap_add:
@@ -763,7 +832,7 @@ draw_menu:
     lda mi
     cmp #MENU_ITEMS
     bne @item
-    jmp loop_show
+    rts
 
 ; value text for line `mi` -> string builder
 menu_value:
@@ -777,27 +846,27 @@ menu_value:
     rts
 :   cmp #2
     bne :+
-    SBT drum_lo, drum_hi, drum_pat
+    SBT glide_lo, glide_hi, glide_spd
     rts
 :   cmp #3
+    bne :+
+    SBT layer_lo, layer_hi, layer
+    rts
+:   cmp #4
+    bne :+
+    SBT drum_lo, drum_hi, drum_pat
+    rts
+:   cmp #5
     bne :+
     SBT bpm_lo, bpm_hi, tempo
     SBS s_bpm
     rts
-:   cmp #4
-    bne :+
-    jsr calc_spell
+:   jsr calc_spell
     lda key
     jsr sb_note
     lda #' '
     jsr sb_char
     SBT mode_lo, mode_hi, mode
-    rts
-:   lda loop_st
-    bne :+
-    SBS s_empty_loop
-    rts
-:   SBS s_clear
     rts
 
 ; A = 0 (release) or 1..8, cur_mods set
@@ -1023,6 +1092,10 @@ loop_tick:
     rts
 
 loop_show:
+    lda menu_on
+    beq :+
+    rts
+:
     ldx #ROW_LOOP
     jsr row_clear
     jsr sb_reset
@@ -1046,6 +1119,10 @@ loop_show:
 
 ; 16-cell progress bar, filled up to `cell`
 draw_bar:
+    lda menu_on
+    beq :+
+    rts
+:
     ldx #ROW_LOOP
     jsr set_rowptr
     ldx #0
@@ -1069,6 +1146,8 @@ draw_bar:
 ; ---------------------------------------------------------------- theory
 ; Builds the chord for `degree` in key/mode/octave with the A/B modifiers.
 compute_chord:
+    lda #0                  ; plain triads: A/B are glide and layer now
+    sta cur_mods
     ldx mode
     lda modes_lo,x
     sta ptr
@@ -1322,6 +1401,7 @@ reset_vprev:
 chord_on:
     lda #1
     sta gate
+    sta have_chord
     sta stepcnt
     lda #0
     sta stepi
@@ -1339,10 +1419,60 @@ chord_on:
 @not_block:
     ldx #0
     jsr pulse_release
-    ldx #1
-    jsr pulse_release
+    jsr layer_start
     lda bassm
     jmp tri_on
+
+; pulse 2 as the layer voice: only under an arp (not gate), while B is held
+layer_ok:                   ; Z clear = layer can sound
+    lda layer_on
+    beq @no
+    lda style
+    beq @no
+    cmp #ST_GATE
+    beq @no
+    lda have_chord
+    rts
+@no:
+    lda #0
+    rts
+
+layer_start:
+    jsr layer_ok
+    beq layer_stop
+    jsr layer_note
+    ldx #1
+    jmp pulse_trig
+
+layer_stop:
+    lda style
+    beq :+                  ; plain chord: pulse 2 belongs to the chord
+    cmp #ST_GATE
+    beq :+
+    ldx #1
+    jmp pulse_release
+:   rts
+
+; A = the layer's note: PAD the chord's middle note, DRONE the key's root,
+; OCTAVE the chord root an octave over the arp
+layer_note:
+    lda layer
+    bne :+
+    lda bv1
+    rts
+:   cmp #1
+    bne :+
+    lda key
+    clc
+    adc #60
+    rts
+:   lda rootm
+    clc
+    adc #12
+    cmp #96
+    bcc :+
+    sbc #12
+:   rts
 
 ; A/B pressed while holding: glide the sounding notes to the new chord
 chord_retune:
@@ -1355,7 +1485,11 @@ chord_retune:
     lda bassm
     jmp tri_on
 @steps:
-    lda bassm
+    jsr layer_ok            ; the layer glides to the new chord
+    beq :+
+    jsr layer_note
+    sta vnote+1
+:   lda bassm
     jmp tri_on
 
 chord_off:
@@ -1363,9 +1497,11 @@ chord_off:
     sta gate
     ldx #0
     jsr pulse_release
+    jsr layer_ok            ; the layer keeps sounding while B is held
+    bne :+
     ldx #1
     jsr pulse_release
-    jmp tri_off
+:   jmp tri_off
 
 ; X = channel, A = note
 pulse_trig:
@@ -1379,6 +1515,8 @@ pulse_trig:
     sta vgate,x
     lda #0
     sta vage,x
+    lda #1
+    sta spawn,x
     lda #$FF
     sta vlasthi,x
     rts
@@ -1425,7 +1563,10 @@ audio_tick:
     jsr arp_k
     jsr tone
     pha
-    ldy patch
+    jsr layer_ok
+    beq :+
+    jmp @solo
+:   ldy patch
     lda p_fx,y
     and #FX_UNI
     beq :+
@@ -1441,6 +1582,7 @@ audio_tick:
     jsr pulse_trig
 :   lda #1
     sta echo
+@solo:
     pla
     ldx #0
     jsr pulse_trig
@@ -1640,7 +1782,16 @@ sust_rate:
     sta tmp
     lda #2
     sta tmp2
-:   rts
+:   cpx #1                  ; the layer holds up
+    bne @r
+    jsr layer_ok
+    beq @r
+    lda tmp
+    cmp #8
+    bcs @r
+    lda #8
+    sta tmp
+@r: rts
 
 ; write the APU registers from the voice state, with the sound's effects
 audio_out:
@@ -1681,6 +1832,7 @@ audio_out:
     sta plo
     lda per_hi,y
     sta phi
+    jsr glide_per
     ; --- vibrato, after the note has sounded for a moment
     lda fx
     and #FX_VIB
@@ -1747,24 +1899,40 @@ audio_out:
     sta vlasthi,x
     ora #$08
     sta $4003,y
-    ; --- volume: arp echo voice at half, tremolo dips
+    ; --- volume: echo / layer voice at half, swell, tremolo dips
 :   lda vvol,x
+    sta tmp4
     cpx #1
     bne @full
     ldy style
     beq @full
     cpy #ST_GATE
     bcs @full
-    pha
+    jsr layer_ok
+    bne @half
     lda fx
     and #FX_UNI
-    tay
-    pla
-    cpy #0
     bne @full
-    lsr a
+@half:
+    lsr tmp4
 @full:
+    lda fx                  ; swell: sustained voices fade in
+    and #FX_SWELL
+    beq @nosw
+    lda style
+    beq @sw
+    cpx #1
+    bne @nosw
+    jsr layer_ok
+    beq @nosw
+@sw:
+    lda vage,x
+    lsr a
+    lsr a
+    cmp tmp4
+    bcs @nosw
     sta tmp4
+@nosw:
     lda fx
     and #FX_TREM
     beq :+
@@ -1818,8 +1986,14 @@ audio_out:
     sbc #12
     tay
     lda per_lo,y
-    sta $400A
+    sta plo
     lda per_hi,y
+    sta phi
+    ldx #2
+    jsr glide_per
+    lda plo
+    sta $400A
+    lda phi
     cmp trilasthi
     beq :+
     sta trilasthi
@@ -1831,6 +2005,56 @@ audio_out:
     sta $4008
     rts
 
+; Glide: while A is held, voice X's period moves part of the way from
+; where it was toward plo/phi each frame. Otherwise it jumps. Keeps X.
+glide_per:
+    lda glide_on
+    beq @snap
+    lda gch,x
+    ora gcl,x
+    beq @snap               ; nothing to glide from yet
+    lda plo                 ; tmp2:dd = target - current
+    sec
+    sbc gcl,x
+    sta dd
+    lda phi
+    sbc gch,x
+    sta tmp2
+    ora dd
+    beq @snap
+    ldy glide_spd
+    lda glide_k,y
+    tay
+@sh:
+    lda tmp2                ; signed shift right
+    cmp #$80
+    ror tmp2
+    ror dd
+    dey
+    bne @sh
+    lda tmp2
+    ora dd
+    bne @add
+    lda #1                  ; closer than one step: creep the last bit
+    sta dd
+@add:
+    lda gcl,x
+    clc
+    adc dd
+    sta gcl,x
+    sta plo
+    lda gch,x
+    adc tmp2
+    sta gch,x
+    sta phi
+    rts
+@snap:
+    lda plo
+    sta gcl,x
+    lda phi
+    sta gch,x
+    rts
+
 ; dd = (phi:plo) >> Y. Keeps X.
 pshift:
     lda plo
@@ -1840,6 +2064,236 @@ pshift:
     ror dd
     dey
     bne :-
+    rts
+
+; ---------------------------------------------------------------- visuals
+; Balls bounce on the keyboard keys each voice is playing (pulses above the
+; keys, the bass below), sparks fly up from every new note, the screen
+; thumps with the kick, and each sound has its own colour.
+BALL_Y = ROWY_KB*8 - 9
+BASS_Y = (ROWY_KB+3)*8
+SPR_BALL  = SPR_BASE
+SPR_MID   = SPR_BASE+1
+SPR_DOT   = SPR_BASE+2
+SPR_SPARK = SPR_BASE+3
+SPR_SPK2  = SPR_BASE+4
+SPR_BASS  = SPR_BASE+5
+
+vis_tick:
+    ldx patch               ; colours
+    lda sound_col,x
+    sta accent
+    clc
+    adc #$10
+    cmp #$40
+    bcc :+
+    lda #$30
+:   sta accent2
+    lda #$0F
+    ldx flash
+    beq :+
+    dec flash
+    lda accent
+    and #$0F                ; the darkest shade of the sound's colour
+:   sta bgcol
+    lda menu_on
+    beq :+
+    jmp vis_hide
+:
+    ; --- pulse balls (sprites 0, 1)
+    ldx #0
+@ball:
+    lda vvol,x
+    bne :+
+    lda #$F0
+    jmp @by
+:   pha
+    lda vnote,x
+    jsr note_x
+    jsr ease
+    pla
+    ldy #SPR_DOT
+    cmp #3
+    bcc :+
+    ldy #SPR_MID
+    cmp #6
+    bcc :+
+    ldy #SPR_BALL
+:   tya
+    jsr oam_idx
+    sta OAM+1,y
+    lda #0
+    sta OAM+2,y
+    lda bx,x
+    sta OAM+3,y
+    lda vage,x
+    cmp #8
+    bcc :+
+    lda #8
+:   tay
+    lda #BALL_Y
+    sec
+    sbc hop,y
+@by:
+    pha
+    jsr oam_idx
+    pla
+    sta OAM,y
+    lda spawn,x             ; new note: spark
+    beq :+
+    lda #0
+    sta spawn,x
+    lda vvol,x
+    beq :+
+    jsr spark_new
+:   inx
+    cpx #2
+    bne @ball
+
+    ; --- bass (sprite 2)
+    lda #$F0
+    ldy trion
+    beq @bass_y
+    ldx #2
+    lda trinote
+    jsr note_x
+    jsr ease
+    lda #SPR_BASS
+    sta OAM+9
+    lda #0
+    sta OAM+10
+    lda bx+2
+    sta OAM+11
+    lda #BASS_Y
+@bass_y:
+    sta OAM+8
+
+    ; --- sparks (sprites 3..)
+    ldx #0
+@sp:
+    txa
+    clc
+    adc #3
+    asl a
+    asl a
+    tay
+    lda sp_life,x
+    bne :+
+    lda #$F0
+    sta OAM,y
+    jmp @spn
+:   dec sp_life,x
+    dec sp_y,x
+    lda sp_life,x
+    and #1
+    bne :+
+    lda sp_x,x
+    clc
+    adc sp_dx,x
+    sta sp_x,x
+:   lda sp_y,x
+    sta OAM,y
+    lda sp_life,x
+    cmp #10
+    lda #SPR_SPARK          ; fades to a small spark
+    bcs :+
+    lda #SPR_SPK2
+:   sta OAM+1,y
+    lda #0
+    sta OAM+2,y
+    lda sp_x,x
+    sta OAM+3,y
+@spn:
+    inx
+    cpx #NUM_SPARKS
+    bne @sp
+    rts
+
+; Y = OAM offset of sprite X (0 or 1). Keeps A, X.
+oam_idx:
+    pha
+    txa
+    asl a
+    asl a
+    tay
+    pla
+    rts
+
+; new spark at ball X's position
+spark_new:
+    ldy sp_i
+    lda bx,x
+    sta sp_x,y
+    lda #BALL_Y-6
+    sta sp_y,y
+    lda #24
+    sta sp_life,y
+    lda rng                 ; drift left, straight or right
+    asl a
+    bcc :+
+    eor #$1D
+:   sta rng
+    and #3
+    tay
+    lda drift,y
+    ldy sp_i
+    sta sp_dx,y
+    iny
+    cpy #NUM_SPARKS
+    bcc :+
+    ldy #0
+:   sty sp_i
+    rts
+
+; A = note -> tmp2 = x of its key on the keyboard. Keeps X.
+note_x:
+:   cmp #12
+    bcc :+
+    sbc #12
+    jmp :-
+:   tay
+    lda key_x,y
+    sta tmp2
+    rts
+
+; ball X moves a quarter of the way to tmp2 (snaps when hidden or close)
+ease:
+    lda bx,x
+    bne :+
+    lda tmp2
+    sta bx,x
+    rts
+:   lda tmp2
+    sec
+    sbc bx,x
+    cmp #$80
+    ror a
+    cmp #$80
+    ror a
+    bne :+
+    lda tmp2
+    sta bx,x
+    rts
+:   clc
+    adc bx,x
+    sta bx,x
+    rts
+
+vis_hide:
+    lda #$F0
+    ldx #0
+:   sta OAM,x
+    inx
+    inx
+    inx
+    inx
+    cpx #(3+NUM_SPARKS)*4
+    bne :-
+    lda #0
+    ldx #NUM_SPARKS-1
+:   sta sp_life,x
+    dex
+    bpl :-
     rts
 
 ; ---------------------------------------------------------------- drums
@@ -1864,7 +2318,11 @@ drum_tick:
     sta tmp
     and #(DR_KICK|DR_SNARE)     ; 1 kick, 2 snare, 3 both -> sample 0/1/2
     beq @hats
-    tax
+    cmp #DR_SNARE
+    beq :+
+    ldx #4
+    stx flash               ; kick: the screen thumps
+:   tax
     dex
     jsr dmc_play
 @hats:
@@ -2411,6 +2869,14 @@ put_tile:
 ; ---------------------------------------------------------------- data
 .segment "RODATA"
 
+; x of each pitch class's key (sprite left edge), keyboard at column KB_COL
+key_x:  .byte 76, 84, 92, 100, 108, 124, 132, 140, 148, 156, 164, 172
+hop:    .byte 0, 4, 7, 8, 8, 7, 4, 2, 0     ; ball bounce over one 16th
+drift:  .byte $FF, 0, 1, 0
+; each sound's colour (NES palette)
+;               SOFT BRIGHT NASAL PLUCK STRNG CHORUS SWEEP VIBRA BLIP LASER WOBBL DREAM
+sound_col: .byte $27, $28,  $2A,  $26,  $24,  $21,   $2C,  $23,  $29, $16,  $25,  $22
+
 palette:
     .byte $0F,$30,$27,$00, $0F,$30,$27,$00, $0F,$30,$27,$00, $0F,$30,$27,$00
     .byte $0F,$30,$27,$00, $0F,$30,$27,$00, $0F,$30,$27,$00, $0F,$30,$27,$00
@@ -2461,12 +2927,12 @@ oct12:    .byte 12, 24, 36, 48, 60, 72      ; 12*(octave+1), octave 0..5
 bassbase: .byte 24, 24, 24, 24, 36, 48
 
 ; sounds: duty (pre-shifted), peak, sustain, frames per decay step, effects
-;          SOFT  BRIGHT NASAL PLUCK ORGAN CHORUS SWEEP VIBRA BLIP  LASER WOBBL DREAM
-p_duty: .byte $80,  $40,  $00,  $40,  $80,  $40,  $00,  $80,  $80,  $40,  $80,  $80
-p_peak: .byte 9,    11,   11,   12,   8,    10,   10,   10,   11,   12,   11,   8
-p_sust: .byte 7,    6,    6,    0,    8,    7,    7,    8,    4,    2,    9,    6
-p_rate: .byte 4,    3,    3,    2,    1,    4,    4,    6,    2,    2,    8,    8
-p_fx:   .byte 0,    0,    0,    0,    0,    FX_UNI, FX_PWM, FX_VIB, FX_BLIP, FX_ZAP, FX_TREM, FX_PWM|FX_VIB|FX_UNI
+;          SOFT  BRIGHT NASAL PLUCK STRNG CHORUS SWEEP VIBRA BLIP  LASER WOBBL DREAM
+p_duty: .byte $80,  $40,  $00,  $40,  $40,  $40,  $00,  $80,  $80,  $40,  $80,  $80
+p_peak: .byte 9,    11,   11,   12,   11,    10,   10,   10,   11,   12,   11,   8
+p_sust: .byte 7,    6,    6,    0,    10,    7,    7,    8,    4,    2,    9,    6
+p_rate: .byte 4,    3,    3,    2,    8,    4,    4,    6,    2,    2,    8,    8
+p_fx:   .byte 0,    0,    0,    0,    FX_SWELL|FX_VIB,    FX_UNI, FX_PWM, FX_VIB, FX_BLIP, FX_ZAP, FX_TREM, FX_PWM|FX_VIB|FX_UNI
 
 zapoff:  .byte 24, 20, 16, 12, 9, 6, 3, 1     ; laser: semitones above the note
 vibmag:  .byte 0, 1, 2, 1, 0, 1, 2, 1         ; vibrato shape (second half goes sharp)
@@ -2496,13 +2962,25 @@ s_empty_loop: .byte "EMPTY", 0
 s_clear:    .byte "< CLEAR >", 0
 mlabel_o: .byte "SOUND", 0
 mlabel_a: .byte "ARP", 0
+mlabel_g: .byte "GLIDE (A)", 0
+mlabel_l: .byte "LAYER (B)", 0
 mlabel_b: .byte "DRUM", 0
 mlabel_t: .byte "TEMPO", 0
 mlabel_k: .byte "KEY", 0
-mlabel_c: .byte "CLEAR LOOP", 0
-mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_b, mlabel_t, mlabel_k, mlabel_c
-mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_b, mlabel_t, mlabel_k, mlabel_c
-menu_rows: .byte ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB2, ROW_STYLE, ROW_SOUND
+mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_g, mlabel_l, mlabel_b, mlabel_t, mlabel_k
+mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_g, mlabel_l, mlabel_b, mlabel_t, mlabel_k
+menu_rows: .byte ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB2, ROW_STYLE, ROW_SOUND, ROW_LOOP
+g_short: .byte "SHORT", 0
+g_med:   .byte "MEDIUM", 0
+g_long:  .byte "LONG", 0
+glide_lo: .lobytes g_short, g_med, g_long
+glide_hi: .hibytes g_short, g_med, g_long
+glide_k:  .byte 2, 3, 4                       ; period moves 1/2^k of the way per frame
+y_pad:   .byte "PAD", 0
+y_drone: .byte "DRONE", 0
+y_oct:   .byte "OCTAVE", 0
+layer_lo: .lobytes y_pad, y_drone, y_oct
+layer_hi: .hibytes y_pad, y_drone, y_oct
 d_off:   .byte "OFF", 0
 d_rock:  .byte "ROCK", 0
 d_funk:  .byte "FUNK", 0
@@ -2553,7 +3031,7 @@ pa_soft:  .byte "SOFT", 0
 pa_brt:   .byte "BRIGHT", 0
 pa_nas:   .byte "NASAL", 0
 pa_pl:    .byte "PLUCK", 0
-pa_org:   .byte "ORGAN", 0
+pa_org:   .byte "STRINGS", 0
 pa_cho:   .byte "CHORUS", 0
 pa_swp:   .byte "SWEEP", 0
 pa_vib:   .byte "VIBRATO", 0
