@@ -9,18 +9,28 @@ onto the Go Gamer's own flash chip later (see `../README.md`, Path A).
 Open `chords.nes` in [Mesen](https://www.mesen.ca/) (or any NES emulator,
 including phone apps with a Bluetooth controller).
 
+Only the buttons the Go Gamer really has are used: d-pad, A, B and Start.
+
 | Button | Does |
 |---|---|
 | D-pad, 8 ways | Chord on that scale degree: Up **I**, Up-Right **ii**, Right **iii**, Down-Right **IV**, Down **V**, Down-Left **vi**, Left **vii°**, Up-Left **I** an octave up |
 | Hold **A** | Flip major ↔ minor (borrowed chords) |
 | Hold **B** | Add the 7th |
 | Hold **A+B** | sus4 |
-| Tap **Start** | Next key around the circle of fifths |
+| Tap **Start** | **Loop**: first tap arms it, recording starts on your first chord, tap again to play it back, tap to stop, tap to play again |
+| Hold **Start** (¾ s) | Clear the loop |
+| Start + Left/Right | Key down/up a fifth (transposes a playing loop too) |
 | Start + Up/Down | Octave |
-| Start + Left/Right | Mode: major, minor, dorian, mixolydian, harmonic minor |
-| Tap **Select** | Play style: block, strum, arpeggio, oom-pah (Select stands in for the Go Gamer's Reset button) |
-| Select + Up/Down | Tempo (75–225 BPM) |
-| Select + Left/Right | Sound: square, pulse, thin, pluck, bell |
+| Start + A / Start + B | Play style (block, strum, arpeggio, oom-pah) / sound (square, pulse, thin, pluck, bell) |
+| Start + Up-Right / Down-Right | Tempo up/down (75–225 BPM) |
+| Start + Up-Left / Down-Left | Mode: major, minor, dorian, mixolydian, harmonic minor |
+| Select (emulator only) | Same as a Start tap. It stands in for the Go Gamer's Reset button, in case that can be read |
+
+**Looping:** the loop records chord changes (which degree, and A/B), not
+audio, so key, mode, style and sound changes apply to a playing loop. Play
+the d-pad over a running loop to jam: your chord takes over, and the loop
+comes back when you let go. Up to 128 chord changes per loop; free length
+(no quantising), ending exactly where you tap.
 
 The screen shows the chord name, its Roman numeral, and a keyboard with the
 chord tones lit.

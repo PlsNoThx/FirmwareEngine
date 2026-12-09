@@ -4,17 +4,19 @@
 ; Plain NROM (mapper 0) ROM: runs in any NES emulator, and is the program we
 ; would later put on the Go Gamer's own flash chip.
 ;
-; Controls
+; Controls (only the buttons the Go Gamer really has: d-pad, A, B, Start)
 ;   D-pad (8 ways)   play the chord on that scale degree
 ;                    Up I, Up-Right ii, Right iii, Down-Right IV,
 ;                    Down V, Down-Left vi, Left vii, Up-Left I (octave up)
 ;   A (hold)         flip major <-> minor
 ;   B (hold)         add the 7th
 ;   A+B (hold)       sus4
-;   Start (tap)      next key round the circle of fifths
-;   Start + Up/Down  octave       Start + Left/Right  mode
-;   Select (tap)     play style   (Select stands in for the Go Gamer's Reset)
-;   Select + Up/Down tempo        Select + Left/Right sound
+;   Start (tap)      loop: arm -> record from the first chord -> tap to play
+;                    -> tap to stop -> tap to play again. Hold Start to clear.
+;   Start + Left/Right  key down/up a fifth    Start + Up/Down  octave
+;   Start + A        play style                Start + B        sound
+;   Start + Up-Right/Down-Right tempo          Start + Up-Left/Down-Left mode
+;   Select           same as a Start tap (stand-in for the Go Gamer's Reset)
 ; ---------------------------------------------------------------------------
 
 PPUCTRL   = $2000
@@ -47,7 +49,16 @@ ROW_KB1   = 5
 ROW_KB2   = 6
 ROW_STYLE = 7
 ROW_SOUND = 8
-NUM_ROWS  = 9
+ROW_LOOP  = 9
+NUM_ROWS  = 10
+
+BAR_COL     = 14
+MAX_EVENTS  = 128
+LS_EMPTY    = 0
+LS_ARMED    = 1
+LS_REC      = 2
+LS_PLAY     = 3
+LS_STOP     = 4
 
 KB_COL    = 9
 
@@ -117,11 +128,27 @@ strum_t:    .res 1
 spellflat:  .res 1
 dirty:      .res NUM_ROWS
 lit:        .res 12
+cur_mods:   .res 1
+start_hold: .res 1
+loop_st:    .res 1
+rec_t:      .res 2
+press_t:    .res 2
+loop_len:   .res 2
+loop_pos:   .res 2
+ev_n:       .res 1
+ev_i:       .res 1
+loop_val:   .res 1
+cell:       .res 1
+cell_cnt:   .res 2
+cell_len:   .res 2
 sblen:      .res 1
 sb:         .res 20
 
 .segment "BSS"
 rowbuf:     .res NUM_ROWS * 32
+ev_tl:      .res MAX_EVENTS
+ev_th:      .res MAX_EVENTS
+ev_v:       .res MAX_EVENTS
 
 .include "gen.inc"
 
@@ -223,6 +250,7 @@ reset:
 
     jsr refresh_status
     jsr show_ready
+    jsr loop_show
     jsr build_keyboard
     jsr flush_all
 
@@ -238,6 +266,7 @@ main:
     jsr wait_nmi
     jsr read_pad
     jsr handle_input
+    jsr loop_tick
     jsr audio_tick
     jsr audio_out
     jmp main
@@ -365,13 +394,61 @@ read_pad:
     rts
 
 handle_input:
-    ; --- Start: tap = next key, hold = modifier
+    ; --- Start pressed: remember when (for an exact loop end)
     lda pad_new
     and #BTN_START
-    beq :+
+    beq @no_start_press
     lda #0
     sta start_used
-:   lda pad_prev
+    sta start_hold
+    lda rec_t
+    sta press_t
+    lda rec_t+1
+    sta press_t+1
+@no_start_press:
+    ; --- Start held: long press clears the loop, A/B change style/sound
+    lda pad
+    and #BTN_START
+    beq @no_hold
+    lda start_used
+    bne @hold_ab
+    inc start_hold
+    lda start_hold
+    cmp #45
+    bne @hold_ab
+    lda #1
+    sta start_used
+    jsr loop_clear
+@hold_ab:
+    lda pad_new
+    and #BTN_A
+    beq :+
+    lda #1
+    sta start_used
+    inc style
+    lda style
+    cmp #NUM_STYLES
+    bcc @st_ok
+    lda #0
+    sta style
+@st_ok:
+    jsr refresh_status
+:   lda pad_new
+    and #BTN_B
+    beq @no_hold
+    lda #1
+    sta start_used
+    inc patch
+    lda patch
+    cmp #NUM_PATCHES
+    bcc @pa_ok
+    lda #0
+    sta patch
+@pa_ok:
+    jsr refresh_status
+@no_hold:
+    ; --- Start tapped (released without doing anything else): loop button
+    lda pad_prev
     and #BTN_START
     beq @no_start_rel
     lda pad
@@ -379,37 +456,18 @@ handle_input:
     bne @no_start_rel
     lda start_used
     bne @no_start_rel
-    lda key
-    clc
-    adc #7
-    cmp #12
-    bcc :+
-    sbc #12
-:   sta key
-    jsr refresh_status
+    jsr loop_tap
 @no_start_rel:
-    ; --- Select: tap = next style, hold = modifier
+    ; --- Select (emulator stand-in for the Go Gamer's Reset) also taps the loop
     lda pad_new
     and #BTN_SELECT
-    beq :+
-    lda #0
-    sta sel_used
-:   lda pad_prev
-    and #BTN_SELECT
-    beq @no_sel_rel
-    lda pad
-    and #BTN_SELECT
-    bne @no_sel_rel
-    lda sel_used
-    bne @no_sel_rel
-    inc style
-    lda style
-    cmp #NUM_STYLES
-    bcc :+
-    lda #0
-    sta style
-:   jsr refresh_status
-@no_sel_rel:
+    beq @no_sel
+    lda rec_t
+    sta press_t
+    lda rec_t+1
+    sta press_t+1
+    jsr loop_tap
+@no_sel:
     ; --- d-pad with a short settle so diagonals register cleanly
     lda pad
     and #$0F
@@ -441,11 +499,14 @@ handle_input:
     cmp mods
     beq @r
     sta mods
-    lda gate
-    beq @r
     lda pad
-    and #(BTN_START|BTN_SELECT)
+    and #BTN_START
     bne @r
+    lda dir
+    beq @r
+    lda mods
+    sta cur_mods
+    jsr rec_live
     jsr compute_chord
     jsr chord_retune
     jsr show_chord
@@ -455,25 +516,56 @@ handle_input:
 on_dir:
     lda pad
     and #BTN_START
-    beq @no_start
+    bne @settings
+    jmp @play
+@settings:
     lda #1
     sta start_used
     lda dir
-    cmp #1
+    cmp #3                  ; right: key up a fifth
+    bne :+
+    lda #7
+    jmp @key
+:   cmp #7                  ; left: key down a fifth
+    bne :+
+    lda #5
+@key:
+    clc
+    adc key
+    cmp #12
+    bcc @key_ok
+    sbc #12
+@key_ok:
+    sta key
+    jmp @chg
+:   cmp #1                  ; up: octave up
     bne :+
     lda octave
     cmp #5
     bcs @x
     inc octave
     jmp @oct
-:   cmp #5
+:   cmp #5                  ; down: octave down
     bne :+
     lda octave
     cmp #3
     bcc @x
     dec octave
     jmp @oct
-:   cmp #3
+:   cmp #2                  ; up-right: faster
+    bne :+
+    lda tempo
+    cmp #NUM_TEMPOS-1
+    bcs @x
+    inc tempo
+    jmp @chg
+:   cmp #4                  ; down-right: slower
+    bne :+
+    lda tempo
+    beq @x
+    dec tempo
+    jmp @chg
+:   cmp #8                  ; up-left: next mode
     bne :+
     inc mode
     lda mode
@@ -482,7 +574,7 @@ on_dir:
     lda #0
     sta mode
     jmp @chg
-:   cmp #7
+:   cmp #6                  ; down-left: previous mode
     bne @x
     dec mode
     bpl @chg
@@ -492,49 +584,33 @@ on_dir:
 @oct:
     jsr reset_vprev
 @chg:
-    jmp refresh_status
+    jsr refresh_status
+    lda gate                ; re-voice whatever is sounding (transposes a loop)
+    beq @x
+    jsr compute_chord
+    jsr chord_retune
+    jmp show_chord
 @x:
     rts
 
-@no_start:
-    lda pad
-    and #BTN_SELECT
-    beq @play
-    lda #1
-    sta sel_used
-    lda dir
-    cmp #1
-    bne :+
-    lda tempo
-    cmp #NUM_TEMPOS-1
-    bcs @x
-    inc tempo
-    jmp @chg
-:   cmp #5
-    bne :+
-    lda tempo
-    beq @x
-    dec tempo
-    jmp @chg
-:   cmp #3
-    bne :+
-    inc patch
-    lda patch
-    cmp #NUM_PATCHES
-    bcc @chg
-    lda #0
-    sta patch
-    jmp @chg
-:   cmp #7
-    bne @x
-    dec patch
-    bpl @chg
-    lda #NUM_PATCHES-1
-    sta patch
-    jmp @chg
-
 @play:
+    lda pad
+    and #(BTN_A|BTN_B)
+    sta cur_mods
+    jsr rec_live
     lda dir
+    bne :+
+    lda loop_st             ; let go while a loop plays: the loop comes back
+    cmp #LS_PLAY
+    bne :+
+    lda loop_val
+    jmp apply_val
+:   lda dir
+    jmp apply_dir
+
+; A = 0 (release) or 1..8, cur_mods set
+apply_dir:
+    cmp #0
     bne :+
     jmp chord_off
 :   sec
@@ -543,6 +619,256 @@ on_dir:
     jsr compute_chord
     jsr chord_on
     jmp show_chord
+
+; A = recorded state byte: low nibble dir, bits 4-5 = A/B
+apply_val:
+    pha
+    and #$30
+    asl a
+    asl a
+    sta cur_mods
+    pla
+    and #$0F
+    jmp apply_dir
+
+; ---------------------------------------------------------------- looper
+; Start tap: empty -> armed -> (first chord starts recording) -> tap ends the
+; recording and plays it -> tap stops -> tap plays again. Hold Start: clear.
+loop_tap:
+    lda loop_st
+    cmp #LS_EMPTY
+    bne :+
+    lda #LS_ARMED
+    sta loop_st
+    jmp loop_show
+:   cmp #LS_ARMED
+    bne :+
+    lda #LS_EMPTY
+    sta loop_st
+    jmp loop_show
+:   cmp #LS_REC
+    bne :+
+    jmp loop_finish
+:   cmp #LS_PLAY
+    bne :+
+    lda #LS_STOP
+    sta loop_st
+    lda dir
+    bne @show
+    jsr chord_off
+@show:
+    jmp loop_show
+:   ; stopped -> play from the top
+    jmp loop_start_play
+
+loop_clear:
+    lda #LS_EMPTY
+    sta loop_st
+    lda #0
+    sta ev_n
+    lda dir
+    bne :+
+    jsr chord_off
+:   jmp loop_show
+
+; records the live chord state while recording (an armed loop starts on
+; the first chord)
+rec_live:
+    lda loop_st
+    cmp #LS_ARMED
+    bne @rec
+    lda dir
+    beq @r
+    lda #LS_REC
+    sta loop_st
+    lda #0
+    sta rec_t
+    sta rec_t+1
+    sta ev_n
+    jsr loop_show
+@rec:
+    lda loop_st
+    cmp #LS_REC
+    bne @r
+    ldx ev_n
+    cpx #MAX_EVENTS
+    bcs @full
+    lda rec_t
+    sta ev_tl,x
+    lda rec_t+1
+    sta ev_th,x
+    lda cur_mods
+    lsr a
+    lsr a
+    ora dir
+    sta ev_v,x
+    inc ev_n
+@r:
+    rts
+@full:
+    lda rec_t
+    sta press_t
+    lda rec_t+1
+    sta press_t+1
+    jmp loop_finish
+
+; end recording at press_t and start playing
+loop_finish:
+    lda ev_n
+    bne :+
+    lda #LS_EMPTY
+    sta loop_st
+    jmp loop_show
+:   lda press_t
+    sta loop_len
+    lda press_t+1
+    sta loop_len+1
+    ora loop_len
+    bne :+
+    lda #1
+    sta loop_len
+:   ; progress cell length = len / 16 (at least 1)
+    lda loop_len+1
+    sta cell_len+1
+    lda loop_len
+    ldx #4
+:   lsr cell_len+1
+    ror a
+    dex
+    bne :-
+    sta cell_len
+    ora cell_len+1
+    bne loop_start_play
+    lda #1
+    sta cell_len
+loop_start_play:
+    lda #LS_PLAY
+    sta loop_st
+    lda #0
+    sta loop_pos
+    sta loop_pos+1
+    sta ev_i
+    sta cell
+    sta loop_val
+    lda cell_len
+    sta cell_cnt
+    lda cell_len+1
+    sta cell_cnt+1
+    jmp loop_show
+
+; once per frame
+loop_tick:
+    lda loop_st
+    cmp #LS_REC
+    bne :+
+    inc rec_t
+    bne @r
+    inc rec_t+1
+@r:
+    rts
+:   cmp #LS_PLAY
+    bne @r
+@ev:
+    ldx ev_i
+    cpx ev_n
+    bcs @adv
+    lda ev_tl,x
+    cmp loop_pos
+    bne @adv
+    lda ev_th,x
+    cmp loop_pos+1
+    bne @adv
+    lda ev_v,x
+    sta loop_val
+    inc ev_i
+    lda dir                 ; live playing wins over the loop
+    bne @ev
+    lda loop_val
+    jsr apply_val
+    jmp @ev
+@adv:
+    inc loop_pos
+    bne :+
+    inc loop_pos+1
+:   lda loop_pos
+    cmp loop_len
+    bne @cell
+    lda loop_pos+1
+    cmp loop_len+1
+    bne @cell
+    lda #0                  ; wrap to the top
+    sta loop_pos
+    sta loop_pos+1
+    sta ev_i
+    sta cell
+    lda cell_len
+    sta cell_cnt
+    lda cell_len+1
+    sta cell_cnt+1
+    jmp draw_bar
+@cell:
+    lda cell_cnt
+    bne :+
+    dec cell_cnt+1
+:   dec cell_cnt
+    lda cell_cnt
+    ora cell_cnt+1
+    bne @done
+    lda cell_len
+    sta cell_cnt
+    lda cell_len+1
+    sta cell_cnt+1
+    lda cell
+    cmp #15
+    bcs @done
+    inc cell
+    jmp draw_bar
+@done:
+    rts
+
+loop_show:
+    ldx #ROW_LOOP
+    jsr row_clear
+    jsr sb_reset
+    ldx loop_st
+    lda ls_lo,x
+    sta ptr
+    lda ls_hi,x
+    sta ptr+1
+    jsr sb_str
+    ldx #ROW_LOOP
+    ldy #2
+    jsr row_put
+    lda #1
+    sta dirty+ROW_LOOP
+    lda loop_st
+    cmp #LS_PLAY
+    beq draw_bar
+    cmp #LS_STOP
+    beq draw_bar
+    rts
+
+; 16-cell progress bar, filled up to `cell`
+draw_bar:
+    ldx #ROW_LOOP
+    jsr set_rowptr
+    ldx #0
+    ldy #BAR_COL
+@l:
+    lda #('}' - $20)
+    cpx cell
+    beq :+
+    bcs @put
+:   lda #('{' - $20)
+@put:
+    sta (ptr),y
+    iny
+    inx
+    cpx #16
+    bne @l
+    lda #1
+    sta dirty+ROW_LOOP
+    rts
 
 ; ---------------------------------------------------------------- theory
 ; Builds the chord for `degree` in key/mode/octave with the A/B modifiers.
@@ -587,8 +913,7 @@ compute_chord:
 :
     lda #0
     sta has7
-    lda pad
-    and #(BTN_A|BTN_B)
+    lda cur_mods
     cmp #(BTN_A|BTN_B)
     bne @not_sus
     lda #5
@@ -1562,12 +1887,13 @@ ROWY_BIG   = 9
 ROWY_NUM   = 12
 ROWY_KB    = 15
 ROWY_STYLE = 19
-ROWY_SOUND = 21
+ROWY_SOUND = 20
+ROWY_LOOP  = 22
 
-.define ROWPPU $2000+ROWY_KEY*32, $2000+ROWY_BIG*32, $2000+(ROWY_BIG+1)*32, $2000+ROWY_NUM*32, $2000+ROWY_KB*32, $2000+(ROWY_KB+1)*32, $2000+(ROWY_KB+2)*32, $2000+ROWY_STYLE*32, $2000+ROWY_SOUND*32
+.define ROWPPU $2000+ROWY_KEY*32, $2000+ROWY_BIG*32, $2000+(ROWY_BIG+1)*32, $2000+ROWY_NUM*32, $2000+ROWY_KB*32, $2000+(ROWY_KB+1)*32, $2000+(ROWY_KB+2)*32, $2000+ROWY_STYLE*32, $2000+ROWY_SOUND*32, $2000+ROWY_LOOP*32
 rowppu_lo: .lobytes ROWPPU
 rowppu_hi: .hibytes ROWPPU
-.define ROWOFF rowbuf, rowbuf+32, rowbuf+64, rowbuf+96, rowbuf+128, rowbuf+160, rowbuf+192, rowbuf+224, rowbuf+256
+.define ROWOFF rowbuf, rowbuf+32, rowbuf+64, rowbuf+96, rowbuf+128, rowbuf+160, rowbuf+192, rowbuf+224, rowbuf+256, rowbuf+288
 rowoff_lo: .lobytes ROWOFF
 rowoff_hi: .hibytes ROWOFF
 
@@ -1577,14 +1903,16 @@ rowoff_hi: .hibytes ROWOFF
 static_text:
     AT 2, 7
     .byte "GO GAMER CHORD BOX", 0
-    AT 24, 3
+    AT 24, 2
     .byte "A FLIP   B 7TH   A+B SUS4", 0
-    AT 25, 3
-    .byte "START KEY   SELECT STYLE", 0
-    AT 26, 3
-    .byte "HOLD START: OCTAVE/MODE", 0
-    AT 27, 3
-    .byte "HOLD SELECT: TEMPO/SOUND", 0
+    AT 25, 2
+    .byte "START: LOOP  (HOLD: CLEAR)", 0
+    AT 26, 2
+    .byte "START+L/R KEY  U/D OCTAVE", 0
+    AT 27, 2
+    .byte "START+A STYLE  START+B SOUND", 0
+    AT 28, 2
+    .byte "START+DIAGONALS: TEMPO, MODE", 0
     .byte $FF
 
 ; d-pad UDLR nibble -> 0 none, 1..8 degree slots
@@ -1635,6 +1963,14 @@ s_sound: .byte "SOUND ", 0
 s_ready: .byte "PRESS THE D-PAD", 0
 s_up8:   .byte " 8VA", 0
 s_empty: .byte 0
+
+l_empty: .byte "LOOP  TAP START", 0
+l_armed: .byte "LOOP  PLAY TO RECORD", 0
+l_rec:   .byte "LOOP  RECORDING...", 0
+l_play:  .byte "LOOP  PLAY", 0
+l_stop:  .byte "LOOP  STOP", 0
+ls_lo: .lobytes l_empty, l_armed, l_rec, l_play, l_stop
+ls_hi: .hibytes l_empty, l_armed, l_rec, l_play, l_stop
 
 m_major: .byte "MAJOR", 0
 m_minor: .byte "MINOR", 0

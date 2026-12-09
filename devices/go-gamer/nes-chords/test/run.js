@@ -61,18 +61,33 @@ const BEAT = 30;
 for (const d of prog) chord(d, BEAT * 2);
 // 2: block with 7ths
 for (const d of ["ii", "V", "I", "vi"]) chord(d, BEAT * 2, ["B"]);
-// 3: strum
-tap(["SEL"]);
+// 3: strum (Start+A = next style)
+hold(["START"]); run(2); tap(["A"]); release(["START"]); run(4);
 for (const d of prog) chord(d, BEAT * 2);
-// 4: arpeggio, pluck sound, with 7ths
-tap(["SEL"]);
-hold(["SEL"]); run(2); tap(["R"]); tap(["R"]); tap(["R"]); release(["SEL"]); run(4);
+// 4: arpeggio, pluck sound (Start+B x3), with 7ths
+hold(["START"]); run(2); tap(["A"]); tap(["B"]); tap(["B"]); tap(["B"]); release(["START"]); run(4);
 for (const d of ["ii", "V", "I", "IV"]) chord(d, BEAT * 3, ["B"]);
-// 5: oom-pah in a minor key
-tap(["SEL"]);
+// 5: back to block + square, record a loop, let it play twice, jam over it
+hold(["START"]); run(2); tap(["A"]); tap(["A"]); tap(["B"]); release(["START"]); run(4);
+tap(["START"]);              // arm
+shot("06_armed");
+for (const d of ["vi", "IV", "I", "V"]) chord(d, BEAT * 2 - 7);
+tap(["START"]);              // end recording -> plays
+run(BEAT * 4);
+shot("07_loop_play");
+run(BEAT * 4);
+// jam: hold iii with B over the loop for a bar
+hold(["B"]); run(1); hold(DIRS["iii"]); run(BEAT * 2); release(DIRS["iii"]); release(["B"]);
+run(BEAT * 6);
+// transpose the loop live: Start+Right (key of G)
 hold(["START"]); run(2); tap(["R"]); release(["START"]); run(4);
-for (const d of ["I", "iii", "V", "I"]) chord(d, BEAT * 3);
-shot("05_end");
+run(BEAT * 8);
+shot("08_loop_transposed");
+tap(["START"]);              // stop
+run(30);
+shot("09_loop_stopped");
+hold(["START"]); run(60); release(["START"]); run(4);   // hold = clear
+shot("10_loop_cleared");
 
 // WAV (mono 16-bit)
 const n = samples.length;
