@@ -6,7 +6,7 @@ _Dec 8, 2026, updated after the teardown photos. Research only, no firmware yet.
 
 - **Model DGUN-3910** (Go Gamer Classic, 300 games). Board **DR2864-06-COB**, date code 231230.
 - **Main chip: chip-on-board epoxy blob**, the NES-on-a-chip type. It can't be identified or reprogrammed.
-- **Game flash "057-128": a 48-pin TSOP parallel NOR flash (128 Mbit).** It is *not* an SPI chip, so there's no clip-on reflash. Rewriting it means desoldering a fine-pitch TSOP-48 and using a T48/TL866 programmer with an adapter.
+- **Game flash: a small parallel NOR chip (probably 128 Mbit) on its own little carrier board, marked "057-128" and dated 231230.** The carrier is soldered to the main board by two rows of castellated edge pads, about 24 per side. It is *not* SPI, so there's no clip-on reflash, but the carrier is much easier to work with than a bare TSOP-48 (see "Flash carrier" below).
 - **USB-C is power only**, through a slide power switch next to it. The 3×AAA bay is wired in with red/black leads.
 - **Audio:** an 8-pin mono amp (U4) sits next to the switched 3.5 mm jack (marked PHOTO-JACK). The speaker is on 2 leads to SPK OUT. The jack's switch cuts the speaker when headphones go in.
 - **Buttons:** carbon-pad contacts printed on the main board for the d-pad, A, B, Start and Reset, plus two small side tact switches on the top edge (probably volume). LED1–LED5 backlight the buttons.
@@ -21,9 +21,9 @@ _Dec 8, 2026, updated after the teardown photos. Research only, no firmware yet.
 - VT03/OneBus test ROMs and emulators that understand these chips (EmuVT, NintendulatorNRS, MAME). ([colortest-vt03](https://gh.hhj520.top/freem/colortest-vt03))
 
 **The concrete process** (it follows the Sup 400-in-1 recipe):
-1. **Tools:** hot-air rework station, an XGecu **T48** (or T56) programmer and an **RT-TSOP48** adapter, about $100–150 in total.
-2. Desolder the 057-128 flash. Read it on the T48 (it should identify as a 128 Mbit S29GL-type part) and **keep that dump safe**. It's the only copy of the screen-init code for this board.
-3. Optional but worth it: solder a small adapter board with the flash on headers (as the Sup guide did), so later reflashes don't mean hot air on the main board every time.
+1. **Tools:** hot-air station (or flux and braid), an XGecu **T48** programmer, and either its TSOP-48 adapter or a TSOP-48-to-DIP breakout to wire the carrier to. About $100–150 in total.
+2. Lift the 057-128 flash carrier (see "Flash carrier"). Read it on the T48 (it should identify as a 128 Mbit S29GL-type part) and **keep that dump safe**. It's the only copy of the screen-init code for this board.
+3. Worth it: put the carrier on headers so later reflashes are unplug and plug back in.
 4. Load the dump in EmuVT/MAME. Keep the first 512 KB "startup template" (CPU setup, **TFT init**, any opcode bit-swap), clear the menu region, and patch in a jump to our code.
 5. Write the synth in 6502 assembly (ca65 or asm6f), test it in an emulator, then write it back.
 
@@ -37,6 +37,24 @@ _Dec 8, 2026, updated after the teardown photos. Research only, no firmware yet.
 - There's already a NES synth to compare with: [SynthNes](https://avicr.itch.io/synthnes) (MIDI-driven, real NES hardware).
 
 **Zero-risk first step:** the chord engine and controls are plain NES code. I can write them as a normal `.nes` ROM that runs in any emulator (Mesen, or a phone NES app with a controller) **before anyone touches the soldering iron**. If you like the sound, the same code goes onto the Go Gamer via the steps above. If not, Path B.
+
+
+## Flash carrier (from Ian's close-up, Dec 9)
+
+The flash isn't soldered straight to the main board. It sits on a small daughterboard ("057-128", 231230) with castellated pads down both long edges. Factories use these so one main board takes whichever flash chip is cheapest that month, often a BGA part. The carrier almost always re-creates the standard **TSOP-48 NOR pinout** (pins 1–24 down one side, 25–48 back up the other), so the main board doesn't care which chip is fitted.
+
+**What that changes:**
+- **Removal is easier.** Castellated pads let go with hot air, or with flux and braid along each edge. There are no 0.5 mm TSOP legs to bend. Nothing on the chip itself gets touched.
+- **No TSOP adapter needed** if the pads follow the TSOP-48 order. Short wires from the carrier pads to a TSOP-48-to-DIP-48 breakout (or straight to the T48's TSOP-48 adapter pads) let the T48 treat it as a normal S29GL/MX29GL-style chip.
+- **It can be made socketable.** If the pad pitch is 1.27 mm, solder 1.27 mm header pins to the carrier and a matching female header to the main board's pads. After that every reflash is pull it out, program it, plug it back in. Check clearance first, because the LCD sits over this area.
+
+**Confirming the pinout before wiring anything:**
+1. Count the pads per side (24 + 24 = TSOP-48 layout) and measure the pitch (calipers across 10 pads).
+2. With the board unpowered, use a multimeter in continuity mode: standard TSOP-48 NOR has **VCC on pin 37** and **GND on pins 27 and 46**. Check those against the main board's 3.3 V rail and ground.
+3. Read the chip marking (angled light, or a phone macro photo) and pull its datasheet. A BGA chip on a TSOP-pattern carrier is fine.
+4. Optional cross-check: pin 47 is BYTE# (often tied to ground or VCC on the main board) and pin 11 is WE#.
+
+**Programming route:** lift the carrier, wire or socket it to the T48, **read twice and compare the two dumps** before writing anything. Keep that dump forever. Reading it in-circuit isn't worth trying, because the NES chip shares the bus and would fight the programmer.
 
 ## Path B: keep the stock board as a carrier, add an ESP32-S3
 
