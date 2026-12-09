@@ -66,10 +66,27 @@ Marking: **SAMSUNG K5L5563CAA-D770** (date code 1507, which looks like a 2015 ch
 - The carrier says "128", so the NES chip probably only uses half the flash (16 MB). The top address line is likely tied off on the carrier.
 - The two small resistors on the carrier (01C = 10 kΩ) are almost certainly pull-ups holding the RAM half and/or write-protect disabled. Leave them.
 
-**Carrier pinout.** Count the pads per side:
-- **24 per side → TSOP-48 NOR layout**: pin 1 = A15 … pin 37 VCC, 27/46 GND, 47 BYTE# (probably unused, x16 only).
-- **28 per side → TSOP-56 layout** (the usual 256 Mbit pinout, as on S29GL256): VCC 41, GND 30/43.
-Either way, confirm with the autoselect read below before writing anything.
+**Carrier pinout: 22 pads per side = the 44-pin SOP NOR layout** (Ian counted, Dec 9). This is the old 29LV160-style package (500 mil, **1.27 mm pitch**), and many famiclone boards are still laid out for it. Standard SOP-44 pinout ([MX29LV160 datasheet](https://www.insidegadgets.com/wp-content/uploads/2017/09/MX29LV160.pdf)), counting anticlockwise from pin 1:
+
+| Pins | Signal | | Pins | Signal |
+|---|---|---|---|---|
+| 1 | RESET# | | 23 | **VCC** |
+| 2–3 | A18, A17 | | 24–31 | Q4, Q12, Q5, Q13, Q6, Q14, Q7, Q15 |
+| 4–11 | A7 … A0 | | 32 | **GND** |
+| 12 | CE# | | 33 | BYTE# |
+| 13 | **GND** | | 34–42 | A16 … A8 |
+| 14 | OE# | | 43 | A19 |
+| 15–22 | Q0, Q8, Q1, Q9, Q2, Q10, Q3, Q11 | | 44 | WE# |
+
+**The catch:** a standard SOP-44 only reaches A19 (16 Mbit), but this carrier is labelled 128 (Mbit), which needs **3 more address lines (A20–A22)**. Famiclone makers usually put them on pins a real 16 Mbit chip doesn't strictly need. The likely candidates are **pin 1 (RESET#), pin 33 (BYTE#), and one of the two ground pins (13 or 32)**. That fits the two 10 kΩ resistors on the carrier, which would hold the real chip's RESET# and write-protect high, since those pins have been repurposed.
+
+**Checks (board unpowered, multimeter on continuity):**
+1. Find pin 1: look for a dot, a notch or a chamfered corner on the carrier's silkscreen.
+2. Pin 23 to the 3 V rail (U1's output / the pads by C3). That confirms the orientation.
+3. Pins 13 and 32 to ground. **If only one beeps, the other is an extra address line.**
+4. Pins 1 and 33: on a standard board they'd go to a pull-up or VCC. If they run toward the epoxy chip instead, they're address lines too.
+
+The DIY programmer settles any doubt: with the 41 standard pins wired, the ID read should return 0xEC. Then toggle each mystery pin while dumping. An address line changes the data, while a dead pin doesn't.
 
 ## Programming without a T48
 
@@ -79,7 +96,7 @@ Either way, confirm with the autoselect read below before writing anything.
 
 | Signal group | Lines | How |
 |---|---|---|
-| Address A0–A22 (or A23) | 23–24 | **3 × 74HC595** shift registers, 3 GPIO (data, clock, latch) |
+| Address A0–A19 + 3 extra (A20–A22) | 23 | **3 × 74HC595** shift registers (24 outputs), 3 GPIO (data, clock, latch) |
 | Data DQ0–DQ15 | 16 | Direct GPIO (bidirectional) |
 | CE#, OE#, WE#, RESET# | 4 | Direct GPIO |
 | Total GPIO | **23** | ESP32-S3 DevKitC or a Pico has enough. An original ESP32 is too tight. |
