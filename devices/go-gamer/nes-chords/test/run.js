@@ -78,16 +78,27 @@ function legato(degs, frames, mods) {
 }
 // 1: default (soft sound, up arp)
 for (const d of ["I", "V", "vi", "IV"]) chord(d, BEAT * 2);
-// 2: hold A = glide, over the arp
-legato(["I", "V", "vi", "IV"], BEAT * 2, ["A"]);
+// 2: hold A over the arp: tap chords, each rings on and fades into the next
+hold(["A"]); run(1);
+for (const d of ["I", "vi", "IV", "V"]) { tap(DIRS[d], 8); run(BEAT * 3); }
+release(["A"]); run(BEAT * 3);
 // 3: hold B = layer (pad) under the arp; it rings on after the d-pad lets go
 hold(["B"]); run(1);
 for (const d of ["I", "V", "vi", "IV"]) chord(d, BEAT * 2);
 run(BEAT * 2); release(["B"]); run(BEAT);
 hold(["B"]); run(1); hold(DIRS.vi); run(37); shot("11_balls"); run(5); shot("12_balls"); release(DIRS.vi); release(["B"]); run(10);
-// 4: arp off, strings, glide: chords slide into each other
+// 4: ambient: arp off, strings, hold A and tap chords; they blend into each other
 menu([[0, 4], [1, -1]], "04_menu");
-legato(["I", "vi", "IV", "V", "I"], BEAT * 3, ["A"]);
+hold(["A"]); run(1);
+for (const d of ["I", "vi", "iii", "IV", "I8", "V", "I"]) { tap(DIRS[d], 8); run(BEAT * 4); }
+shot("13_ambient");
+release(["A"]); run(BEAT * 5);
+// and on dream
+menu([[0, 7]]);
+hold(["A"]); run(1);
+for (const d of ["vi", "IV", "I", "V"]) { tap(DIRS[d], 8); run(BEAT * 4); }
+release(["A"]); run(BEAT * 5);
+menu([[0, -7]]);
 // 5: drums on, back to the up arp, a quick tour of the other sounds with glide + layer
 menu([[1, 1], [4, 1]]);
 let cur = 4;

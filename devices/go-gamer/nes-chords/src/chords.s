@@ -8,7 +8,9 @@
 ;   D-pad (8 ways)   play the chord on that scale degree
 ;                    Up I, Up-Right ii, Right iii, Down-Right IV,
 ;                    Down V, Down-Left vi, Left vii, Up-Left I (octave up)
-;   A (hold)         glide: notes slide into each other
+;   A (hold)         hold + fade: the chord rings on after you let go of
+;                    the d-pad, and each new chord fades and glides out of
+;                    the last one. Let go of A and it fades away.
 ;   B (hold)         layer: a sustained pad under the arp (keeps sounding
 ;                    while B is held, even with the d-pad let go)
 ;   Start            open / close the settings: d-pad up/down picks a line,
@@ -177,6 +179,11 @@ accent:     .res 1
 accent2:    .res 1
 bx:         .res 3      ; ball x per voice
 sp_i:       .res 1
+mixv:       .res 2      ; per-pulse fade level 0..15
+xf_st:      .res 2      ; 0 idle, 1 fading out, 2 fading in
+xf_dly:     .res 2
+xf_note:    .res 2      ; note to move to at the bottom of the fade ($FF none)
+rel_slow:   .res 1      ; letting go of A: long release
 glide_on:   .res 1      ; A held
 glide_spd:  .res 1      ; 0 short 1 medium 2 long
 layer_on:   .res 1      ; B held
@@ -298,8 +305,11 @@ reset:
     sta octave
     lda #$A7
     sta rng
-    lda #1
-    sta glide_spd           ; medium glide
+    lda #2
+    sta glide_spd           ; long, ambient fades
+    lda #15
+    sta mixv
+    sta mixv+1
     lda #ST_UP
     sta style
     lda #3
@@ -587,8 +597,13 @@ handle_input:
     bne @r
     lda pad
     and #BTN_A
+    cmp glide_on
+    beq :+
     sta glide_on
-    lda pad
+    cmp #0
+    bne :+
+    jsr a_release
+:   lda pad
     and #(BTN_A|BTN_B)
     eor mods
     and #BTN_B
@@ -611,7 +626,12 @@ on_dir:
 @play:
     lda #0
     sta cur_mods
-    jsr rec_live
+    lda dir
+    bne :+
+    lda glide_on            ; A held: the chord rings on
+    beq :+
+    rts
+:   jsr rec_live
     lda dir
     bne :+
     lda loop_st             ; let go while a loop plays: the loop comes back
@@ -621,6 +641,103 @@ on_dir:
     jmp apply_val
 :   lda dir
     jmp apply_dir
+
+; A held, new chord: each pulse fades down, moves (gliding) to its new
+; note and fades back up, pulse 2 a little after pulse 1, so the chords
+; blend into each other. The bass glides across.
+fade_to:                    ; A = 1..8
+    sec
+    sbc #1
+    sta degree
+    jsr compute_chord
+    lda #0
+    sta rel_slow
+    lda style
+    bne @arp
+    lda bv1
+    sta xf_note
+    lda bv2
+    sta xf_note+1
+    jmp @go
+@arp:
+    lda #$FF                ; arps pick up the new chord themselves
+    sta xf_note
+    sta xf_note+1
+    jsr chord_retune
+@go:
+    lda #1
+    sta xf_st
+    sta xf_st+1
+    lda #0
+    sta xf_dly
+    ldx glide_spd
+    lda xf_delay_t,x
+    sta xf_dly+1
+    lda bassm
+    jsr tri_on
+    jmp show_chord
+
+; A let go: with nothing on the d-pad, the held chord fades away
+a_release:
+    lda dir
+    bne @r
+    lda gate
+    beq @r
+    jsr rec_live
+    lda loop_st
+    cmp #LS_PLAY
+    bne :+
+    lda loop_val
+    jmp apply_val
+:   lda #1
+    sta rel_slow
+    jmp chord_off
+@r: rts
+
+; per frame: run the fades
+xf_tick:
+    ldx glide_spd
+    lda xf_mask_t,x
+    sta tmp3
+    ldx #0
+@l:
+    lda xf_st,x
+    beq @n
+    lda xf_dly,x
+    beq :+
+    dec xf_dly,x
+    jmp @n
+:   lda lfo
+    and tmp3
+    bne @n
+    lda xf_st,x
+    cmp #1
+    bne @in
+    lda mixv,x              ; fading out
+    cmp #4
+    bcc @swap
+    dec mixv,x
+    jmp @n
+@swap:
+    lda xf_note,x
+    cmp #$FF
+    beq :+
+    sta vnote,x
+:   lda #2
+    sta xf_st,x
+    jmp @n
+@in:
+    lda mixv,x
+    cmp #15
+    bcc :+
+    lda #0
+    sta xf_st,x
+    jmp @n
+:   inc mixv,x
+@n: inx
+    cpx #2
+    bne @l
+    rts
 
 ; ---------------------------------------------------------------- settings menu
 menu_open:
@@ -873,13 +990,21 @@ menu_value:
 apply_dir:
     cmp #0
     bne :+
+    ldx glide_on            ; A held: let it ring
+    bne @r
     jmp chord_off
+:   ldx glide_on            ; A held over a sounding chord: fade into the new one
+    beq :+
+    ldx gate
+    beq :+
+    jmp fade_to
 :   sec
     sbc #1
     sta degree
     jsr compute_chord
     jsr chord_on
     jmp show_chord
+@r: rts
 
 ; A = recorded state byte: low nibble dir, bits 4-5 = A/B
 apply_val:
@@ -1399,6 +1524,13 @@ reset_vprev:
 
 ; ---------------------------------------------------------------- voices
 chord_on:
+    lda #0                  ; cancel any fade
+    sta xf_st
+    sta xf_st+1
+    sta rel_slow
+    lda #15
+    sta mixv
+    sta mixv+1
     lda #1
     sta gate
     sta have_chord
@@ -1501,7 +1633,10 @@ chord_off:
     bne :+
     ldx #1
     jsr pulse_release
-:   jmp tri_off
+:   lda rel_slow            ; slow release: the bass stops with the pulses
+    bne :+
+    jmp tri_off
+:   rts
 
 ; X = channel, A = note
 pulse_trig:
@@ -1739,7 +1874,17 @@ tone:
 
 env:
     inc lfo
-    ldx #0
+    jsr xf_tick
+    lda rel_slow            ; slow release over: bass off
+    beq :+
+    lda gate
+    bne :+
+    lda vvol
+    ora vvol+1
+    bne :+
+    sta rel_slow
+    jsr tri_off
+:   ldx #0
 @el:
     inc vage,x
     bne :+
@@ -1761,6 +1906,12 @@ env:
 @rel:
     lda vvol,x
     beq @en
+    lda rel_slow
+    beq :+
+    lda lfo
+    and #3
+    bne @en
+:
     dec vvol,x
 @en:
     inx
@@ -1791,7 +1942,14 @@ sust_rate:
     bcs @r
     lda #8
     sta tmp
-@r: rts
+@r: lda glide_on             ; A held: chords ring on
+    beq :+
+    lda tmp
+    cmp #8
+    bcs :+
+    lda #8
+    sta tmp
+:   rts
 
 ; write the APU registers from the voice state, with the sound's effects
 audio_out:
@@ -1933,6 +2091,24 @@ audio_out:
     bcs @nosw
     sta tmp4
 @nosw:
+    lda mixv,x              ; fades
+    cmp #15
+    bcs @nomix
+    tay
+    lda #0
+    cpy #0
+    beq @m0
+:   clc
+    adc tmp4
+    dey
+    bne :-
+@m0:
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sta tmp4
+@nomix:
     lda fx
     and #FX_TREM
     beq :+
@@ -2962,7 +3138,7 @@ s_empty_loop: .byte "EMPTY", 0
 s_clear:    .byte "< CLEAR >", 0
 mlabel_o: .byte "SOUND", 0
 mlabel_a: .byte "ARP", 0
-mlabel_g: .byte "GLIDE (A)", 0
+mlabel_g: .byte "FADE (A)", 0
 mlabel_l: .byte "LAYER (B)", 0
 mlabel_b: .byte "DRUM", 0
 mlabel_t: .byte "TEMPO", 0
@@ -2976,6 +3152,8 @@ g_long:  .byte "LONG", 0
 glide_lo: .lobytes g_short, g_med, g_long
 glide_hi: .hibytes g_short, g_med, g_long
 glide_k:  .byte 2, 3, 4                       ; period moves 1/2^k of the way per frame
+xf_mask_t: .byte 0, 1, 3                      ; fade steps every 1 / 2 / 4 frames
+xf_delay_t: .byte 6, 12, 24                   ; pulse 2 starts its fade this much later
 y_pad:   .byte "PAD", 0
 y_drone: .byte "DRONE", 0
 y_oct:   .byte "OCTAVE", 0
