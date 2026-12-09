@@ -56,6 +56,46 @@ The flash isn't soldered straight to the main board. It sits on a small daughter
 
 **Programming route:** lift the carrier, wire or socket it to the T48, **read twice and compare the two dumps** before writing anything. Keep that dump forever. Reading it in-circuit isn't worth trying, because the NES chip shares the bus and would fight the programmer.
 
+## The flash chip, identified (Dec 9)
+
+Marking: **SAMSUNG K5L5563CAA-D770** (date code 1507, which looks like a 2015 chip reused in a 2023 board, normal for these toys). ([datasheet summary](https://www.datasheetcafe.com/k5l5563caa-d770-datasheet-pdf/))
+- A multi-chip package: **256 Mbit NOR flash (16M × 16)** plus 64 Mbit pseudo-SRAM, in an **84-ball BGA**. That's why it's on a carrier: nobody hand-solders that, and the carrier turns it into an edge-pad part.
+- **2.7–3.1 V.** Don't run it from 5 V, and 3.0 V is safer than 3.3 V for long sessions.
+- AMD-style NOR command set: 555/2AA unlock, A0 program, 80/30 sector erase, 90 autoselect. Samsung's manufacturer ID is **0xEC**, which makes a handy wiring check (below).
+- The carrier says "128", so the NES chip probably only uses half the flash (16 MB). The top address line is likely tied off on the carrier.
+- The two small resistors on the carrier (01C = 10 kΩ) are almost certainly pull-ups holding the RAM half and/or write-protect disabled. Leave them.
+
+**Carrier pinout.** Count the pads per side:
+- **24 per side → TSOP-48 NOR layout**: pin 1 = A15 … pin 37 VCC, 27/46 GND, 47 BYTE# (probably unused, x16 only).
+- **28 per side → TSOP-56 layout** (the usual 256 Mbit pinout, as on S29GL256): VCC 41, GND 30/43.
+Either way, confirm with the autoselect read below before writing anything.
+
+## Programming without a T48
+
+**Arduino Uno: no.** It's 5 V logic, which would damage a 3 V chip without level shifters on about 45 lines, and it only has 20 pins.
+
+**ESP32-S3 (or a Raspberry Pi Pico): yes.** Both run 3.3 V logic and have native USB.
+
+| Signal group | Lines | How |
+|---|---|---|
+| Address A0–A22 (or A23) | 23–24 | **3 × 74HC595** shift registers, 3 GPIO (data, clock, latch) |
+| Data DQ0–DQ15 | 16 | Direct GPIO (bidirectional) |
+| CE#, OE#, WE#, RESET# | 4 | Direct GPIO |
+| Total GPIO | **23** | ESP32-S3 DevKitC or a Pico has enough. An original ESP32 is too tight. |
+
+Parts: 3 × 74HC595, a breadboard, 30 AWG wire-wrap wire, a 3.0 V supply for the chip (an LDO or the dev board's 3V3 through a small diode). About $5 if you already have the board.
+
+Process:
+1. Lift the carrier and solder thin wires to its pads (or put it on 1.27 mm headers).
+2. **Wiring check:** send the autoselect sequence (AA→555, 55→2AA, 90→555, then read address 0). It should return **0x00EC**. If it doesn't, the wiring or pinout is wrong, and no writes happen until it does.
+3. **Dump:** read all words and stream them over USB serial. The full 32 MB takes roughly 1–2 minutes. Dump twice and compare checksums.
+4. **Write:** erase only the sectors that change (the menu region), then word-program them. That's seconds to a minute, not a full-chip rewrite.
+5. Verify by reading back, then re-solder or plug the carrier back in.
+
+I'd write the programmer firmware (ESP32-S3 with ESP-IDF, or Arduino) plus a small Python script on the Mac for dump/flash/verify.
+
+**T48 vs DIY:** the T48 (~$70) is quicker to get going and well proven, but it won't list this Samsung part, so you'd pick a compatible TSOP NOR and turn off the ID check. The DIY programmer costs almost nothing, we fully understand it, and it can be reused for the next reflash. Both need the carrier lifted and wired.
+
 ## Path B: keep the stock board as a carrier, add an ESP32-S3
 
 The stock board is more useful than expected. It keeps doing everything except "think".
