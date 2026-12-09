@@ -49,7 +49,7 @@ ST_GATE     = 6
 MENU_ITEMS  = 7
 LONG_PRESS  = 40            ; frames Select must be held to clear the loop
 NUM_PATCHES = 12
-NUM_GLIDES  = 5
+NUM_GLIDES  = 11
 NUM_LAYERS  = 3
 FX_VIB      = 1             ; sound effects, per patch (p_fx)
 FX_PWM      = 2
@@ -305,8 +305,8 @@ reset:
     sta octave
     lda #$A7
     sta rng
-    lda #1
-    sta glide_spd           ; medium, ambient fades
+    lda #4
+    sta glide_spd           ; crossfade over 4 beats (1 bar)
     lda #15
     sta mixv
     sta mixv+1
@@ -670,8 +670,6 @@ fade_to:                    ; A = 1..8
     sta xf_dly+1
     lda #23                 ; steps: pulse 1 starts once pulse 2 is half back up
     sta xf_dly
-    lda #1
-    sta xf_cnt
     jmp show_chord
 
 ; A let go: with nothing on the d-pad, the held chord fades away
@@ -692,13 +690,29 @@ a_release:
 @r: rts
 
 ; per frame: run the fades
+; A crossfade is XF_STEPS steps long, spread over the XFADE (A) number
+; of beats at the current tempo: xf_inc (8.8 steps per frame, from
+; tools/gen.py) is added up each frame and the whole steps are run.
 xf_tick:
-    dec xf_cnt              ; one fade step every xf_rate_t frames
-    beq :+
-    rts
-:   ldx glide_spd
-    lda xf_rate_t,x
+    ldx tempo
+    lda mul11,x
+    clc
+    adc glide_spd
+    tax
+    lda xf_cnt              ; (fraction)
+    clc
+    adc xf_inc_lo,x
     sta xf_cnt
+    lda #0
+    adc xf_inc_hi,x
+    beq @r
+    sta tmp3
+:   jsr xf_step
+    dec tmp3
+    bne :-
+@r: rts
+
+xf_step:
     ldx #0
 @l:
     lda xf_st,x
@@ -3092,16 +3106,21 @@ mlabel_k: .byte "KEY", 0
 mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_g, mlabel_l, mlabel_b, mlabel_t, mlabel_k
 mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_g, mlabel_l, mlabel_b, mlabel_t, mlabel_k
 menu_rows: .byte ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB2, ROW_STYLE, ROW_SOUND, ROW_LOOP
-g_short: .byte "SHORT 4S", 0
-g_med:   .byte "MEDIUM 5S", 0
-g_long:  .byte "LONG 7S", 0
-g_xl:    .byte "LONGER 11S", 0
-g_xxl:   .byte "GLACIAL 14S", 0
-glide_lo: .lobytes g_short, g_med, g_long, g_xl, g_xxl
-glide_hi: .hibytes g_short, g_med, g_long, g_xl, g_xxl
-; frames per fade step. A crossfade is 53 steps (pulse 2 out and in, pulse 1
-; starting half way): 4 -> 3.5 s, 6 -> 5.3, 8 -> 7, 12 -> 10.6, 16 -> 14 s
-xf_rate_t: .byte 4, 6, 8, 12, 16
+; crossfade length in beats (tools/gen.py XF_BEATS must match)
+xb0:  .byte "1/2 BEAT", 0
+xb1:  .byte "1 BEAT", 0
+xb2:  .byte "2 BEATS", 0
+xb3:  .byte "3 BEATS", 0
+xb4:  .byte "4 BEATS", 0
+xb5:  .byte "6 BEATS", 0
+xb6:  .byte "8 BEATS", 0
+xb7:  .byte "12 BEATS", 0
+xb8:  .byte "16 BEATS", 0
+xb9:  .byte "24 BEATS", 0
+xb10: .byte "32 BEATS", 0
+glide_lo: .lobytes xb0, xb1, xb2, xb3, xb4, xb5, xb6, xb7, xb8, xb9, xb10
+glide_hi: .hibytes xb0, xb1, xb2, xb3, xb4, xb5, xb6, xb7, xb8, xb9, xb10
+mul11:    .byte 0, 11, 22, 33, 44, 55, 66, 77
 y_pad:   .byte "PAD", 0
 y_drone: .byte "DRONE", 0
 y_oct:   .byte "OCTAVE", 0

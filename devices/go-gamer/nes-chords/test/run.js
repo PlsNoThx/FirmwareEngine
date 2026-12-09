@@ -93,12 +93,12 @@ hold(["A"]); run(1);
 for (const d of ["I", "vi", "iii", "IV", "I8", "V", "I"]) { tap(DIRS[d], 8); run(BEAT * 4); }
 shot("13_ambient");
 release(["A"]); run(BEAT * 5);
-// and on dream, with the longest (glacial, 14 s) crossfade
-menu([[0, 7], [2, 3]], "14_glacial");
+// and on dream, with a 16-beat crossfade (8.6 s at 112 BPM)
+menu([[0, 7], [2, 4]], "14_xfade16");
 hold(["A"]); run(1);
-for (const d of ["vi", "IV", "I"]) { tap(DIRS[d], 8); run(60 * 14); }
+for (const d of ["vi", "IV", "I"]) { tap(DIRS[d], 8); run(60 * 9); }
 release(["A"]); run(BEAT * 5);
-menu([[0, -7], [2, -3]]);
+menu([[0, -7], [2, -4]]);
 // 5: drums on, back to the up arp, a quick tour of the other sounds with glide + layer
 menu([[1, 1], [4, 1]]);
 let cur = 4;

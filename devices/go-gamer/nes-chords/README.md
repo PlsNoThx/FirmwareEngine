@@ -22,8 +22,9 @@ Each button does one thing.
 The d-pad plays plain triads of the key; A and B no longer change the chord.
 
 Settings, in order: **sound** (12 chip sounds, below), **arp** (off, up,
-down, up-down, random, octaves, gate), **xfade (A)** time (short 4 s,
-medium 5 s, long 7 s, longer 11 s, glacial 14 s; medium by default), **layer** (pad = the chord's middle note, drone = the key's root,
+down, up-down, random, octaves, gate), **xfade (A)** length in beats,
+locked to the tempo (1/2, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32; 4 by default,
+so at 112 BPM 4 beats is 2.1 s and 32 beats is 17 s), **layer** (pad = the chord's middle note, drone = the key's root,
 octave = the chord root an octave up), **drum** (off, rock, funk),
 **tempo** (75–225 BPM) and **key** (C major, C minor, D♭ major, ... B
 minor). Clearing the loop is a long press on Select.
