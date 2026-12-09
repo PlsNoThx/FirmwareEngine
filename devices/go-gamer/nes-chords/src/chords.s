@@ -13,7 +13,8 @@
 ;   A+B (hold)       sus4
 ;   Start (tap)      loop: arm -> record from the first chord -> tap to play
 ;                    -> tap to stop -> tap to play again. Hold Start to clear.
-;   Start + Left/Right  key down/up a fifth    Start + Up/Down  octave
+;   Start + Left/Right  key down/up a fifth
+;   Start + Up       octave (wraps)            Start + Down     drum pattern
 ;   Start + A        play style                Start + B        sound
 ;   Start + Up-Right/Down-Right tempo          Start + Up-Left/Down-Left mode
 ;   Select           same as a Start tap (stand-in for the Go Gamer's Reset)
@@ -38,6 +39,7 @@ NUM_MODES   = 5
 NUM_STYLES  = 4
 NUM_PATCHES = 5
 NUM_TEMPOS  = 8
+NUM_DRUMS   = 5
 
 ; row ids (each has a 32-byte buffer and is copied to the screen in vblank)
 ROW_KEY   = 0
@@ -141,6 +143,13 @@ loop_val:   .res 1
 cell:       .res 1
 cell_cnt:   .res 2
 cell_len:   .res 2
+drum_pat:   .res 1
+drum_step:  .res 1
+drum_cnt:   .res 1
+hat_vol:    .res 1
+hat_rate:   .res 1
+hat_cnt:    .res 1
+hat_per:    .res 1
 sblen:      .res 1
 sb:         .res 20
 
@@ -151,6 +160,7 @@ ev_th:      .res MAX_EVENTS
 ev_v:       .res MAX_EVENTS
 
 .include "gen.inc"
+.include "dpcm.inc"
 
 .segment "CODE"
 
@@ -247,6 +257,14 @@ reset:
     sta $400A
     lda #$08
     sta $400B
+    lda #$30
+    sta $400C
+    lda #$00
+    sta $400E
+    lda #$08
+    sta $400F
+    lda #DMC_CENTER
+    sta $4011
 
     jsr refresh_status
     jsr show_ready
@@ -267,6 +285,7 @@ main:
     jsr read_pad
     jsr handle_input
     jsr loop_tick
+    jsr drum_tick
     jsr audio_tick
     jsr audio_out
     jmp main
@@ -538,20 +557,19 @@ on_dir:
 @key_ok:
     sta key
     jmp @chg
-:   cmp #1                  ; up: octave up
+:   cmp #1                  ; up: next octave (2..5, wraps)
     bne :+
-    lda octave
-    cmp #5
-    bcs @x
     inc octave
-    jmp @oct
-:   cmp #5                  ; down: octave down
-    bne :+
     lda octave
-    cmp #3
-    bcc @x
-    dec octave
+    cmp #6
+    bcc @oct
+    lda #2
+    sta octave
     jmp @oct
+:   cmp #5                  ; down: next drum pattern
+    bne :+
+    jsr drums_next
+    jmp @chg
 :   cmp #2                  ; up-right: faster
     bne :+
     lda tempo
@@ -681,6 +699,7 @@ rec_live:
     beq @r
     lda #LS_REC
     sta loop_st
+    jsr drum_sync
     lda #0
     sta rec_t
     sta rec_t+1
@@ -727,7 +746,8 @@ loop_finish:
     bne :+
     lda #1
     sta loop_len
-:   ; progress cell length = len / 16 (at least 1)
+:   jsr quantise_loop
+    ; progress cell length = len / 16 (at least 1)
     lda loop_len+1
     sta cell_len+1
     lda loop_len
@@ -744,6 +764,7 @@ loop_finish:
 loop_start_play:
     lda #LS_PLAY
     sta loop_st
+    jsr drum_sync
     lda #0
     sta loop_pos
     sta loop_pos+1
@@ -796,7 +817,8 @@ loop_tick:
     lda loop_pos+1
     cmp loop_len+1
     bne @cell
-    lda #0                  ; wrap to the top
+    jsr drum_sync           ; wrap to the top, drums back to beat 1
+    lda #0
     sta loop_pos
     sta loop_pos+1
     sta ev_i
@@ -1438,6 +1460,177 @@ audio_out:
     sta $4008
     rts
 
+; ---------------------------------------------------------------- drums
+; kick + snare on the sample (DPCM) channel, hi-hats on the noise channel,
+; 16 steps of 16th notes at the current tempo
+drum_tick:
+    lda drum_pat
+    beq @hat
+    dec drum_cnt
+    bne @hat
+    ldx tempo
+    lda tempo_frames,x
+    sta drum_cnt
+    lda drum_pat
+    asl a
+    asl a
+    asl a
+    asl a
+    ora drum_step
+    tax
+    lda drum_patterns,x
+    sta tmp
+    and #(DR_KICK|DR_SNARE)     ; 1 kick, 2 snare, 3 both -> sample 0/1/2
+    beq @hats
+    tax
+    dex
+    jsr dmc_play
+@hats:
+    lda tmp
+    and #DR_HAT
+    beq :+
+    lda #7
+    sta hat_vol
+    lda #1
+    sta hat_rate
+    sta hat_cnt
+    sta hat_per
+:   lda tmp
+    and #DR_OPEN
+    beq :+
+    lda #6
+    sta hat_vol
+    lda #3
+    sta hat_rate
+    sta hat_cnt
+    lda #2
+    sta hat_per
+:   inc drum_step
+    lda drum_step
+    and #15
+    sta drum_step
+@hat:
+    lda hat_vol
+    beq @out
+    dec hat_cnt
+    bne @out
+    lda hat_rate
+    sta hat_cnt
+    dec hat_vol
+@out:
+    lda hat_vol
+    ora #$30
+    sta $400C
+    lda hat_per
+    sta $400E
+    rts
+
+; X = sample (0 kick, 1 snare, 2 kick + snare)
+dmc_play:
+    lda #$0F
+    sta $4015
+    lda dmc_rate,x
+    sta $4010
+    lda dmc_addr,x
+    sta $4012
+    lda dmc_len,x
+    sta $4013
+    lda #$1F
+    sta $4015
+    rts
+
+; restart the pattern on beat 1 (next frame)
+drum_sync:
+    lda #0
+    sta drum_step
+    lda #1
+    sta drum_cnt
+    rts
+
+drums_next:
+    inc drum_pat
+    lda drum_pat
+    cmp #NUM_DRUMS
+    bcc :+
+    lda #0
+    sta drum_pat
+    sta hat_vol
+    lda #$0F                ; stop any sample
+    sta $4015
+    rts
+:   cmp #1
+    bne :+
+    jmp drum_sync
+:   rts
+
+; with drums on, snap the loop length to a whole number of 16th steps
+quantise_loop:
+    lda drum_pat
+    bne :+
+    rts
+:   ldx tempo
+    lda tempo_frames,x
+    sta tmp                 ; f = frames per step
+    lsr a
+    sta tmp2                ; f / 2
+    lda loop_len
+    sta loop_pos
+    lda loop_len+1
+    sta loop_pos+1
+    lda #0
+    sta ptr2
+    sta ptr2+1              ; q
+@div:
+    lda loop_pos+1
+    bne @sub
+    lda loop_pos
+    cmp tmp
+    bcc @rem
+@sub:
+    lda loop_pos
+    sec
+    sbc tmp
+    sta loop_pos
+    lda loop_pos+1
+    sbc #0
+    sta loop_pos+1
+    inc ptr2
+    bne @div
+    inc ptr2+1
+    jmp @div
+@rem:
+    lda loop_pos            ; round to the nearest step
+    cmp tmp2
+    bcc :+
+    inc ptr2
+    bne :+
+    inc ptr2+1
+:   lda ptr2
+    ora ptr2+1
+    bne :+
+    inc ptr2                ; at least one step
+:   lda #0
+    sta loop_len
+    sta loop_len+1
+@mul:
+    lda ptr2
+    ora ptr2+1
+    beq @done
+    lda loop_len
+    clc
+    adc tmp
+    sta loop_len
+    lda loop_len+1
+    adc #0
+    sta loop_len+1
+    lda ptr2
+    bne :+
+    dec ptr2+1
+:   dec ptr2
+    jmp @mul
+@done:
+    rts
+
 ; ---------------------------------------------------------------- display
 ; string builder
 sb_reset:
@@ -1632,6 +1825,21 @@ refresh_status:
     jsr sb_str
     ldx #ROW_SOUND
     ldy #2
+    jsr row_put
+    jsr sb_reset
+    lda #<s_drums
+    sta ptr
+    lda #>s_drums
+    sta ptr+1
+    jsr sb_str
+    ldx drum_pat
+    lda drum_lo,x
+    sta ptr
+    lda drum_hi,x
+    sta ptr+1
+    jsr sb_str
+    ldx #ROW_SOUND
+    ldy #17
     jsr row_put
 
     lda #1
@@ -1908,7 +2116,7 @@ static_text:
     AT 25, 2
     .byte "START: LOOP  (HOLD: CLEAR)", 0
     AT 26, 2
-    .byte "START+L/R KEY  U/D OCTAVE", 0
+    .byte "START+L/R KEY UP OCT DN DRUMS", 0
     AT 27, 2
     .byte "START+A STYLE  START+B SOUND", 0
     AT 28, 2
@@ -1948,6 +2156,32 @@ p_sust: .byte 8,    6,    8,    0,    2
 p_rate: .byte 4,    3,    4,    2,    5
 
 tempo_frames: .byte 12, 10, 9, 8, 7, 6, 5, 4
+
+; drum patterns: 16 steps each. K kick, S snare, H closed hat, O open hat
+DR_KICK  = 1
+DR_SNARE = 2
+DR_HAT   = 4
+DR_OPEN  = 8
+K = DR_KICK
+S = DR_SNARE
+H = DR_HAT
+O = DR_OPEN
+drum_patterns:
+    ;     1    e    +    a    2    e    +    a    3    e    +    a    4    e    +    a
+    .byte 0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0   ; off
+    .byte K|H, 0,   H,   0,   S|H, 0,   H,   0,   K|H, 0,   K|H, 0,   S|H, 0,   H,   0   ; rock
+    .byte K|H, 0,   O,   0,   K|S, 0,   O,   0,   K|H, 0,   O,   0,   K|S, 0,   O,   H   ; disco
+    .byte K|H, 0,   H,   0,   H,   0,   H,   0,   S|H, 0,   H,   K,   H,   0,   H,   0   ; half-time
+    .byte K|H, H,   H,   K|H, S|H, H,   H,   H,   H,   H,   K|H, H,   S|H, H,   O,   H   ; funk
+s_drums: .byte "DRUMS ", 0
+d_off:   .byte "OFF", 0
+d_rock:  .byte "ROCK", 0
+d_disco: .byte "DISCO", 0
+d_half:  .byte "HALF", 0
+d_funk:  .byte "FUNK", 0
+drum_lo: .lobytes d_off, d_rock, d_disco, d_half, d_funk
+drum_hi: .hibytes d_off, d_rock, d_disco, d_half, d_funk
+
 
 ; keyboard: white keys C D E F G A B
 white_pc:    .byte 0, 2, 4, 5, 7, 9, 11
@@ -2058,6 +2292,9 @@ romu_lo: .lobytes ru1, ru2, ru3, ru4, ru5, ru6, ru7
 romu_hi: .hibytes ru1, ru2, ru3, ru4, ru5, ru6, ru7
 roml_lo: .lobytes rl1, rl2, rl3, rl4, rl5, rl6, rl7
 roml_hi: .hibytes rl1, rl2, rl3, rl4, rl5, rl6, rl7
+
+.segment "DPCM"
+    .incbin "dpcm.bin"
 
 .segment "VECTORS"
     .addr nmi, reset, irq

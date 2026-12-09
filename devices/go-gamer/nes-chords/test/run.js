@@ -69,6 +69,9 @@ hold(["START"]); run(2); tap(["A"]); tap(["B"]); tap(["B"]); tap(["B"]); release
 for (const d of ["ii", "V", "I", "IV"]) chord(d, BEAT * 3, ["B"]);
 // 5: back to block + square, record a loop, let it play twice, jam over it
 hold(["START"]); run(2); tap(["A"]); tap(["A"]); tap(["B"]); release(["START"]); run(4);
+hold(["START"]); run(2); tap(["D"]); release(["START"]); run(4);   // drums: ROCK
+run(BEAT * 4);
+shot("05b_drums");
 tap(["START"]);              // arm
 shot("06_armed");
 for (const d of ["vi", "IV", "I", "V"]) chord(d, BEAT * 2 - 7);
@@ -83,6 +86,8 @@ run(BEAT * 6);
 hold(["START"]); run(2); tap(["R"]); release(["START"]); run(4);
 run(BEAT * 8);
 shot("08_loop_transposed");
+hold(["START"]); run(2); tap(["D"]); tap(["D"]); tap(["D"]); release(["START"]); run(4);   // drums: FUNK
+run(BEAT * 8);
 tap(["START"]);              // stop
 run(30);
 shot("09_loop_stopped");

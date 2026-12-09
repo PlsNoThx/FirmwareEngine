@@ -20,7 +20,8 @@ Only the buttons the Go Gamer really has are used: d-pad, A, B and Start.
 | Tap **Start** | **Loop**: first tap arms it, recording starts on your first chord, tap again to play it back, tap to stop, tap to play again |
 | Hold **Start** (¾ s) | Clear the loop |
 | Start + Left/Right | Key down/up a fifth (transposes a playing loop too) |
-| Start + Up/Down | Octave |
+| Start + Up | Octave (2–5, wraps round) |
+| Start + Down | Drum pattern: off, rock, disco, half-time, funk |
 | Start + A / Start + B | Play style (block, strum, arpeggio, oom-pah) / sound (square, pulse, thin, pluck, bell) |
 | Start + Up-Right / Down-Right | Tempo up/down (75–225 BPM) |
 | Start + Up-Left / Down-Left | Mode: major, minor, dorian, mixolydian, harmonic minor |
@@ -34,6 +35,19 @@ comes back when you let go. Up to 128 chord changes per loop; free length
 
 The screen shows the chord name, its Roman numeral, and a keyboard with the
 chord tones lit.
+
+## Drums
+
+Kick and snare are real samples on the NES sample (DPCM) channel, made by
+`tools/drums.py` (a pitch-dropping sine kick, a tone + noise snare, and a
+combined hit for when both land together). The hi-hats are on the noise
+channel. Patterns are 16 steps of 16th notes at the current tempo.
+
+With drums on, the loop locks to them: recording starts the beat on your
+first chord, the loop length snaps to the nearest 16th step when you end
+it, and the pattern restarts on beat 1 every time the loop comes round.
+Drums keep running when the loop stops, and Start + Down back to "off"
+silences them.
 
 ## Sound
 
@@ -49,7 +63,7 @@ Needs [cc65](https://cc65.github.io/) (`ca65`/`ld65`) and Python 3.
 
     make            # -> build/chords.nes
 
-`tools/gen.py` makes the graphics (public-domain font8x8, 2x big font,
+`tools/drums.py` makes the drum samples. `tools/gen.py` makes the graphics (public-domain font8x8, 2x big font,
 keyboard tiles) and the note-period table.
 
 ## Test
