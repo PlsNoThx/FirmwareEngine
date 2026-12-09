@@ -49,7 +49,7 @@ ST_GATE     = 6
 MENU_ITEMS  = 7
 LONG_PRESS  = 40            ; frames Select must be held to clear the loop
 NUM_PATCHES = 12
-NUM_GLIDES  = 3
+NUM_GLIDES  = 5
 NUM_LAYERS  = 3
 FX_VIB      = 1             ; sound effects, per patch (p_fx)
 FX_PWM      = 2
@@ -185,6 +185,7 @@ xf_dly:     .res 2
 xf_note:    .res 2      ; note each pulse takes at the bottom of its fade
 xf_bass:    .res 1
 rel_slow:   .res 1      ; letting go of A: long release
+xf_cnt:     .res 1
 glide_on:   .res 1      ; A held
 glide_spd:  .res 1      ; 0 short 1 medium 2 long
 layer_on:   .res 1      ; B held
@@ -304,8 +305,8 @@ reset:
     sta octave
     lda #$A7
     sta rng
-    lda #2
-    sta glide_spd           ; long, ambient fades
+    lda #1
+    sta glide_spd           ; medium, ambient fades
     lda #15
     sta mixv
     sta mixv+1
@@ -667,9 +668,10 @@ fade_to:                    ; A = 1..8
     sta xf_st+1
     lda #0
     sta xf_dly+1
-    ldx glide_spd
-    lda xf_delay_t,x
+    lda #23                 ; steps: pulse 1 starts once pulse 2 is half back up
     sta xf_dly
+    lda #1
+    sta xf_cnt
     jmp show_chord
 
 ; A let go: with nothing on the d-pad, the held chord fades away
@@ -691,9 +693,12 @@ a_release:
 
 ; per frame: run the fades
 xf_tick:
-    ldx glide_spd
-    lda xf_mask_t,x
-    sta tmp3
+    dec xf_cnt              ; one fade step every xf_rate_t frames
+    beq :+
+    rts
+:   ldx glide_spd
+    lda xf_rate_t,x
+    sta xf_cnt
     ldx #0
 @l:
     lda xf_st,x
@@ -702,10 +707,7 @@ xf_tick:
     beq :+
     dec xf_dly,x
     jmp @n
-:   lda lfo
-    and tmp3
-    bne @n
-    lda xf_st,x
+:   lda xf_st,x
     cmp #1
     bne @in
     lda mixv,x              ; fading out
@@ -3090,13 +3092,16 @@ mlabel_k: .byte "KEY", 0
 mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_g, mlabel_l, mlabel_b, mlabel_t, mlabel_k
 mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_g, mlabel_l, mlabel_b, mlabel_t, mlabel_k
 menu_rows: .byte ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB2, ROW_STYLE, ROW_SOUND, ROW_LOOP
-g_short: .byte "SHORT", 0
-g_med:   .byte "MEDIUM", 0
-g_long:  .byte "LONG", 0
-glide_lo: .lobytes g_short, g_med, g_long
-glide_hi: .hibytes g_short, g_med, g_long
-xf_mask_t: .byte 0, 1, 3                      ; fade steps every 1 / 2 / 4 frames
-xf_delay_t: .byte 23, 46, 92                  ; pulse 1 starts once pulse 2 is half back up
+g_short: .byte "SHORT 4S", 0
+g_med:   .byte "MEDIUM 5S", 0
+g_long:  .byte "LONG 7S", 0
+g_xl:    .byte "LONGER 11S", 0
+g_xxl:   .byte "GLACIAL 14S", 0
+glide_lo: .lobytes g_short, g_med, g_long, g_xl, g_xxl
+glide_hi: .hibytes g_short, g_med, g_long, g_xl, g_xxl
+; frames per fade step. A crossfade is 53 steps (pulse 2 out and in, pulse 1
+; starting half way): 4 -> 3.5 s, 6 -> 5.3, 8 -> 7, 12 -> 10.6, 16 -> 14 s
+xf_rate_t: .byte 4, 6, 8, 12, 16
 y_pad:   .byte "PAD", 0
 y_drone: .byte "DRONE", 0
 y_oct:   .byte "OCTAVE", 0
