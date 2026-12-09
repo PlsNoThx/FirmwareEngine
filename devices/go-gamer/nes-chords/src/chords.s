@@ -1,10 +1,11 @@
 ; ---------------------------------------------------------------------------
-; Go Gamer Chord Box - a d-pad chord instrument for the NES sound chip.
+; Chord Box - a d-pad chord instrument for the NES sound chip.
+; Original code, sounds and drum samples; font8x8 (public domain).
 ;
-; Plain NROM (mapper 0) ROM: runs in any NES emulator, and is the program we
-; would later put on the Go Gamer's own flash chip.
+; Plain NROM (mapper 0) ROM: runs in any NES emulator. (It started as a
+; firmware for the My Arcade Go Gamer handheld, an NES-on-a-chip.)
 ;
-; Controls (the Go Gamer's buttons: d-pad, A, B, Start)
+; Controls (d-pad, A, B, Start, Select)
 ;   D-pad (8 ways)   play the chord on that scale degree
 ;                    Up I, Up-Right ii, Right iii, Down-Right IV,
 ;                    Down V, Down-Left vi, Left vii, Up-Left I (octave up)
@@ -3688,9 +3689,11 @@ rowoff_hi: .hibytes ROWOFF
 .macro AT row, col
     .byte >($2000 + row*32 + col), <($2000 + row*32 + col)
 .endmacro
+; the name on screen: change it here (centred automatically, up to 32)
+.define TITLE "CHORD BOX"
 static_text:
-    AT 5, 7
-    .byte "GO GAMER CHORD BOX", 0
+    AT 5, (32 - .strlen(TITLE)) / 2
+    .byte TITLE, 0
     .byte $FF
 
 ; d-pad UDLR nibble -> 0 none, 1..8 degree slots

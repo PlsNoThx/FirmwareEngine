@@ -1,6 +1,6 @@
 // Headless test: plays a scripted performance through jsnes, saves
 // screenshots and a WAV of the audio.
-// Usage: NODE_PATH=<dir with jsnes,pngjs> node test/run.js build/chords.nes out_dir
+// Usage: NODE_PATH=<dir with jsnes,pngjs> node test/run.js build/chord-box.nes out_dir
 const fs = require("fs");
 const path = require("path");
 const jsnes = require("jsnes");

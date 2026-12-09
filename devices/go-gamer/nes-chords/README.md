@@ -1,12 +1,15 @@
-# Go Gamer Chord Box (NES ROM)
+# Chord Box (NES ROM)
 
 A d-pad chord instrument for the NES sound chip. It's a plain mapper-0 `.nes`
-ROM, so it runs in any NES emulator today. The same program is what would go
-onto the Go Gamer's own flash chip later (see `../README.md`, Path A).
+ROM, so it runs in any NES emulator or flash cart. It started as firmware for
+the My Arcade Go Gamer handheld (an NES-on-a-chip), and the same program can
+go onto its flash chip later (see `../README.md`, Path A).
+
+The name on screen is set in one place: `.define TITLE` in `src/chords.s`.
 
 ## Play it
 
-Open `chords.nes` in [Mesen](https://www.mesen.ca/) (or any NES emulator,
+Open `chord-box.nes` in [Mesen](https://www.mesen.ca/) (or any NES emulator,
 including phone apps with a Bluetooth controller).
 
 Each button does one thing.
@@ -146,7 +149,7 @@ The 12 sounds shape the two pulses:
 
 Needs [cc65](https://cc65.github.io/) (`ca65`/`ld65`) and Python 3.
 
-    make            # -> build/chords.nes
+    make            # -> build/chord-box.nes
 
 `tools/drums.py` makes the drum samples. `tools/gen.py` makes the graphics (public-domain font8x8, 2x big font,
 keyboard tiles) and the note-period table.
@@ -158,4 +161,12 @@ keyboard tiles) and the note-period table.
 WAV:
 
     npm install jsnes@1 pngjs   # somewhere, then:
-    NODE_PATH=<that>/node_modules node test/run.js build/chords.nes out/
+    NODE_PATH=<that>/node_modules node test/run.js build/chord-box.nes out/
+
+## Credits and licence
+
+Everything in the ROM is original: the code, the sound patches, the drum
+patterns and the kick/snare samples (synthesised by `tools/drums.py`). The
+only outside piece is the 8x8 text font, font8x8 by Daniel Hepper, based on
+the IBM VGA fonts, which is public domain (github.com/dhepper/font8x8).
+No song data from anyone else is in the ROM.
