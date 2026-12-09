@@ -55,23 +55,20 @@ holdShot("iii", ["A"], "03_E_flip");
 holdShot("I", ["A", "B"], "04_Csus4");
 
 samples.length = 0;
-const prog = ["I", "V", "vi", "IV"];
 const BEAT = 30;
-// 1: block triads
-for (const d of prog) chord(d, BEAT * 2);
-// 2: block with 7ths
-for (const d of ["ii", "V", "I", "vi"]) chord(d, BEAT * 2, ["B"]);
-// 3: strum (Start+A = next style)
-hold(["START"]); run(2); tap(["A"]); release(["START"]); run(4);
-for (const d of prog) chord(d, BEAT * 2);
-// 4: arpeggio, pluck sound (Start+B x3), with 7ths
-hold(["START"]); run(2); tap(["A"]); tap(["B"]); tap(["B"]); tap(["B"]); release(["START"]); run(4);
-for (const d of ["ii", "V", "I", "IV"]) chord(d, BEAT * 3, ["B"]);
-// 5: back to block + square, record a loop, let it play twice, jam over it
-hold(["START"]); run(2); tap(["A"]); tap(["A"]); tap(["B"]); release(["START"]); run(4);
-hold(["START"]); run(2); tap(["D"]); release(["START"]); run(4);   // drums: ROCK
-run(BEAT * 4);
-shot("05b_drums");
+function startCombo(btns) { hold(["START"]); run(2); for (const b of btns) tap([b]); release(["START"]); run(4); }
+// 1: plain chords
+for (const d of ["I", "V", "vi", "IV"]) chord(d, BEAT * 2);
+// 2: drums on (rock), pluck-ish "pulse" sound, then every arp mode for two chords
+startCombo(["D", "B"]);
+const prog = [["vi", []], ["IV", ["B"]]];
+for (let st = 1; st <= 10; st++) {
+  startCombo(["A"]);
+  if (st === 3) shot("05b_drums");
+  for (const [d, m] of prog) chord(d, BEAT * 3, m);
+}
+// 3: up-down arp, record a loop over the drums, jam, transpose, stop, clear
+startCombo(["A", "A", "A", "A"]);     // gate -> chord -> up -> down -> up-down
 tap(["START"]);              // arm
 shot("06_armed");
 for (const d of ["vi", "IV", "I", "V"]) chord(d, BEAT * 2 - 7);
@@ -79,16 +76,13 @@ tap(["START"]);              // end recording -> plays
 run(BEAT * 4);
 shot("07_loop_play");
 run(BEAT * 4);
-// jam: hold iii with B over the loop for a bar
 hold(["B"]); run(1); hold(DIRS["iii"]); run(BEAT * 2); release(DIRS["iii"]); release(["B"]);
 run(BEAT * 6);
-// transpose the loop live: Start+Right (key of G)
-hold(["START"]); run(2); tap(["R"]); release(["START"]); run(4);
+startCombo(["R"]);           // key of G
 run(BEAT * 8);
 shot("08_loop_transposed");
-hold(["START"]); run(2); tap(["D"]); tap(["D"]); tap(["D"]); release(["START"]); run(4);   // drums: FUNK
-run(BEAT * 8);
 tap(["START"]);              // stop
+startCombo(["D", "D", "D", "D"]);   // drums back to off
 run(30);
 shot("09_loop_stopped");
 hold(["START"]); run(60); release(["START"]); run(4);   // hold = clear

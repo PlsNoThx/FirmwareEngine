@@ -22,7 +22,7 @@ Only the buttons the Go Gamer really has are used: d-pad, A, B and Start.
 | Start + Left/Right | Key down/up a fifth (transposes a playing loop too) |
 | Start + Up | Octave (2–5, wraps round) |
 | Start + Down | Drum pattern: off, rock, disco, half-time, funk |
-| Start + A / Start + B | Play style (block, strum, arpeggio, oom-pah) / sound (square, pulse, thin, pluck, bell) |
+| Start + A / Start + B | Play style (see below) / sound (square, pulse, thin, pluck, bell) |
 | Start + Up-Right / Down-Right | Tempo up/down (75–225 BPM) |
 | Start + Up-Left / Down-Left | Mode: major, minor, dorian, mixolydian, harmonic minor |
 | Select (emulator only) | Same as a Start tap. It stands in for the Go Gamer's Reset button, in case that can be read |
@@ -35,6 +35,29 @@ comes back when you let go. Up to 128 chord changes per loop; free length
 
 The screen shows the chord name, its Roman numeral, and a keyboard with the
 chord tones lit.
+
+## Play styles
+
+One plain mode and ten arpeggiators (Start + A steps through them). The
+triangle always holds the root in the bass. Arps run in 16th notes at the
+tempo, and lock to the drum grid when drums are on.
+
+| Style | What it plays |
+|---|---|
+| CHORD | The chord held: 3rd + 5th/7th on the pulses, voice-led |
+| ARP UP | Root, 3rd, 5th, (7th), octave, repeat |
+| ARP DOWN | The same, falling |
+| UP-DOWN | Up then down, without repeating the top and bottom notes |
+| UP 2 OCT | Up through two octaves |
+| RANDOM | A random chord tone each step, never the same twice in a row |
+| ALBERTI | Root, 5th, 3rd, 5th (classic piano left hand) |
+| PEDAL | Alternates the root with each chord tone going up |
+| OCTAVES | Each chord tone, then the same note an octave higher |
+| MIRROR | Both pulses arpeggiate at once, one climbing, one falling |
+| GATE | The full chord chopped in a 16-step trance-gate rhythm |
+
+In the single-line arps the second pulse echoes the first a step late, at
+half volume.
 
 ## Drums
 
@@ -52,10 +75,9 @@ silences them.
 ## Sound
 
 Two pulse channels and the triangle. The triangle always plays the root as a
-bass note. The pulses play the 3rd and the 5th (or the 7th when B is held,
-a "shell" voicing), voice-led so each pulse moves to the nearest note of the
-next chord. Arpeggio mode runs one pulse through the chord with the other as
-a half-volume echo.
+bass note. In CHORD style the pulses play the 3rd and the 5th (or the 7th
+when B is held, a "shell" voicing), voice-led so each pulse moves to the
+nearest note of the next chord.
 
 ## Build
 

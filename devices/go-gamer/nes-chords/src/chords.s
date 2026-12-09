@@ -36,7 +36,18 @@ BTN_START  = $10
 SETTLE     = 1          ; d-pad must hold still this many extra frames
 
 NUM_MODES   = 5
-NUM_STYLES  = 4
+NUM_STYLES  = 11
+ST_CHORD    = 0
+ST_UP       = 1
+ST_DOWN     = 2
+ST_UPDOWN   = 3
+ST_UP2      = 4
+ST_RANDOM   = 5
+ST_ALBERTI  = 6
+ST_PEDAL    = 7
+ST_OCTAVES  = 8
+ST_MIRROR   = 9
+ST_GATE     = 10
 NUM_PATCHES = 5
 NUM_TEMPOS  = 8
 NUM_DRUMS   = 5
@@ -150,6 +161,8 @@ hat_vol:    .res 1
 hat_rate:   .res 1
 hat_cnt:    .res 1
 hat_per:    .res 1
+rng:        .res 1
+lastk:      .res 1
 sblen:      .res 1
 sb:         .res 20
 
@@ -230,6 +243,8 @@ reset:
     ; default settings
     lda #4
     sta octave
+    lda #$A7
+    sta rng
     lda #3
     sta tempo
     lda #60
@@ -1034,12 +1049,7 @@ compute_chord:
     adc iv7
     sta seq+3
     ldx #4
-:   lda rootm
-    clc
-    adc #12
-    sta seq,x
-    inx
-    stx seqlen
+:   stx seqlen
 
     ; voiced upper notes: 3rd + (7th or 5th), nearest to the last chord
     lda rootm
@@ -1183,18 +1193,13 @@ chord_on:
     jsr pulse_release
     ldx #1
     jsr pulse_release
-    lda style
-    cmp #3
-    beq :+              ; oom-pah starts its bass on the first step
     lda bassm
     jmp tri_on
-:   rts
 
 ; A/B pressed while holding: glide the sounding notes to the new chord
 chord_retune:
     lda style
-    cmp #2
-    bcs @steps          ; arp / oom-pah pick up the new notes next step
+    bne @steps          ; arps pick up the new notes on their next step
     lda bv1
     sta vnote
     lda bv2
@@ -1202,12 +1207,8 @@ chord_retune:
     lda bassm
     jmp tri_on
 @steps:
-    lda style
-    cmp #3
-    beq :+
     lda bassm
     jmp tri_on
-:   rts
 
 chord_off:
     lda #0
@@ -1254,99 +1255,236 @@ audio_tick:
     bne :+
     jmp env
 :   lda style
-    cmp #1
-    beq @strum
-    cmp #2
-    beq @arp
-    cmp #3
-    beq @oom
-    jmp env
-
-@strum:
-    lda strum_t
-    cmp #3
     bne :+
+    jmp env                 ; plain chord: nothing to sequence
+:   dec stepcnt
+    beq :+
+    jmp env
+:   ldx tempo               ; next step in one 16th...
+    lda tempo_frames,x
+    sta stepcnt
+    lda drum_pat            ; ...or on the drum grid when drums run
+    beq :+
+    lda drum_cnt
+    sta stepcnt
+:   lda style
+    cmp #ST_GATE
+    bne :+
+    jmp @gate
+:   cmp #ST_MIRROR
+    bne :+
+    jmp @mirror
+:   ; one arp line on pulse 1, echoed a step late on pulse 2
+    jsr arp_k
+    jsr tone
+    pha
+    lda echo
+    beq :+
+    lda vnote
+    ldx #1
+    jsr pulse_trig
+:   lda #1
+    sta echo
+    pla
+    ldx #0
+    jsr pulse_trig
+    jmp @advance
+
+@mirror:                    ; pulse 1 climbs while pulse 2 falls
+    lda stepi
+    jsr tone
+    ldx #0
+    jsr pulse_trig
+    lda seqlen
+    sec
+    sbc stepi
+    jsr tone
+    ldx #1
+    jsr pulse_trig
+    jmp @advance
+
+@gate:                      ; rhythmic chord stabs
+    lda stepi
+    and #7
+    tax
+    lda bitmask,x
+    sta tmp
+    lda stepi
+    lsr a
+    lsr a
+    lsr a
+    tax
+    lda gate_pattern,x
+    and tmp
+    beq @rest
     ldx #0
     lda bv1
     jsr pulse_trig
-:   lda strum_t
-    cmp #6
-    bne :+
     ldx #1
     lda bv2
     jsr pulse_trig
-:   lda strum_t
-    cmp #10
-    bcs :+
-    inc strum_t
-:   jmp env
-
-@arp:
-    dec stepcnt
-    bne @to_env
-    ldx tempo
-    lda tempo_frames,x
-    sta stepcnt
-    ldy stepi
-    lda seq,y
+    jmp @advance
+@rest:
     ldx #0
-    jsr pulse_trig
-    lda echo
-    beq @first
-    ldy stepi
-    bne :+
-    ldy seqlen
-:   dey
-    lda seq,y
+    jsr pulse_release
     ldx #1
-    jsr pulse_trig
-@first:
-    lda #1
-    sta echo
+    jsr pulse_release
+
+@advance:
+    jsr arp_period
+    sta tmp
     inc stepi
     lda stepi
-    cmp seqlen
-    bcc @to_env
+    cmp tmp
+    bcc :+
     lda #0
     sta stepi
-@to_env:
-    jmp env
+:   jmp env
 
-@oom:
-    dec stepcnt
-    bne @to_env
-    ldx tempo
-    lda tempo_frames,x
-    asl a               ; oom-pah steps are 8th notes
-    sta stepcnt
+; A = steps in one cycle of the current arp (n = notes in the chord)
+arp_period:
+    ldx style
+    lda seqlen
+    cpx #ST_UP
+    beq @n1
+    cpx #ST_DOWN
+    beq @n1
+    cpx #ST_MIRROR
+    beq @n1
+    cpx #ST_UP2
+    beq @n2p1
+    cpx #ST_ALBERTI
+    beq @four
+    cpx #ST_RANDOM
+    beq @sixteen
+    cpx #ST_GATE
+    beq @sixteen
+    asl a                   ; up-down, pedal, octaves: 2n
+    rts
+@n1:
+    clc
+    adc #1
+    rts
+@n2p1:
+    asl a
+    adc #1
+    rts
+@four:
+    lda #4
+    rts
+@sixteen:
+    lda #16
+    rts
+
+; A = which chord tone to play this step (0 = root, n = root an octave up)
+arp_k:
+    lda style
+    cmp #ST_UP
+    beq @up
+    cmp #ST_UP2
+    beq @up
+    cmp #ST_DOWN
+    beq @down
+    cmp #ST_UPDOWN
+    beq @updown
+    cmp #ST_RANDOM
+    beq @random
+    cmp #ST_ALBERTI
+    beq @alberti
+    cmp #ST_PEDAL
+    beq @pedal
+    ; octaves: each tone, then the same tone an octave up
+    lda stepi
+    lsr a
+    sta tmp
     lda stepi
     and #1
-    bne @pah
-    lda bassm           ; "oom": root in the bass, chord rests
-    jsr tri_on
-    ldx #0
-    jsr pulse_release
-    ldx #1
-    jsr pulse_release
-    jmp @oom_next
-@pah:
-    lda bassm           ; "pah": fifth in the bass + chord stab
-    clc
-    adc iv5
-    cmp #36
-    bcc :+
+    beq :+
+    lda seqlen
+:   clc
+    adc tmp
+    rts
+@up:
+    lda stepi
+    rts
+@down:
+    lda seqlen
     sec
-    sbc #12
-:   jsr tri_on
+    sbc stepi
+    rts
+@updown:
+    lda stepi
+    cmp seqlen
+    bcc @r
+    beq @r
+    lda seqlen
+    asl a
+    sec
+    sbc stepi
+@r:
+    rts
+@alberti:
+    lda stepi
+    and #3
+    tax
+    lda alberti,x
+    rts
+@pedal:
+    lda stepi
+    and #1
+    beq @r              ; even steps: root (A = 0)
+    lda stepi
+    lsr a
+    clc
+    adc #1
+    rts
+@random:
+    lda seqlen
+    clc
+    adc #1
+    sta tmp             ; n + 1 choices
+@again:
+    lda rng
+    asl a
+    bcc :+
+    eor #$1D
+:   sta rng
+@mod:
+    cmp tmp
+    bcc :+
+    sbc tmp
+    jmp @mod
+:   cmp lastk
+    beq @again          ; never the same note twice in a row
+    sta lastk
+    rts
+
+; A = k -> note: chord tone (k mod n) raised by (k div n) octaves
+tone:
     ldx #0
-    lda bv1
-    jsr pulse_trig
-    ldx #1
-    lda bv2
-    jsr pulse_trig
-@oom_next:
-    inc stepi
-    jmp env
+@l:
+    cmp seqlen
+    bcc @d
+    sec
+    sbc seqlen
+    inx
+    jmp @l
+@d:
+    tay
+    lda seq,y
+@o:
+    cpx #0
+    beq @top
+    clc
+    adc #12
+    dex
+    jmp @o
+@top:
+    cmp #106            ; keep inside the pitch table
+    bcc :+
+    sbc #12
+    jmp @top
+:   rts
 
 env:
     ldx #0
@@ -1382,7 +1520,7 @@ sust_rate:
     lda p_rate,y
     sta tmp2
     lda style
-    cmp #3
+    cmp #ST_GATE
     bne :+
     lda #0
     sta tmp
@@ -1418,8 +1556,9 @@ audio_out:
     bne :+
     pha
     lda style
-    cmp #2
-    bne @full
+    beq @full
+    cmp #ST_MIRROR
+    bcs @full
     pla
     lsr a               ; arp echo voice at half volume
     pha
@@ -2214,12 +2353,23 @@ m_harm:  .byte "HARM MINOR", 0
 mode_lo: .lobytes m_major, m_minor, m_dor, m_mix, m_harm
 mode_hi: .hibytes m_major, m_minor, m_dor, m_mix, m_harm
 
-st_block: .byte "BLOCK", 0
-st_strum: .byte "STRUM", 0
-st_arp:   .byte "ARPEGGIO", 0
-st_oom:   .byte "OOM-PAH", 0
-style_lo: .lobytes st_block, st_strum, st_arp, st_oom
-style_hi: .hibytes st_block, st_strum, st_arp, st_oom
+st_chord: .byte "CHORD", 0
+st_up:    .byte "ARP UP", 0
+st_down:  .byte "ARP DOWN", 0
+st_ud:    .byte "UP-DOWN", 0
+st_up2:   .byte "UP 2 OCT", 0
+st_rnd:   .byte "RANDOM", 0
+st_alb:   .byte "ALBERTI", 0
+st_ped:   .byte "PEDAL", 0
+st_oct:   .byte "OCTAVES", 0
+st_mir:   .byte "MIRROR", 0
+st_gate:  .byte "GATE", 0
+style_lo: .lobytes st_chord, st_up, st_down, st_ud, st_up2, st_rnd, st_alb, st_ped, st_oct, st_mir, st_gate
+style_hi: .hibytes st_chord, st_up, st_down, st_ud, st_up2, st_rnd, st_alb, st_ped, st_oct, st_mir, st_gate
+
+alberti:      .byte 0, 2, 1, 2              ; root, fifth, third, fifth
+bitmask:      .byte $80, $40, $20, $10, $08, $04, $02, $01
+gate_pattern: .byte %10110101, %10110110    ; 16-step trance gate
 
 pa_sq:    .byte "SQUARE", 0
 pa_pu:    .byte "PULSE", 0
