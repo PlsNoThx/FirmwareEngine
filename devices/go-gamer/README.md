@@ -114,6 +114,50 @@ I'd write the programmer firmware (ESP32-S3 with ESP-IDF, or Arduino) plus a sma
 
 **T48 vs DIY:** the T48 (~$70) is quicker to get going and well proven, but it won't list this Samsung part, so you'd pick a compatible TSOP NOR and turn off the ID check. The DIY programmer costs almost nothing, we fully understand it, and it can be reused for the next reflash. Both need the carrier lifted and wired.
 
+## DIY programmer with Ian's ESP32-WROOM-32 (Dec 9)
+
+Ian has an original **ESP32-WROOM-32 30-pin dev board** (CP2102, USB-C) and an Elegoo MB102 breadboard supply (3.3 V / 5 V). That's enough brains. It just needs shift registers.
+
+**Why not 8-bit mode?** The Samsung chip is x16 only (no BYTE# pin), and pin 33 on the carrier is probably reused as an address line anyway. So all 16 data lines are needed.
+
+**Pin budget:** a 30-pin board gives 19 usable in/out GPIO plus 4 input-only (34, 35, 36, 39). 3 address 595s + 16 data in/out + control would be 25, which is too many. The trick:
+- **Address:** 3 × 74HC595 (A0–A22, plus one spare), with their output-enable tied low.
+- **Writing data:** 2 more 74HC595s on the *same chain*, with their output-enable on a GPIO so they go high-impedance while reading.
+- **Reading data:** the 16 data lines also go straight to 16 ESP32 inputs (12 normal GPIO + the 4 input-only pins).
+
+| ESP32 pins | Job |
+|---|---|
+| 2, 5, 12, 15 | 595 chain: SER, SRCLK, RCLK, data-595 OE. Boot-strapping pins are safe here because they only drive 595 inputs |
+| 4, 16, 17 | Flash CE#, OE#, WE# (10 kΩ pull-ups to 3.3 V so the flash stays quiet while the ESP32 boots) |
+| 13, 14, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33, 34, 35, 36, 39 | DQ0–DQ15 inputs |
+| 1, 3 | Left alone: USB serial to the Mac |
+
+That uses 23 of 23, so it's tight but it fits. Every chain shift moves 40 bits (24 address + 16 data).
+
+**Speed:** about 2 µs per word, so reading 16 MB is about 20 s. Sending it to the Mac at 921,600 baud takes about 3 minutes. Writing only the changed sectors takes seconds.
+
+**Voltage:** first measure the Go Gamer's own logic rail (U1's output, the pads by C3, with the batteries in). If it's 3.3 V, power the flash from the same 3.3 V as the ESP32. If it's about 3.0 V, power the flash from 3.3 V through a 1N5817 diode (about 3.0 V). The ESP32's 3.3 V signals are then within the chip's normal tolerance.
+
+**Safety order:** check pins 13 and 32 with a multimeter *before* wiring. A pad that's really ground must never be driven by a 595 output.
+
+**Mounting the carrier:** the carrier was made to drop into a SOP-44 footprint (1.27 mm pitch, 500 mil). A cheap **SOP-44 → DIP-44 adapter PCB** should take it directly. Solder the carrier on, and it plugs into a breadboard like a normal chip.
+
+### Still to get
+
+| Item | Qty | Approx. |
+|---|---|---|
+| 74HC595 (DIP-16) | 5 (buy a 10-pack) | $6 |
+| SOP-44 → DIP-44 adapter PCB (1.27 mm) | 2 | $3 |
+| 830-hole breadboard + jumper wire kit | 1 each (if not already in the bins) | $10 |
+| 10 kΩ resistors, 100 nF capacitors | 4 each, 5 caps | in any kit |
+| 1N5817 diode | 1 (only if the rail measures ~3.0 V) | — |
+| Multimeter, soldering iron, flux, solder wick | if not already owned | — |
+| Hot-air station | optional; flux + wick + iron can lift the carrier's castellated pads | $40 |
+
+### Software (to write once you say go)
+- ESP32 firmware (Arduino or ESP-IDF): `id`, `dump`, `erase <sector>`, `write`, `verify` commands over serial.
+- A Mac Python script: `flash.py dump go-gamer.bin`, `flash.py write menu.bin --at 0x...`, with checksums and two-pass verify.
+
 ## Path B: keep the stock board as a carrier, add an ESP32-S3
 
 The stock board is more useful than expected. It keeps doing everything except "think".
