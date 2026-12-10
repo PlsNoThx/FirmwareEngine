@@ -1318,6 +1318,8 @@ screen_swap:
     bne :-
     dex
     bne @c
+    lda #0                  ; (no stale garden tiles on the new screen)
+    sta gq_n
     jsr flush_all
     jsr garden_draw_all
     lda #0
@@ -4026,6 +4028,10 @@ g_queue_at:
     jsr g_tile_at
 ; queue A for (g_col, g_lvl)
 g_queue_tile:
+    ldx menu_on             ; only on the play screen (a re-bloom can come
+    bne @r                  ; from a note while the menu or drums are up)
+    ldx drum_scr
+    bne @r
     ldx gq_n
     cpx #8
     bcs @r                  ; (full: shows on the next redraw)
