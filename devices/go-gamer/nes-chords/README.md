@@ -13,7 +13,7 @@ The ROM boots into a menu. Every app has a settings page (Start) with
 **EXIT** at the bottom, which comes back to the menu; Reset does too.
 
 - **Chord Box**, the instrument below. EXIT is the last line of its settings.
-- **Arp builder**: draw your own arpeggios on a 6 x 16 grid (rows are chord
+- **Arpeggiator builder**: draw your own arpeggios on a 6 x 16 grid (rows are chord
   tones: root, 3rd, 5th and the same an octave up), 1-16 steps.
   They appear in Chord Box under ARP and follow whatever chord you play.
 - **Drum builder**: draw beats on a 6 x 16 grid (kick, snare, clap, hat,
@@ -36,10 +36,15 @@ The ROM boots into a menu. Every app has a settings page (Start) with
 Each builder and the sound designer keeps **16** of what it makes, and each
 can be **named** (up to 10 letters). The tempo is shared by every app.
 
-Builder controls: d-pad moves, A sets a note or hit, **tap B plays / stops**,
-**Start opens the settings page** (play, which slot, steps/bars/tempo, name,
-exit). Shortcuts: B + left/right picks the slot, B + up/down sets the number
-of steps (arps), bars (songs) or the tempo (drums, bass), B + Start names it.
+Builder controls (Arpeggiator, Drum, Bass and Song builders), the same in
+each: the d-pad moves around the grid and A turns a note or hit on/off.
+**Hold B** and the d-pad changes the grid itself: left/right = number of
+steps (bars, for songs), up/down = speed (1/4, 1/8, 1/16, 1/32 for arps and
+bass lines; half / same / double for beats; the tempo for songs). **Tap B**
+plays / stops. **Start** opens the settings page: play, which one (1-16),
+steps, speed, tempo, name, exit. B + Start names it straight away.
+Steps and speed are saved with each one, so Chord Box plays it the same way
+(a beat brings its speed into DRUM SPEED when you pick it).
 Sound designer: up/down picks a line, left/right changes it, A plays a chord,
 tap B plays the arp, Start opens its settings page.
 
@@ -48,8 +53,8 @@ letter, B puts a space, Start is done.
 
 Everything you make is kept in battery save RAM (the ROM is MMC1 with
 8 KB of save RAM at $6000), so it is still there next time, and every app
-reads the same save. The save starts with the tag `CBX4`; the 16-slot data
-starts at $6200. An older `CBX3` or `CBX2` save (4 slots, at $6004) is read
+reads the same save. The save starts with the tag `CBX5`; the 16-slot data
+starts at $6200 (a `CBX4` save just gains steps and speeds). An older `CBX3` or `CBX2` save (4 slots, at $6004) is read
 once into slots 1-4, names and all; anything else gets the starter patterns.
 $7000-$71FF of the same chip is scratch memory (screen row buffers), cleared
 at reset.

@@ -949,7 +949,14 @@ drum_dir:
 
 ; A = new drum style: start it on beat 1 if drums were off, silence if off
 drum_set:
-    ldx drum_pat
+    cmp #NUM_BUILTIN_DRUMS  ; my beats come with their own speed
+    bcc :+
+    pha
+    tax
+    lda ud_spd-NUM_BUILTIN_DRUMS,x
+    sta drum_spd
+    pla
+:   ldx drum_pat
     sta drum_pat
     cmp #0
     bne :+
@@ -2609,8 +2616,10 @@ arp_tick:
 :   dec stepcnt
     beq :+
     rts
-:   lda #TF               ; next step in one 16th...
+:   jsr arp_step_len      ; next step in one 16th (my arps: their speed)...
     sta stepcnt
+    cmp #TF
+    bne :+
     lda drum_pat            ; ...or on the drum grid when drums run
     beq :+
     lda drum_spd
@@ -2713,6 +2722,19 @@ arp_tick:
     lda #0
     sta stepi
 :   rts
+
+; A = clock ticks per arp step: a 16th, or my arp's own speed
+arp_step_len:
+    lda style
+    cmp #ST_USER
+    bcc :+
+    sbc #ST_USER
+    tax
+    ldy ua_spd,x
+    lda spd_ticks,y
+    rts
+:   lda #TF
+    rts
 
 ; A = steps in one cycle of the current arp (n = notes in the chord)
 arp_period:
@@ -3267,10 +3289,23 @@ drum_tick:
     jsr noise_start
 @step:
     inc drum_step
+    lda drum_pat            ; my beats: their own number of steps
+    cmp #NUM_BUILTIN_DRUMS
+    bcc @sixteen
+    sbc #NUM_BUILTIN_DRUMS
+    tax
+    lda drum_step
+    cmp ud_len,x
+    bcc :+
+    lda #0
+    sta drum_step
+    beq @bar
+@sixteen:
     lda drum_step
     and #15
     sta drum_step
     bne :+
+@bar:
     sta fill_on             ; a new bar: the fill is over
 :   rts
 ; per frame: the noise channel's hits and decay
@@ -4388,6 +4423,7 @@ drum_patterns:
 ; B + up: snare fill, building to the next bar (played from wherever it starts)
 fill_pattern:
     .byte K|S, 0,   S,   0,   K|S, 0,   S,   G,   K|S, G,   S,   G,   S,   S,   S|K, S|C
+spd_ticks: .byte TF*4, TF*2, TF, TF/2     ; arp / bass speeds: 1/4 .. 1/32
 dr_swing: .byte 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0
           .res NUM_SLOTS, 0
 

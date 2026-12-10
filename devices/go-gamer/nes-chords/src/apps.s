@@ -27,6 +27,11 @@ up_rate:    .res NUM_SLOTS
 up_fx:      .res NUM_SLOTS
 sv_tempo:   .res 1      ; shared by every app
 sv_names:   .res NM_SIZE*NUM_SLOTS*5 ; names: arps, beats, basses, songs, sounds
+ud_len:     .res NUM_SLOTS          ; (added in CBX5) steps in each beat
+ub_len:     .res NUM_SLOTS          ;   and bass line
+ua_spd:     .res NUM_SLOTS          ;   speed: 0 1/4, 1 1/8, 2 1/16, 3 1/32
+ub_spd:     .res NUM_SLOTS
+ud_spd:     .res NUM_SLOTS          ;   beats: 0 half, 1 same, 2 double
 sv_end:
 
 ; where the older (4-slot) saves kept things
@@ -55,6 +60,7 @@ bd_rows:    .res 1
 bd_mono:    .res 1      ; one note per step (arp, bass, song) or hits (drums)
 b_t:        .res 1      ; bass line: ticks into the 16th
 b_step:     .res 1
+b_run:      .res 1      ; the bass line that is running (0: waiting for a bar)
 vis_bar:    .res 1
 sd_line:    .res 1      ; sound designer: line
 sd_tmpi:    .res 1
@@ -76,6 +82,7 @@ gd_tp:      .res 2      ; garden: a shape's tiles
 bd_col:     .res 1
 q_y:        .res 1
 bd_cnt:     .res 1
+bd_keys:    .res 1      ; the d-pad presses while B is held
 nm_on:      .res 1      ; naming: 1 while the name editor is open
 nm_idx:     .res 1      ; which name (kind*16 + slot)
 nm_cur:     .res 1      ; letter 0..9
@@ -120,6 +127,7 @@ GRID_COL  = 8
 PH_ROW    = GRID_ROW - 1
 CUR_ROW   = GRID_ROW + AB_ROWS
 STAT_ROW  = 4
+SPD_ROW   = 6           ; steps and speed
 T_ON      = G_CELL_ON   ; grid cells (tools/gen.py); the cursor is an
 T_OFF     = G_CELL_OFF  ; outlined cell
 
@@ -170,6 +178,17 @@ sram_check:
     bpl :-
     rts
 @init:
+    ldx #2                  ; CBX4: all there but steps and speeds
+:   lda sv_magic,x
+    cmp sv_tag,x
+    bne @older
+    dex
+    bpl :-
+    lda sv_magic+3
+    cmp #'4'
+    bne @older
+    jmp @tag
+@older:
     lda #0                  ; tmp2: '2' or '3' for an older save, else 0
     sta tmp2
     ldx #2
@@ -318,9 +337,25 @@ sram_check:
     cmp #20
     bne @old
 @tag:
+    jsr sv_init5
     ldx #3
 :   lda sv_tag,x
     sta sv_magic,x
+    dex
+    bpl :-
+    rts
+
+; the CBX5 additions: every beat and bass line 16 steps, at normal speed
+sv_init5:
+    ldx #NUM_SLOTS-1
+:   lda #16
+    sta ud_len,x
+    sta ub_len,x
+    lda #2
+    sta ua_spd,x
+    sta ub_spd,x
+    lda #1
+    sta ud_spd,x
     dex
     bpl :-
     rts
@@ -596,21 +631,33 @@ song_play_bar:
 ; MY BASS: the triangle plays the line, in 16ths, on the chord's tones
 bass_tick:
     lda bass_sel
-    beq @r
-    lda beat_pos
     bne :+
-    sta b_t                 ; bar start
+    sta b_run
+    rts
+:   cmp b_run               ; a new line starts on the next bar
+    beq @going
+    lda beat_pos
+    bne @r
+    lda bass_sel
+    sta b_run
+    lda #0
+    sta b_t
     sta b_step
     beq @play
-:   inc b_t
+@going:
+    inc b_t
+    ldx bass_sel            ; its speed
+    ldy ub_spd-1,x
     lda b_t
-    cmp #TF
+    cmp spd_ticks,y
     bcc @r
     lda #0
     sta b_t
     inc b_step
-    lda b_step
-    and #15
+    lda b_step              ; and its number of steps
+    cmp ub_len-1,x
+    bcc @play
+    lda #0
     sta b_step
 @play:
     lda gate
@@ -1241,18 +1288,18 @@ bd_screen:
 
 ; A = length of this slot (fixed 16 for drums and bass)
 bd_len:
-    ldx bd_slot
-    lda bd_kind
-    beq @arp
-    cmp #3
-    beq @song
-    lda #16
+    jsr bd_lenp
+    ldy bd_slot
+    lda (ptr2),y
     rts
-@arp:
-    lda ua_len,x
-    rts
-@song:
-    lda us_len,x
+
+; ptr2 = this builder's step counts (arps, beats, bass lines, songs)
+bd_lenp:
+    ldx bd_kind
+    lda k_len_lo,x
+    sta ptr2
+    lda k_len_hi,x
+    sta ptr2+1
     rts
 
 ; --- input
@@ -1308,8 +1355,8 @@ bd_input:
     beq :+
     dec bd_row
 :   jmp @ab
-@held:                      ; B held: left/right slot, up/down length/tempo
-    lda pad_new
+@held:                      ; B held: the grid itself. left/right steps,
+    lda pad_new             ; up/down speed (songs: tempo)
     and #BTN_START
     beq :+
     lda #1
@@ -1324,35 +1371,29 @@ bd_input:
 :   lda pad_new
     and #$0F
     beq @ab
-    sta bd_tmp
+    sta bd_keys
     lda #1
     sta bd_bused
-    lda bd_tmp
+    lda bd_keys
     and #$01
     beq :+
-    lda bd_slot
-    clc
-    adc #1
-    and #NUM_SLOTS-1
-    jsr bd_set_slot
-:   lda bd_tmp
+    lda #1
+    jsr bd_steps
+:   lda bd_keys
     and #$02
     beq :+
-    lda bd_slot
-    sec
-    sbc #1
-    and #NUM_SLOTS-1
-    jsr bd_set_slot
-:   lda bd_tmp
+    lda #$FF
+    jsr bd_steps
+:   lda bd_keys
     and #$08
     beq :+
     lda #1
-    jsr bd_updown
-:   lda bd_tmp
+    jsr bd_speed
+:   lda bd_keys
     and #$04
     beq @ab
     lda #$FF
-    jsr bd_updown
+    jsr bd_speed
 @ab:
     lda pad_new
     and #BTN_A
@@ -1364,57 +1405,73 @@ bd_input:
     jmp pg_open
 :   rts
 
-; A = +1 / -1: number of steps / bars, or the tempo (5 BPM steps)
-bd_updown:
+; A = +1 / -1: number of steps (bars, for songs), 1..16
+bd_steps:
+    sta bd_tmp
+    lda #1
+    sta bd_stat
+    jsr bd_lenp
+    ldy bd_slot
+    lda (ptr2),y
+    clc
+    adc bd_tmp
+    beq @r
+    cmp #17
+    bcs @r
+    sta (ptr2),y
+    lda #$FF                ; steps past the end are shown blank
+    sta bd_dirty
+    sta bd_dirty+1
+@r: rts
+
+; A = +1 faster / -1 slower (songs: the tempo)
+bd_speed:
     sta bd_tmp
     lda #1
     sta bd_stat
     ldx bd_slot
     lda bd_kind
-    beq @arp
     cmp #3
-    beq @song
+    bne :+
     lda bd_tmp
     jmp tempo_step
-@arp:
-    lda ua_len,x
-    jsr @step
-    bcs @r
-    sta ua_len,x
-    bcc @all
-@song:
-    lda us_len,x
-    jsr @step
-    bcs @r
-    sta us_len,x
-@all:
-    lda #$FF                ; steps past the end are shown blank
-    sta bd_dirty
-    sta bd_dirty+1
-@r: rts
-@step:                      ; A + bd_tmp within 1..16, else carry set
+:   cmp #1
+    bne @line
+    lda ud_spd,x            ; beats: half / same / double
     clc
     adc bd_tmp
-    beq :+
-    cmp #17
-    rts
-:   sec
-    rts
-
-; A = +1 / -1: tempo up or down 5, saved for every app
-tempo_step:
-    bmi :+
-    lda tempo
-    clc
-    adc #5
-    cmp #TEMPO_MAX+1
+    cmp #3
     bcs @r
-    bcc @set
-:   lda tempo
-    sec
-    sbc #5
+    sta ud_spd,x
+    sta drum_spd
+    rts
+@line:
+    ldy #>ua_spd            ; arps and bass lines: 1/4 .. 1/32
+    lda bd_kind
+    beq :+
+    lda #<ub_spd
+    ldy #>ub_spd
+    bne :++
+:   lda #<ua_spd
+:   sta ptr2
+    sty ptr2+1
+    ldy bd_slot
+    lda (ptr2),y
+    clc
+    adc bd_tmp
+    cmp #4
+    bcs @r
+    sta (ptr2),y
+@r: rts
+
+; A = +1 / -1: tempo up or down 1, saved for every app
+tempo_step:
+    clc
+    adc tempo
     cmp #TEMPO_MIN
     bcc @r
+    cmp #TEMPO_MAX+1
+    bcs @r
 @set:
     sta tempo
     sta sv_tempo
@@ -1493,6 +1550,8 @@ bd_set_play:
 
 ; start (or switch) the sound for this slot
 bd_sound:
+    lda #1                  ; (previews' beats at their own speed)
+    sta drum_spd
     ldx bd_kind
     lda #0
     sta bd_bar
@@ -1532,6 +1591,9 @@ bd_sound:
     adc #1
     jmp song_set
 @drum:
+    ldx bd_slot             ; at this beat's speed
+    lda ud_spd,x
+    sta drum_spd
     lda #NUM_BUILTIN_DRUMS
     clc
     adc bd_slot
@@ -1640,7 +1702,7 @@ bd_redraw:
     lda bd_stat
     beq @r
     lda gq_n                ; (wait for a quiet frame)
-    cmp #GQ_SIZE-22
+    cmp #GQ_SIZE-30
     bcs @r
     lda nm_on               ; (not while it is being named)
     bne @r
@@ -1653,17 +1715,13 @@ bd_redraw:
     asl a
     ora bd_slot
     jsr nm_show
-    lda bd_kind
-    beq @len
-    cmp #3
-    beq @len
-    lda tempo
-    jmp @num
-@len:
-    jsr bd_len
-@num:
+    jsr bd_len              ; steps / bars
     jsr q_num3
-    ldx #STAT_ROW
+    ldx #SPD_ROW
+    ldy #8
+    jsr q_str
+    jsr bd_speed_text       ; speed / tempo
+    ldx #SPD_ROW
     ldy #19
     jsr q_str
     lda #<s_stopped
@@ -1678,6 +1736,33 @@ bd_redraw:
     ldy #23
     jsr q_str
 @r: rts
+
+; ptr = this slot's speed as text (songs: the tempo), padded to 6
+bd_speed_text:
+    ldx bd_slot
+    lda bd_kind
+    cmp #3
+    bne :+
+    lda tempo
+    jmp q_num3              ; (leaves ptr at the number)
+:   cmp #1
+    bne :+
+    ldy ud_spd,x
+    lda dspd_t_lo,y
+    sta ptr
+    lda dspd_t_hi,y
+    sta ptr+1
+    rts
+:   cmp #2
+    beq :+
+    ldy ua_spd,x
+    jmp :++
+:   ldy ub_spd,x
+:   lda spd_t_lo,y
+    sta ptr
+    lda spd_t_hi,y
+    sta ptr+1
+    rts
 
 ; A = the step playing now, or $FF
 bd_playstep:
@@ -1813,33 +1898,23 @@ P_LEN  = 2
 P_NAME = 3
 P_EXIT = 4
 P_CLEAR = 5
+P_SPEED = 6
+P_TEMPO = 7
 
 ; X = line: A = what it is (P_...)
 pg_id:
-    lda pg_k
-    cmp #5
-    bcc :+
-    lda pg_ids_gd,x
-    rts
-:   cmp #4
-    bcc :+
-    lda pg_ids_sd,x
-    rts
-:   lda pg_ids_bd,x
+    txa
+    ldy pg_k
+    clc
+    adc pg_off,y
+    tay
+    lda pg_ids,y
     rts
 
 ; A = lines on this page
 pg_count:
-    lda pg_k
-    cmp #5
-    bcc :+
-    lda #2
-    rts
-:   cmp #4
-    bcc :+
-    lda #4
-    rts
-:   lda #5
+    ldy pg_k
+    lda pg_cnt,y
     rts
 
 ; X = line: X = its screen row
@@ -1906,7 +1981,7 @@ pg_open:
     cmp #P_NAME
     beq :+
     inx
-    cpx #5
+    cpx #7
     bne :-
 :   jsr pg_rowx
     stx nm_row
@@ -2042,9 +2117,21 @@ pg_change:
     jmp pg_vals
 @len:
     cmp #P_LEN
+    bne @spd
+    lda tmp4
+    jsr bd_steps
+    jmp pg_vals
+@spd:
+    cmp #P_SPEED
+    bne @tmp
+    lda tmp4
+    jsr bd_speed
+    jmp pg_vals
+@tmp:
+    cmp #P_TEMPO
     bne @r
     lda tmp4
-    jsr bd_updown
+    jsr tempo_step
     jmp pg_vals
 @r: rts
 
@@ -2077,14 +2164,18 @@ pg_vals:
 :   cmp #P_LEN
     bne :+
     jsr bd_len
-    ldx bd_kind
-    cpx #1
-    beq @tempo
-    cpx #2
-    bne @num
-@tempo:
+    jmp @num
+:   cmp #P_TEMPO
+    bne :+
     lda tempo
     jmp @num
+:   cmp #P_SPEED
+    bne :+
+    jsr bd_speed_text
+    ldx tmp3
+    ldy #PG_VAL
+    jsr q_str
+    jmp @next
 :   cmp #P_NAME
     bne :+
     lda pg_k
@@ -3022,7 +3113,7 @@ mt_vals:
     jmp q_str
 
 ; ---------------------------------------------------------------- data
-sv_tag:     .byte "CBX4"
+sv_tag:     .byte "CBX5"
 ; starters for the first four of each (the old save layout, in order)
 def_ua_len: .byte 8, 8, 16, 16
 def_ua:
@@ -3096,6 +3187,19 @@ nmp_hi:   .hibytes nmp_arp, nmp_beat, nmp_bass, nmp_song, nmp_snd
 app_entry:  .addr cb_start-1, arp_builder-1, drum_builder-1, bass_builder-1
             .addr song_builder-1, sound_designer-1, metronome-1, garden_toy-1
 k_rows:     .byte 6, 6, 6, 8
+k_len_lo:   .lobytes ua_len, ud_len, ub_len, us_len
+k_len_hi:   .hibytes ua_len, ud_len, ub_len, us_len
+spt_4:      .byte "1/4   ", 0
+spt_8:      .byte "1/8   ", 0
+spt_16:     .byte "1/16  ", 0
+spt_32:     .byte "1/32  ", 0
+spd_t_lo:   .lobytes spt_4, spt_8, spt_16, spt_32
+spd_t_hi:   .hibytes spt_4, spt_8, spt_16, spt_32
+dst_h:      .byte "HALF  ", 0
+dst_s:      .byte "SAME  ", 0
+dst_d:      .byte "DOUBLE", 0
+dspd_t_lo:  .lobytes dst_h, dst_s, dst_d
+dspd_t_hi:  .hibytes dst_h, dst_s, dst_d
 k_mono:     .byte 1, 0, 1, 1
 k_steps_lo: .lobytes ua_steps, ud_steps, ub_steps, us_steps
 k_steps_hi: .hibytes ua_steps, ud_steps, ub_steps, us_steps
@@ -3144,16 +3248,22 @@ step_col:   .repeat 16, I
                 .byte GRID_COL + I + I / 4
             .endrepeat
 s_playing:  .byte "PLAYING", 0
-pg_ids_bd:  .byte P_PLAY, P_SLOT, P_LEN, P_NAME, P_EXIT
+pg_ids:     ; the lines of each settings page
+pg_ids_bd:  .byte P_PLAY, P_SLOT, P_LEN, P_SPEED, P_TEMPO, P_NAME, P_EXIT
+pg_ids_sg:  .byte P_PLAY, P_SLOT, P_LEN, P_TEMPO, P_NAME, P_EXIT
 pg_ids_sd:  .byte P_PLAY, P_SLOT, P_NAME, P_EXIT
 pg_ids_gd:  .byte P_CLEAR, P_EXIT
+pg_off:     .byte 0, 0, 0, pg_ids_sg-pg_ids, pg_ids_sd-pg_ids, pg_ids_gd-pg_ids
+pg_cnt:     .byte 7, 7, 7, 6, 4, 2
+pl_speed:   .byte "SPEED", 0
+pl_tempo:   .byte "TEMPO", 0
 pl_clear:   .byte "CLEAR", 0
 s_a_hint:   .byte "(A)", 0
 pl_play:    .byte "PLAY", 0
 pl_name:    .byte "NAME", 0
 pl_exit:    .byte "EXIT", 0
-pg_lab_lo:  .lobytes pl_play, pl_play, pl_play, pl_name, pl_exit, pl_clear
-pg_lab_hi:  .hibytes pl_play, pl_play, pl_play, pl_name, pl_exit, pl_clear
+pg_lab_lo:  .lobytes pl_play, pl_play, pl_play, pl_name, pl_exit, pl_clear, pl_speed, pl_tempo
+pg_lab_hi:  .hibytes pl_play, pl_play, pl_play, pl_name, pl_exit, pl_clear, pl_speed, pl_tempo
 ps_arp:     .byte "ARP", 0
 ps_beat:    .byte "BEAT", 0
 ps_bass:    .byte "BASS", 0
@@ -3164,8 +3274,8 @@ pg_slot_hi: .hibytes ps_arp, ps_beat, ps_bass, ps_song, ps_sound
 pn_steps:   .byte "STEPS", 0
 pn_tempo:   .byte "TEMPO", 0
 pn_bars:    .byte "BARS", 0
-pg_len_lo:  .lobytes pn_steps, pn_tempo, pn_tempo, pn_bars, pn_steps
-pg_len_hi:  .hibytes pn_steps, pn_tempo, pn_tempo, pn_bars, pn_steps
+pg_len_lo:  .lobytes pn_steps, pn_steps, pn_steps, pn_bars, pn_steps
+pg_len_hi:  .hibytes pn_steps, pn_steps, pn_steps, pn_bars, pn_steps
 s_nm_hint:  .byte "START: DONE", 0
 s_nm_clear: .byte "           ", 0
 nm_chars:   .byte " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-!?.&#'"
@@ -3201,7 +3311,7 @@ launch_text:
     REC 2, 11, "CHORD BOX"
     REC 4, 10, "PICK AN APP"
     REC 7, 9, "CHORD BOX"
-    REC 9, 9, "ARP BUILDER"
+    REC 9, 9, "ARPEGGIATOR BUILDER"
     REC 11, 9, "DRUM BUILDER"
     REC 13, 9, "BASS BUILDER"
     REC 15, 9, "SONG BUILDER"
@@ -3213,56 +3323,60 @@ launch_text:
     .byte $FF
 
 bd_text_arp:
-    REC 2, 10, "ARP BUILDER"
-    REC STAT_ROW, 13, "STEPS"
+    REC 2, 6, "ARPEGGIATOR BUILDER"
+    REC SPD_ROW, 2, "STEPS"
+    REC SPD_ROW, 13, "SPEED"
     REC GRID_ROW+0, 2, "5 UP"
     REC GRID_ROW+1, 2, "3 UP"
     REC GRID_ROW+2, 2, "R UP"
     REC GRID_ROW+3, 2, "5TH"
     REC GRID_ROW+4, 2, "3RD"
     REC GRID_ROW+5, 2, "ROOT"
-    REC 17, 2, "A NOTE  B PLAY  START SETUP"
-    REC 19, 2, "B+LEFT/RIGHT: ARP 1-16"
-    REC 21, 2, "B+UP/DOWN: NUMBER OF STEPS"
-    REC 23, 2, "B+START: NAME IT"
+    REC 17, 2, "D-PAD MOVE    A NOTE ON/OFF"
+    REC 19, 2, "HOLD B + LEFT/RIGHT: STEPS"
+    REC 21, 2, "HOLD B + UP/DOWN: SPEED"
+    REC 23, 2, "TAP B: PLAY   START: SETTINGS"
     REC 25, 2, "SAVED AS YOU GO."
     .byte $FF
 
 bd_text_drum:
     REC 2, 10, "DRUM BUILDER"
-    REC STAT_ROW, 13, "TEMPO"
+    REC SPD_ROW, 2, "STEPS"
+    REC SPD_ROW, 13, "SPEED"
     REC GRID_ROW+0, 2, "KICK"
     REC GRID_ROW+1, 2, "SNAR"
     REC GRID_ROW+2, 2, "CLAP"
     REC GRID_ROW+3, 2, "HAT"
     REC GRID_ROW+4, 2, "OPEN"
     REC GRID_ROW+5, 2, "RIM"
-    REC 17, 2, "A HIT   B PLAY  START SETUP"
-    REC 19, 2, "B+LEFT/RIGHT: BEAT 1-16"
-    REC 21, 2, "B+UP/DOWN: TEMPO"
-    REC 23, 2, "B+START: NAME IT"
+    REC 17, 2, "D-PAD MOVE    A HIT ON/OFF"
+    REC 19, 2, "HOLD B + LEFT/RIGHT: STEPS"
+    REC 21, 2, "HOLD B + UP/DOWN: SPEED"
+    REC 23, 2, "TAP B: PLAY   START: SETTINGS"
     REC 25, 2, "SAVED AS YOU GO."
     .byte $FF
 
 bd_text_bass:
     REC 2, 10, "BASS BUILDER"
-    REC STAT_ROW, 13, "TEMPO"
+    REC SPD_ROW, 2, "STEPS"
+    REC SPD_ROW, 13, "SPEED"
     REC GRID_ROW+0, 2, "R UP"
     REC GRID_ROW+1, 2, "5TH"
     REC GRID_ROW+2, 2, "3RD"
     REC GRID_ROW+3, 2, "ROOT"
     REC GRID_ROW+4, 2, "5 LO"
     REC GRID_ROW+5, 2, "R LO"
-    REC 17, 2, "A NOTE  B PLAY  START SETUP"
-    REC 19, 2, "B+LEFT/RIGHT: BASS 1-16"
-    REC 21, 2, "B+UP/DOWN: TEMPO"
-    REC 23, 2, "B+START: NAME IT"
+    REC 17, 2, "D-PAD MOVE    A NOTE ON/OFF"
+    REC 19, 2, "HOLD B + LEFT/RIGHT: STEPS"
+    REC 21, 2, "HOLD B + UP/DOWN: SPEED"
+    REC 23, 2, "TAP B: PLAY   START: SETTINGS"
     REC 25, 2, "SAVED AS YOU GO."
     .byte $FF
 
 bd_text_song:
     REC 2, 10, "SONG BUILDER"
-    REC STAT_ROW, 13, "BARS"
+    REC SPD_ROW, 2, "BARS"
+    REC SPD_ROW, 13, "TEMPO"
     REC GRID_ROW+0, 2, "I UP"
     REC GRID_ROW+1, 2, "vii"
     REC GRID_ROW+2, 2, "vi"
@@ -3271,10 +3385,10 @@ bd_text_song:
     REC GRID_ROW+5, 2, "iii"
     REC GRID_ROW+6, 2, "ii"
     REC GRID_ROW+7, 2, "I"
-    REC 17, 2, "A CHORD  B PLAY  START SETUP"
-    REC 19, 2, "B+LEFT/RIGHT: SONG 1-16"
-    REC 21, 2, "B+UP/DOWN: NUMBER OF BARS"
-    REC 23, 2, "B+START: NAME IT"
+    REC 17, 2, "D-PAD MOVE    A CHORD ON/OFF"
+    REC 19, 2, "HOLD B + LEFT/RIGHT: BARS"
+    REC 21, 2, "HOLD B + UP/DOWN: TEMPO"
+    REC 23, 2, "TAP B: PLAY   START: SETTINGS"
     REC 25, 2, "ONE COLUMN = ONE BAR"
     .byte $FF
 
