@@ -8,10 +8,19 @@
 
 ; ---------------------------------------------------------------- save RAM
 .segment "SAVE"
-sv_magic:   .res 4      ; "CBX1" once set up
+sv_magic:   .res 4      ; "CBX2" once set up
 ua_len:     .res 4      ; arp builder: length of each arp (1..16 steps)
 ua_steps:   .res 64     ; 4 x 16 steps: 0 rest, 1..6 = chord tone k+1
 ud_steps:   .res 64     ; drum builder: 4 x 16 steps of DR_ bits
+ub_steps:   .res 64     ; bass builder: 4 x 16 steps: 0 rest, 1..6 (bass_k)
+us_len:     .res 4      ; song builder: bars in each song (1..16)
+us_steps:   .res 64     ; 4 x 16 bars: 0 keep, 1..8 = d-pad chord (I..I up)
+up_duty:    .res 4      ; sound designer: MY SOUND 1-4
+up_peak:    .res 4
+up_sust:    .res 4
+up_rate:    .res 4
+up_fx:      .res 4
+sv_tempo:   .res 1      ; shared by every app
 sv_end:
 
 .segment "BSS"
@@ -32,6 +41,24 @@ bd_lastbp:  .res 1
 bd_chord:   .res 1
 bd_stat:    .res 1      ; status fields to redraw
 bd_tmp:     .res 1
+bd_rows:    .res 1
+bd_mono:    .res 1      ; one note per step (arp, bass, song) or hits (drums)
+b_t:        .res 1      ; bass line: ticks into the 16th
+b_step:     .res 1
+vis_bar:    .res 1
+sd_line:    .res 1      ; sound designer: line
+sd_tmpi:    .res 1
+sd_dline:   .res 1
+mt_beats:   .res 1      ; metronome
+mt_beat:    .res 1
+mt_t:       .res 1
+mt_click:   .res 1
+mt_tone:    .res 1
+mt_toneon:  .res 1
+mt_dbeat:   .res 1
+.segment "ZEROPAGE"
+bd_p:       .res 2      ; this builder's steps in the save RAM
+.segment "BSS"
 bd_col:     .res 1
 q_y:        .res 1
 bd_cnt:     .res 1
@@ -96,7 +123,11 @@ sram_check:
 :   lda sv_defaults,x
     sta sv_magic,x
     inx
-    cpx #(sv_end - sv_magic)
+    bne :-
+:   lda sv_defaults+256,x
+    sta sv_magic+256,x
+    inx
+    cpx #(sv_end - sv_magic - 256)
     bne :-
     rts
 
@@ -269,13 +300,195 @@ q_flush:
     stx gq_n
 @r: rts
 
+; ---------------------------------------------------------------- shared
+; boot: the sounds and the tempo from the save RAM
+load_shared:
+    ldx #NUM_BUILTIN_PATCHES-1
+:   lda p_duty_rom,x
+    sta p_duty,x
+    lda p_peak_rom,x
+    sta p_peak,x
+    lda p_sust_rom,x
+    sta p_sust,x
+    lda p_rate_rom,x
+    sta p_rate,x
+    lda p_fx_rom,x
+    sta p_fx,x
+    dex
+    bpl :-
+    ldx #3
+:   jsr sd_load
+    dex
+    bpl :-
+    lda sv_tempo
+    cmp #TEMPO_MIN
+    bcc :+
+    cmp #TEMPO_MAX+1
+    bcs :+
+    sta tempo
+:   jmp set_tinc
+
+; my sound X (0-3) from the save RAM into the sound tables
+sd_load:
+    lda up_duty,x
+    sta p_duty+NUM_BUILTIN_PATCHES,x
+    lda up_peak,x
+    sta p_peak+NUM_BUILTIN_PATCHES,x
+    lda up_sust,x
+    sta p_sust+NUM_BUILTIN_PATCHES,x
+    lda up_rate,x
+    sta p_rate+NUM_BUILTIN_PATCHES,x
+    lda up_fx,x
+    sta p_fx+NUM_BUILTIN_PATCHES,x
+    rts
+
+; ---------------------------------------------------------------- players
+; MY SONG: the d-pad chords of the song, one bar each (live playing wins)
+; A = 0 (off) or 1-4
+song_set:
+    sta song_sel
+    lda #0
+    sta song_bar
+    lda song_sel
+    bne song_play_bar
+    lda dir                 ; off: let the last chord go
+    bne :+
+    jmp chord_off
+:   rts
+
+song_tick:
+    lda vis_mode
+    beq :+
+    jsr vis_tick
+:   lda song_sel
+    beq @r
+    lda beat_pos            ; a new bar
+    bne @r
+    inc song_bar
+    ldx song_sel
+    lda us_len-1,x
+    cmp song_bar
+    beq :+
+    bcs song_play_bar
+:   lda #0
+    sta song_bar
+    jmp song_play_bar
+@r: rts
+
+song_play_bar:
+    lda dir                 ; a chord held: it wins
+    bne @r
+    lda song_sel
+    sec
+    sbc #1
+    asl a
+    asl a
+    asl a
+    asl a
+    ora song_bar
+    tax
+    lda us_steps,x
+    beq @r                  ; 0: keep the chord going
+    pha
+    lda glide_on            ; A held: crossfade into it
+    sta fade_now
+    pla
+    jmp apply_dir
+@r: rts
+
+; MY BASS: the triangle plays the line, in 16ths, on the chord's tones
+bass_tick:
+    lda bass_sel
+    beq @r
+    lda beat_pos
+    bne :+
+    sta b_t                 ; bar start
+    sta b_step
+    beq @play
+:   inc b_t
+    lda b_t
+    cmp #TF
+    bcc @r
+    lda #0
+    sta b_t
+    inc b_step
+    lda b_step
+    and #15
+    sta b_step
+@play:
+    lda gate
+    beq @r
+    lda bass_sel
+    sec
+    sbc #1
+    asl a
+    asl a
+    asl a
+    asl a
+    ora b_step
+    tax
+    lda ub_steps,x
+    bne :+
+    jmp tri_off             ; a rest
+:   tax
+    ldy bass_k-1,x          ; chord tone above the root, then the octave
+    lda seq,y
+    sec
+    sbc seq
+    clc
+    adc bassm
+    clc
+    adc bass_oct-1,x
+    jmp tri_on
+@r: rts
+
+; garden visualizer: it plays itself, a new chord every 2 bars
+vis_tick:
+    lda beat_pos
+    bne @r
+    inc vis_bar
+    lda vis_bar
+    and #1
+    bne @r
+    lda dir
+    bne @r
+    jsr g_rand              ; next chord: a likely step from this one
+    and #3
+    sta tmp
+    lda bd_chord
+    asl a
+    asl a
+    ora tmp
+    tax
+    lda vis_next,x
+    sta bd_chord
+    tax
+    lda vis_dirs,x
+    jmp apply_dir
+@r: rts
+
+garden_app:
+    lda #1
+    sta vis_mode
+    lda #ST_UPDOWN
+    sta style
+    lda #11                 ; dream
+    sta patch
+    lda #0
+    sta bd_chord
+    lda #1
+    sta vis_bar
+    lda #96
+    sta tempo
+    jsr set_tinc
+    jmp cb_start
+
 ; ---------------------------------------------------------------- boot menu
-NUM_APPS = 3
+NUM_APPS = 8
 
 launcher:
     lda #1
     sta menu_on             ; (Chord Box's own screen code stays quiet)
-    jsr clear_nt
     lda #<launch_text
     sta ptr
     lda #>launch_text
@@ -336,23 +549,43 @@ l_put:
     lda app_sel
     asl a
     clc
-    adc #9
+    adc #7
     tax
     pla
     ldy #7
     jmp q_tile
 
 ; ---------------------------------------------------------------- builders
-; One screen for both: a 6 x 16 grid. Arp builder rows are chord tones
-; (top: the 5th an octave up, bottom: the root); drum builder rows are
-; kick, snare, clap, hat, open hat, rim.
+; One grid screen for four apps. Arp: rows are chord tones. Drums: kick,
+; snare, clap, hat, open hat, rim. Bass: chord tones around the bass root.
+; Song: the 8 d-pad chords, one column per bar.
 arp_builder:
     lda #0
     beq builder
 drum_builder:
     lda #1
+    bne builder
+bass_builder:
+    lda #2
+    bne builder
+song_builder:
+    lda #3
 builder:
     sta bd_kind
+    tax
+    lda k_rows,x
+    sta bd_rows
+    lda k_mono,x
+    sta bd_mono
+    lda k_steps_lo,x
+    sta bd_p
+    lda k_steps_hi,x
+    sta bd_p+1
+    lda k_text_lo,x
+    sta ptr
+    lda k_text_hi,x
+    sta ptr+1
+    jsr draw_records
     lda #0
     sta bd_slot
     sta bd_cur
@@ -363,15 +596,6 @@ builder:
     sta bd_ph
     sta bd_dcur
     sta bd_drow
-    lda #<bd_text_arp
-    ldx #>bd_text_arp
-    ldy bd_kind
-    beq :+
-    lda #<bd_text_drum
-    ldx #>bd_text_drum
-:   sta ptr
-    stx ptr+1
-    jsr draw_records
     lda #$FF                ; draw everything, a column at a time
     sta bd_dirty
     sta bd_dirty+1
@@ -392,6 +616,22 @@ builder:
     jsr bd_preview
     jsr bd_redraw
     jmp @loop
+
+; A = length of this slot (fixed 16 for drums and bass)
+bd_len:
+    ldx bd_slot
+    lda bd_kind
+    beq @arp
+    cmp #3
+    beq @song
+    lda #16
+    rts
+@arp:
+    lda ua_len,x
+    rts
+@song:
+    lda us_len,x
+    rts
 
 ; --- input
 bd_input:
@@ -432,9 +672,11 @@ bd_input:
     and #$04                ; down
     beq :+
     lda bd_row
-    cmp #AB_ROWS-1
+    clc
+    adc #1
+    cmp bd_rows
     bcs :+
-    inc bd_row
+    sta bd_row
 :   lda pad_new
     and #$08                ; up
     beq :+
@@ -488,27 +730,45 @@ bd_input:
     jsr bd_set_play
 :   rts
 
-; A = +1 / -1: arp length, or drum tempo (5 BPM steps)
+; A = +1 / -1: number of steps / bars, or the tempo (5 BPM steps)
 bd_updown:
     sta bd_tmp
     lda #1
     sta bd_stat
-    ldx bd_kind
-    bne @tempo
     ldx bd_slot
+    lda bd_kind
+    beq @arp
+    cmp #3
+    beq @song
+    lda bd_tmp
+    jmp tempo_step
+@arp:
     lda ua_len,x
-    clc
-    adc bd_tmp
-    beq @r
-    cmp #17
+    jsr @step
     bcs @r
     sta ua_len,x
+    bcc @all
+@song:
+    lda us_len,x
+    jsr @step
+    bcs @r
+    sta us_len,x
+@all:
     lda #$FF                ; steps past the end are shown blank
     sta bd_dirty
     sta bd_dirty+1
 @r: rts
-@tempo:
-    lda bd_tmp
+@step:                      ; A + bd_tmp within 1..16, else carry set
+    clc
+    adc bd_tmp
+    beq :+
+    cmp #17
+    rts
+:   sec
+    rts
+
+; A = +1 / -1: tempo up or down 5, saved for every app
+tempo_step:
     bmi :+
     lda tempo
     clc
@@ -523,7 +783,9 @@ bd_updown:
     bcc @r
 @set:
     sta tempo
+    sta sv_tempo
     jmp set_tinc
+@r: rts
 
 bd_set_slot:
     sta bd_slot
@@ -536,7 +798,7 @@ bd_set_slot:
     jmp bd_sound            ; playing: switch to it
 :   rts
 
-; this cell: index X = slot*16 + step
+; Y = this cell's index (slot*16 + step)
 bd_index:
     lda bd_slot
     asl a
@@ -544,36 +806,32 @@ bd_index:
     asl a
     asl a
     ora bd_cur
-    tax
+    tay
     rts
 
 bd_toggle:
     jsr bd_index
-    lda bd_kind
-    bne @drum
-    lda #AB_ROWS            ; chord tone of this row + 1 (top row: k = 5)
+    lda bd_mono
+    beq @hits
+    lda bd_rows             ; the value of this row (top row = highest)
     sec
     sbc bd_row
-    cmp ua_steps,x
+    cmp (bd_p),y
     bne :+
-    lda #0                  ; same note again: a rest
-:   sta ua_steps,x
+    lda #0                  ; the same again: clear it
+:   sta (bd_p),y
     jmp bd_dirty_cur
-@drum:
-    ldy bd_row
-    lda ud_steps,x
-    eor drow_bit,y
-    sta ud_steps,x
+@hits:
+    ldx bd_row
+    lda (bd_p),y
+    eor drow_bit,x
+    sta (bd_p),y
     jmp bd_dirty_cur
 
 bd_clear_step:
     jsr bd_index
     lda #0
-    ldy bd_kind
-    bne :+
-    sta ua_steps,x
-    jmp bd_dirty_cur
-:   sta ud_steps,x
+    sta (bd_p),y
 bd_dirty_cur:
     ldx bd_cur
 bd_dirty_x:
@@ -592,31 +850,58 @@ bd_set_play:
     sta bd_stat
     lda bd_play
     bne bd_sound
-    lda bd_kind             ; stop
-    bne :+
-    jmp chord_off
-:   lda #0
+    lda #0                  ; stop everything
+    sta bass_sel
+    jsr song_set
+    jsr chord_off
+    lda #0
     jmp drum_set
 
 ; start (or switch) the sound for this slot
 bd_sound:
-    lda bd_kind
-    bne @drum
-    lda #ST_USER
-    clc
-    adc bd_slot
-    sta style
+    ldx bd_kind
     lda #0
     sta bd_bar
     sta bd_chord
     lda beat_pos
     sta bd_lastbp
+    cpx #1
+    beq @drum
+    cpx #3
+    beq @song
+    cpx #2
+    beq @bass
+    lda #ST_USER            ; arp
+    clc
+    adc bd_slot
+    sta style
     lda #1                  ; the I chord
     jmp apply_dir
+@bass:
+    lda bd_slot
+    clc
+    adc #1
+    sta bass_sel
+    lda #ST_CHORD           ; plain chords over it, and a beat
+    sta style
+    lda #1
+    jsr bd_beat
+    lda #1
+    jmp apply_dir
+@song:
+    lda #ST_UP
+    sta style
+    lda #1
+    jsr bd_beat
+    lda bd_slot
+    clc
+    adc #1
+    jmp song_set
 @drum:
     lda #NUM_BUILTIN_DRUMS
     clc
     adc bd_slot
+bd_beat:
     ldx drum_pat
     sta drum_pat
     cpx #0
@@ -624,13 +909,15 @@ bd_sound:
     jmp drum_sync
 :   rts
 
-; arp preview walks I - vi - IV - V, two bars each
+; arp and bass previews walk I - vi - IV - V, two bars each
 bd_preview:
     lda bd_play
     beq @r
     lda bd_kind
+    beq :+
+    cmp #2
     bne @r
-    lda beat_pos
+:   lda beat_pos
     cmp bd_lastbp
     sta bd_lastbp
     bcs @r                  ; no new bar
@@ -730,15 +1017,15 @@ bd_redraw:
     ldy #7
     jsr q_tile
     lda bd_kind
-    bne @tempo
-    ldx bd_slot
-    lda ua_len,x
-    jsr q_num3
-    jmp @num
-@tempo:
+    beq @len
+    cmp #3
+    beq @len
     lda tempo
-    jsr q_num3
+    jmp @num
+@len:
+    jsr bd_len
 @num:
+    jsr q_num3
     ldx #STAT_ROW
     ldy #17
     jsr q_str
@@ -759,8 +1046,18 @@ bd_redraw:
 bd_playstep:
     lda bd_play
     beq @none
-    lda bd_kind
-    bne @drum
+    ldx bd_kind
+    beq @arp
+    dex
+    beq @drum
+    dex
+    beq @bass
+    lda song_bar
+    rts
+@bass:
+    lda b_step
+    rts
+@arp:
     lda gate
     beq @none
     ldx bd_slot
@@ -780,39 +1077,46 @@ bd_playstep:
     lda #$FF
     rts
 
-; queue the 6 cells of step X
+; queue the cells of step X
 bd_draw_col:
     stx bd_tmp
     lda step_col,x
     sta bd_col
+    jsr bd_len
+    sta tmp4
     lda bd_slot
     asl a
     asl a
     asl a
     asl a
     ora bd_tmp
-    tax
-    lda bd_kind
-    bne @drum
-    lda ua_steps,x
-    sta tmp3                ; this step's tone + 1
-    ldx bd_slot
+    tay
+    lda (bd_p),y
+    sta tmp3                ; this step's value
     lda bd_tmp
-    cmp ua_len,x
+    cmp tmp4
     bcc :+
     lda #$FF                ; past the end: blank
     sta tmp3
 :   ldx #0
-@ar:
+@cell:
     lda tmp3
     cmp #$FF
     beq @blank
-    lda #AB_ROWS
+    lda bd_mono
+    beq @hit
+    stx tmp4                ; one note: is it this row's?
+    lda bd_rows
     sec
-    stx tmp4
     sbc tmp4
     cmp tmp3
     beq @on
+    bne @off
+@hit:
+    lda tmp3
+    and drow_bit,x
+    bne @on
+@off:
     lda #T_OFF
     bne @put
 @on:
@@ -820,11 +1124,8 @@ bd_draw_col:
     bne @put
 @blank:
     lda #0
-    jsr bd_curtile
-    jmp @put2
 @put:
     jsr bd_curtile
-@put2:
     stx tmp4
     pha
     txa
@@ -836,34 +1137,8 @@ bd_draw_col:
     jsr q_tile
     ldx tmp4
     inx
-    cpx #AB_ROWS
-    bne @ar
-    rts
-@drum:
-    lda ud_steps,x
-    sta tmp3
-    ldx #0
-@dr:
-    lda tmp3
-    and drow_bit,x
-    beq :+
-    lda #T_ON
-    bne :++
-:   lda #T_OFF
-:   jsr bd_curtile
-    stx tmp4
-    pha
-    txa
-    clc
-    adc #GRID_ROW
-    tax
-    ldy bd_col
-    pla
-    jsr q_tile
-    ldx tmp4
-    inx
-    cpx #AB_ROWS
-    bne @dr
+    cpx bd_rows
+    bne @cell
     rts
 
 ; A = cell tile for row X of step bd_tmp: the cursor's cell is outlined
@@ -880,9 +1155,531 @@ bd_curtile:
 :   lda #G_CUR_ON
 @r: rts
 
+; ---------------------------------------------------------------- sound designer
+; Make MY SOUND 1-4: up/down picks a line, left/right changes it, Start
+; plays an arp with it, B + left/right picks the sound.
+SD_LINES = 11
+SD_ROW   = 6
+
+sound_designer:
+    lda #<sd_text
+    sta ptr
+    lda #>sd_text
+    sta ptr+1
+    jsr draw_records
+    lda #0
+    sta bd_slot
+    sta sd_line
+    sta bd_play
+    sta bd_bheld
+    lda #$FF
+    sta sd_dline
+    lda #NUM_BUILTIN_PATCHES
+    sta patch
+    lda #ST_UP
+    sta style
+    jsr sd_draw_all
+@first:
+    jsr q_flush
+    jsr sd_cursor
+    jsr q_flush
+    jsr render_on
+@loop:
+    jsr wait_nmi
+    jsr read_pad
+    jsr sd_input
+    jsr engine_frame
+    jsr bd_preview_sd
+    jsr sd_cursor
+    jmp @loop
+
+sd_input:
+    lda pad
+    and #BTN_B
+    sta bd_bheld
+    lda pad_new
+    and #BTN_START
+    beq :+
+    lda bd_play
+    eor #1
+    sta bd_play
+    beq @stop
+    lda #0
+    sta bd_bar
+    sta bd_chord
+    lda beat_pos
+    sta bd_lastbp
+    lda #1
+    jsr apply_dir
+    jmp :+
+@stop:
+    jsr chord_off
+:   lda pad_new
+    and #BTN_A                  ; A: play / stop a chord too
+    beq :+
+    lda gate
+    beq @on
+    jsr chord_off
+    jmp :+
+@on:
+    lda #1
+    jsr apply_dir
+:   lda bd_bheld
+    beq @free
+    lda pad_new                 ; B + left/right: which sound
+    and #$01
+    beq :+
+    lda bd_slot
+    clc
+    adc #1
+    jmp @slot
+:   lda pad_new
+    and #$02
+    beq @r
+    lda bd_slot
+    sec
+    sbc #1
+@slot:
+    and #3
+    sta bd_slot
+    clc
+    adc #NUM_BUILTIN_PATCHES
+    sta patch
+    jmp sd_draw_vals
+@free:
+    lda pad_new
+    and #$08                    ; up
+    beq :+
+    lda sd_line
+    beq :+
+    dec sd_line
+:   lda pad_new
+    and #$04                    ; down
+    beq :+
+    lda sd_line
+    cmp #SD_LINES-1
+    bcs :+
+    inc sd_line
+:   lda pad_new
+    and #$01
+    beq :+
+    lda #1
+    jmp sd_change
+:   lda pad_new
+    and #$02
+    beq @r
+    lda #$FF
+    jmp sd_change
+@r: rts
+
+; A = +1 / -1 on line sd_line of sound bd_slot
+sd_change:
+    sta tmp4
+    ldx bd_slot
+    lda sd_line
+    bne @not_duty
+    lda up_duty,x
+    clc
+    adc #$40
+    bit tmp4
+    bpl :+
+    sec
+    sbc #$80
+:   sta up_duty,x
+    jmp @done
+@not_duty:
+    cmp #4
+    bcs @fx
+    tay                         ; 1 volume 1-15, 2 sustain 0-15, 3 decay 1-15
+    lda sd_ptr_lo-1,y
+    sta ptr2
+    lda sd_ptr_hi-1,y
+    sta ptr2+1
+    lda sd_lo-1,y
+    sta tmp2
+    lda sd_hi-1,y
+    sta tmp3
+    txa
+    tay
+    lda (ptr2),y
+    clc
+    adc tmp4
+    cmp tmp2
+    bcc @r
+    cmp tmp3
+    beq :+
+    bcs @r
+:   sta (ptr2),y
+    jmp @done
+@fx:
+    sec                         ; lines 4-10: effects on / off
+    sbc #4
+    tay
+    lda up_fx,x
+    eor sd_fxbit,y
+    sta up_fx,x
+@done:
+    ldx bd_slot
+    jsr sd_load
+    jmp sd_draw_vals
+@r: rts
+
+; ">" beside the line
+sd_cursor:
+    lda sd_line
+    cmp sd_dline
+    beq @r
+    lda sd_dline
+    bmi :+
+    asl a
+    clc
+    adc #SD_ROW
+    tax
+    ldy #2
+    lda #0
+    jsr q_tile
+:   lda sd_line
+    sta sd_dline
+    asl a
+    clc
+    adc #SD_ROW
+    tax
+    ldy #2
+    lda #'>' - $20
+    jmp q_tile
+@r: rts
+
+; rendering off: labels are static (sd_text); values via the queue
+sd_draw_all:
+sd_draw_vals:
+    lda bd_slot                 ; "MY SOUND n"
+    clc
+    adc #'1' - $20
+    ldx #4
+    ldy #18
+    jsr q_tile
+    ldx bd_slot
+    lda up_duty,x               ; duty
+    rol a
+    rol a
+    rol a
+    and #3
+    tax
+    lda duty_lo,x
+    sta ptr
+    lda duty_hi,x
+    sta ptr+1
+    ldx #SD_ROW
+    ldy #18
+    jsr q_str
+    ldx bd_slot
+    lda up_peak,x
+    jsr q_num3
+    ldx #SD_ROW+2
+    ldy #17
+    jsr q_str
+    ldx bd_slot
+    lda up_sust,x
+    jsr q_num3
+    ldx #SD_ROW+4
+    ldy #17
+    jsr q_str
+    ldx bd_slot
+    lda up_rate,x
+    jsr q_num3
+    ldx #SD_ROW+6
+    ldy #17
+    jsr q_str
+    lda #0                      ; effects
+    sta sd_tmpi
+@fx:
+    ldx bd_slot
+    ldy sd_tmpi
+    lda up_fx,x
+    and sd_fxbit,y
+    beq :+
+    lda #<s_on3
+    ldx #>s_on3
+    bne :++
+:   lda #<s_off3
+    ldx #>s_off3
+:   sta ptr
+    stx ptr+1
+    lda sd_tmpi
+    asl a
+    clc
+    adc #SD_ROW+8
+    tax
+    ldy #18
+    jsr q_str
+    inc sd_tmpi
+    lda sd_tmpi
+    cmp #7
+    bne @fx
+    rts
+
+; preview: I - vi - IV - V while playing
+bd_preview_sd:
+    lda bd_play
+    beq @r
+    lda #0
+    sta bd_kind
+    jmp bd_preview
+@r: rts
+
+; ---------------------------------------------------------------- metronome
+; Up/down tempo, left/right beats in the bar, A click on/off,
+; B + left/right reference tone, Start tone on/off.
+metronome:
+    lda #<mt_text
+    sta ptr
+    lda #>mt_text
+    sta ptr+1
+    jsr draw_records
+    lda #4
+    sta mt_beats
+    lda #69                     ; A4 = 440 Hz
+    sta mt_tone
+    lda #1
+    sta mt_click
+    lda #0
+    sta mt_toneon
+    sta mt_beat
+    sta mt_t
+    lda #$FF
+    sta mt_dbeat
+    jsr mt_vals
+    jsr q_flush
+    jsr render_on
+@loop:
+    jsr wait_nmi
+    jsr read_pad
+    jsr mt_input
+    jsr engine_frame
+    jsr mt_show
+    jmp @loop
+
+mt_input:
+    lda pad
+    and #BTN_B
+    beq @free
+    lda pad_new                 ; B + left/right: the tone
+    and #$01
+    beq :+
+    lda mt_tone
+    cmp #84
+    bcs :+
+    inc mt_tone
+    jmp @tone
+:   lda pad_new
+    and #$02
+    beq @ab
+    lda mt_tone
+    cmp #41
+    bcc @ab
+    dec mt_tone
+@tone:
+    jsr mt_tone_out
+    jmp mt_vals
+@free:
+    lda pad_new
+    and #$08
+    beq :+
+    lda #1
+    jsr mt_tempo
+:   lda pad_new
+    and #$04
+    beq :+
+    lda #$FF
+    jsr mt_tempo
+:   lda pad_new
+    and #$01
+    beq :+
+    lda mt_beats
+    cmp #8
+    bcs :+
+    inc mt_beats
+    jsr mt_vals
+:   lda pad_new
+    and #$02
+    beq @ab
+    lda mt_beats
+    cmp #2
+    bcc @ab
+    dec mt_beats
+    jsr mt_vals
+@ab:
+    lda pad_new
+    and #BTN_A
+    beq :+
+    lda mt_click
+    eor #1
+    sta mt_click
+    jsr mt_vals
+:   lda pad_new
+    and #BTN_START
+    beq @r
+    lda mt_toneon
+    eor #1
+    sta mt_toneon
+    jsr mt_tone_out
+    jmp mt_vals
+@r: rts
+
+; A = +1 / -1 BPM (saved for every app)
+mt_tempo:
+    clc
+    adc tempo
+    cmp #TEMPO_MIN
+    bcc @r
+    cmp #TEMPO_MAX+1
+    bcs @r
+    sta tempo
+    sta sv_tempo
+    jsr set_tinc
+    jmp mt_vals
+@r: rts
+
+mt_tone_out:
+    lda mt_toneon
+    bne :+
+    jmp tri_off
+:   lda mt_tone
+    jmp tri_on
+
+; the click: a beat every 48 ticks of the music clock
+mt_show:
+    lda beat_pos
+    ldx #0
+:   cmp #48
+    bcc :+
+    sbc #48
+    inx
+    bne :-
+:   cpx mt_t                    ; a new beat
+    beq @r
+    stx mt_t
+    lda mt_beat
+    sta tmp2
+    inc mt_beat
+    lda mt_beat
+    cmp mt_beats
+    bcc :+
+    lda #0
+    sta mt_beat
+:   lda mt_click
+    beq @dots
+    lda tmp2
+    bne @tick
+    ldx #0                      ; the 1: kick + open hat
+    jsr dmc_play
+    ldx #3
+    jsr noise_start
+    jmp @dots
+@tick:
+    ldx #4
+    jsr noise_start
+@dots:
+    ldx #0                      ; beat lights
+@dl:
+    lda #0
+    cpx mt_beats
+    bcs @put
+    lda #G_CELL_OFF
+    cpx tmp2
+    bne @put
+    lda #G_CELL_ON
+@put:
+    stx tmp3
+    pha
+    txa
+    asl a
+    asl a
+    clc
+    adc #3
+    tay
+    ldx #9
+    pla
+    jsr q_tile
+    ldx tmp3
+    inx
+    cpx #8
+    bne @dl
+@r: rts
+
+mt_vals:
+    lda tempo
+    jsr q_num3
+    ldx #13
+    ldy #14
+    jsr q_str
+    lda mt_beats
+    clc
+    adc #'0' - $20
+    ldx #15
+    ldy #16
+    jsr q_tile
+    lda #<s_off3
+    ldx #>s_off3
+    ldy mt_click
+    beq :+
+    lda #<s_on3
+    ldx #>s_on3
+:   sta ptr
+    stx ptr+1
+    ldx #17
+    ldy #14
+    jsr q_str
+    lda mt_tone                 ; note name + octave
+    sta tmp
+    ldx #0
+:   lda tmp
+    cmp #12
+    bcc :+
+    sbc #12
+    sta tmp
+    inx
+    bne :-
+:   stx tmp2
+    pha
+    jsr sb_reset
+    lda #0
+    sta spellflat
+    pla
+    jsr sb_note
+    lda tmp2
+    clc
+    adc #'0' - 1
+    jsr sb_char
+    lda #' '
+    jsr sb_char
+    lda #' '
+    jsr sb_char
+    lda #0
+    ldy sblen
+    sta sb,y
+    lda #<sb
+    sta ptr
+    lda #>sb
+    sta ptr+1
+    ldx #19
+    ldy #14
+    jsr q_str
+    lda #<s_off3
+    ldx #>s_off3
+    ldy mt_toneon
+    beq :+
+    lda #<s_on3
+    ldx #>s_on3
+:   sta ptr
+    stx ptr+1
+    ldx #21
+    ldy #14
+    jmp q_str
+
 ; ---------------------------------------------------------------- data
 sv_defaults:
-    .byte "CBX1"
+    .byte "CBX2"
     .byte 8, 8, 16, 16
     ; arp 1: up and back over the octave
     .byte 1,2,3,4,3,2,4,3, 0,0,0,0,0,0,0,0
@@ -900,8 +1697,67 @@ sv_defaults:
     .byte 1,0,0,0, 0,0,0,0, 2,0,0,0, 0,0,0,0
     ; beat 4: empty
     .byte 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0
+    ; bass 1: root pulse with the 5th
+    .byte 3,0,0,3, 0,0,5,0, 3,0,0,3, 0,0,5,0
+    ; bass 2: octaves
+    .byte 1,0,3,0, 1,0,3,0, 1,0,3,0, 1,0,3,0
+    ; bass 3: walking
+    .byte 3,0,4,0, 5,0,6,0, 5,0,4,0, 3,0,2,0
+    ; bass 4: dembow
+    .byte 1,0,0,1, 0,0,3,0, 1,0,0,1, 0,0,2,0
+    ; songs: bars
+    .byte 4, 4, 8, 8
+    .byte 1,5,6,4, 0,0,0,0, 0,0,0,0, 0,0,0,0     ; I V vi IV
+    .byte 6,4,1,5, 0,0,0,0, 0,0,0,0, 0,0,0,0     ; vi IV I V
+    .byte 1,6,4,5, 1,6,2,5, 0,0,0,0, 0,0,0,0     ; I vi IV V I vi ii V
+    .byte 1,3,6,4, 2,5,1,8, 0,0,0,0, 0,0,0,0
+    ; my sounds start as soft, pluck, chorus, dream
+    .byte $80, $40, $40, $80                    ; duty
+    .byte 9, 12, 10, 8                          ; volume
+    .byte 7, 0, 7, 6                            ; sustain
+    .byte 4, 2, 4, 8                            ; decay
+    .byte 0, 0, FX_UNI, FX_PWM|FX_VIB|FX_UNI    ; effects
+    .byte 112                                   ; tempo
 
-app_entry:  .addr cb_start-1, arp_builder-1, drum_builder-1
+app_entry:  .addr cb_start-1, arp_builder-1, drum_builder-1, bass_builder-1
+            .addr song_builder-1, sound_designer-1, metronome-1, garden_app-1
+k_rows:     .byte 6, 6, 6, 8
+k_mono:     .byte 1, 0, 1, 1
+k_steps_lo: .lobytes ua_steps, ud_steps, ub_steps, us_steps
+k_steps_hi: .hibytes ua_steps, ud_steps, ub_steps, us_steps
+k_text_lo:  .lobytes bd_text_arp, bd_text_drum, bd_text_bass, bd_text_song
+k_text_hi:  .hibytes bd_text_arp, bd_text_drum, bd_text_bass, bd_text_song
+bass_k:     .byte 0, 2, 0, 1, 2, 0              ; bass values 1-6: chord tone
+bass_oct:   .byte <-12, <-12, 0, 0, 0, 12       ;                  and octave
+vis_dirs:   .byte 1, 2, 3, 4, 5, 6, 7, 8
+vis_next:   .byte 4,5,3,1, 4,3,6,4, 5,3,5,1, 0,4,1,5, 0,5,3,0, 3,1,4,2, 0,2,0,5, 3,5,4,0
+sd_ptr_lo:  .lobytes up_peak, up_sust, up_rate
+sd_ptr_hi:  .hibytes up_peak, up_sust, up_rate
+sd_lo:      .byte 1, 0, 1
+sd_hi:      .byte 15, 15, 15
+sd_fxbit:   .byte FX_VIB, FX_PWM, FX_UNI, FX_BLIP, FX_ZAP, FX_TREM, FX_SWELL
+du_12:      .byte "12%", 0
+du_25:      .byte "25%", 0
+du_50:      .byte "50%", 0
+du_75:      .byte "75%", 0
+duty_lo:    .lobytes du_12, du_25, du_50, du_75
+duty_hi:    .hibytes du_12, du_25, du_50, du_75
+s_on3:      .byte "ON ", 0
+s_off3:     .byte "OFF", 0
+song_n0: .byte "OFF", 0
+song_n1: .byte "MY SONG 1", 0
+song_n2: .byte "MY SONG 2", 0
+song_n3: .byte "MY SONG 3", 0
+song_n4: .byte "MY SONG 4", 0
+song_lo: .lobytes song_n0, song_n1, song_n2, song_n3, song_n4
+song_hi: .hibytes song_n0, song_n1, song_n2, song_n3, song_n4
+bass_n0: .byte "PLAIN", 0
+bass_n1: .byte "MY BASS 1", 0
+bass_n2: .byte "MY BASS 2", 0
+bass_n3: .byte "MY BASS 3", 0
+bass_n4: .byte "MY BASS 4", 0
+bass_lo: .lobytes bass_n0, bass_n1, bass_n2, bass_n3, bass_n4
+bass_hi: .hibytes bass_n0, bass_n1, bass_n2, bass_n3, bass_n4
 prog_dirs:  .byte 1, 6, 4, 5            ; I, vi, IV, V
 drow_bit:   .byte DR_KICK, DR_SNARE, DR_CLAP, DR_HAT, DR_OPEN, DR_GHOST
 bitmask16_lo: .byte 1,2,4,8,16,32,64,128, 0,0,0,0,0,0,0,0
@@ -917,13 +1773,18 @@ s_stopped:  .byte "STOPPED", 0
 .endmacro
 
 launch_text:
-    REC 3, 11, "CHORD BOX"
-    REC 5, 9, "PICK AN APP"
-    REC 9, 9, "CHORD BOX"
-    REC 11, 9, "ARP BUILDER"
-    REC 13, 9, "DRUM BUILDER"
-    REC 22, 3, "UP/DOWN PICK   A: START"
-    REC 24, 3, "RESET: BACK TO THIS MENU"
+    REC 2, 11, "CHORD BOX"
+    REC 4, 10, "PICK AN APP"
+    REC 7, 9, "CHORD BOX"
+    REC 9, 9, "ARP BUILDER"
+    REC 11, 9, "DRUM BUILDER"
+    REC 13, 9, "BASS BUILDER"
+    REC 15, 9, "SONG BUILDER"
+    REC 17, 9, "SOUND DESIGNER"
+    REC 19, 9, "METRONOME + TONE"
+    REC 21, 9, "GARDEN"
+    REC 24, 3, "UP/DOWN PICK   A: START"
+    REC 26, 3, "RESET: BACK TO THIS MENU"
     .byte $FF
 
 bd_text_arp:
@@ -958,6 +1819,76 @@ bd_text_drum:
     REC 21, 2, "B+UP/DOWN: TEMPO"
     REC 23, 2, "CHORD BOX: DRUM > MY BEAT 1-4"
     REC 25, 2, "SAVED AS YOU GO.  RESET: MENU"
+    .byte $FF
+
+bd_text_bass:
+    REC 2, 10, "BASS BUILDER"
+    REC STAT_ROW, 2, "BASS"
+    REC STAT_ROW, 10, "TEMPO"
+    REC GRID_ROW+0, 2, "R UP"
+    REC GRID_ROW+1, 2, "5TH"
+    REC GRID_ROW+2, 2, "3RD"
+    REC GRID_ROW+3, 2, "ROOT"
+    REC GRID_ROW+4, 2, "5 LO"
+    REC GRID_ROW+5, 2, "R LO"
+    REC 17, 2, "A NOTE   B CLEAR   START PLAY"
+    REC 19, 2, "B+LEFT/RIGHT: BASS 1-4"
+    REC 21, 2, "B+UP/DOWN: TEMPO"
+    REC 23, 2, "CHORD BOX: BASS > MY BASS 1-4"
+    REC 25, 2, "SAVED AS YOU GO.  RESET: MENU"
+    .byte $FF
+
+bd_text_song:
+    REC 2, 10, "SONG BUILDER"
+    REC STAT_ROW, 2, "SONG"
+    REC STAT_ROW, 10, "BARS"
+    REC GRID_ROW+0, 2, "I UP"
+    REC GRID_ROW+1, 2, "vii"
+    REC GRID_ROW+2, 2, "vi"
+    REC GRID_ROW+3, 2, "V"
+    REC GRID_ROW+4, 2, "IV"
+    REC GRID_ROW+5, 2, "iii"
+    REC GRID_ROW+6, 2, "ii"
+    REC GRID_ROW+7, 2, "I"
+    REC 17, 2, "A CHORD  B CLEAR  START PLAY"
+    REC 19, 2, "B+LEFT/RIGHT: SONG 1-4"
+    REC 21, 2, "B+UP/DOWN: NUMBER OF BARS"
+    REC 23, 2, "CHORD BOX: SONG > MY SONG 1-4"
+    REC 25, 2, "ONE COLUMN = ONE BAR"
+    .byte $FF
+
+sd_text:
+    REC 2, 9, "SOUND DESIGNER"
+    REC 4, 4, "MY SOUND"
+    REC SD_ROW+0, 4, "SHAPE"
+    REC SD_ROW+2, 4, "VOLUME"
+    REC SD_ROW+4, 4, "SUSTAIN"
+    REC SD_ROW+6, 4, "DECAY"
+    REC SD_ROW+8, 4, "VIBRATO"
+    REC SD_ROW+10, 4, "PULSE SWEEP"
+    REC SD_ROW+12, 4, "CHORUS"
+    REC SD_ROW+14, 4, "BLIP"
+    REC SD_ROW+16, 4, "LASER"
+    REC SD_ROW+18, 4, "TREMOLO"
+    REC SD_ROW+20, 4, "SWELL"
+    REC 28, 2, "A/START PLAY  B+L/R SOUND"
+    .byte $FF
+
+mt_text:
+    REC 2, 8, "METRONOME + TONE"
+    REC 13, 4, "TEMPO"
+    REC 13, 18, "BPM"
+    REC 13, 23, "UP/DOWN"
+    REC 15, 4, "BEATS"
+    REC 15, 23, "L/R"
+    REC 17, 4, "CLICK"
+    REC 17, 23, "A"
+    REC 19, 4, "TONE"
+    REC 19, 23, "B+L/R"
+    REC 21, 4, "TONE ON"
+    REC 21, 23, "START"
+    REC 24, 3, "TEMPO IS SHARED BY ALL APPS"
+    REC 26, 3, "RESET: MENU"
     .byte $FF
 
 .segment "STUB0"

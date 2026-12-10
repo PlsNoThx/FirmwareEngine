@@ -48,14 +48,15 @@ ST_UPDOWN   = 3
 ST_RANDOM   = 4
 ST_OCTAVES  = 5
 ST_GATE     = 6
-MENU_ITEMS  = 9
+MENU_ITEMS  = 11
 G_MAX       = 8           ; garden: tallest plant, in tiles
 G_GROUND    = 17          ; the ground line, just above the keys: plants stand on it
 NUM_DSPEEDS = 3
 B_TAP       = 14          ; frames: a shorter B press is a tap (drums on/off)
 NUM_GROUPS  = 10
 LONG_PRESS  = 40            ; frames Select must be held to clear the loop
-NUM_PATCHES = 12
+NUM_PATCHES = 16
+NUM_BUILTIN_PATCHES = 12   ; 12..15: MY SOUND 1-4, from the sound designer
 NUM_GLIDES  = 11
 NUM_LAYERS  = 3
 FX_VIB      = 1             ; sound effects, per patch (p_fx)
@@ -70,7 +71,7 @@ TEMPO_MIN   = 40
 TEMPO_MAX   = 240
 NUM_DRUMS   = 19
 NUM_BUILTIN_DRUMS = 15    ; 15..18: MY BEAT 1-4, from the drum builder
-GQ_SIZE     = 32
+GQ_SIZE     = 48
 
 ; row ids (each has a 32-byte buffer and is copied to the screen in vblank)
 ROW_KEY   = 0
@@ -83,7 +84,9 @@ ROW_KB2   = 6
 ROW_STYLE = 7
 ROW_SOUND = 8
 ROW_LOOP  = 9
-NUM_ROWS  = 10
+NUM_ROWS  = 12
+ROW_X1    = 10
+ROW_X2    = 11
 
 BAR_COL     = 14
 MAX_EVENTS  = 128
@@ -132,6 +135,18 @@ tacc:       .res 1      ; clock: fraction of a tick
 tinc:       .res 2      ; ticks per frame, 8.8 (BPM / 75)
 nticks:     .res 1
 rep_cnt:    .res 1      ; settings: left/right held
+.segment "BSS"
+p_duty:     .res NUM_PATCHES    ; the sounds, copied to RAM at boot so the
+p_peak:     .res NUM_PATCHES    ; sound designer's (in save RAM) join them
+p_sust:     .res NUM_PATCHES
+p_rate:     .res NUM_PATCHES
+p_fx:       .res NUM_PATCHES
+song_sel:   .res 1      ; 0 off, 1-4: MY SONG plays the chords bar by bar
+song_bar:   .res 1
+song_lbp:   .res 1
+bass_sel:   .res 1      ; 0 plain, 1-4: MY BASS plays the bass line
+vis_mode:   .res 1      ; garden visualizer: just the garden, it plays itself
+.segment "ZEROPAGE"
 .segment "BSS"
 garden_on:  .res 1
 g_h:        .res 32     ; garden, per screen column: plant height (tiles)
@@ -408,6 +423,7 @@ reset:
     sta $4011
 
     jsr sram_check
+    jsr load_shared         ; sounds and tempo from the save RAM
     jmp launcher            ; the boot menu (apps.s)
 
 ; Chord Box starts here (from the boot menu, rendering off)
@@ -463,6 +479,8 @@ engine_frame:
     jsr loop_tick
     jsr drum_tick
     jsr arp_tick
+    jsr song_tick
+    jsr bass_tick
     jsr xf_tick
     inc g_tk                ; a beat: the flowers bloom
     lda g_tk
@@ -1290,6 +1308,10 @@ menu_open:
 menu_close:
     lda #0
     sta menu_on
+    ldx #ROW_X1             ; (the menu's extra lines)
+    jsr row_clear
+    ldx #ROW_X2
+    jsr row_clear
     jsr refresh_status
     jsr loop_show
     lda have_chord
@@ -1373,7 +1395,20 @@ menu_nav:
 ; tmp4 = +1 or -1
 menu_change:
     lda menu_sel
-    cmp #8
+    cmp #9
+    bne :+
+    lda song_sel            ; song: off, MY SONG 1-4
+    ldx #5
+    jsr wrap_add
+    jmp song_set
+:   cmp #10
+    bne :+
+    lda bass_sel            ; bass: plain, MY BASS 1-4
+    ldx #5
+    jsr wrap_add
+    sta bass_sel
+    rts
+:   cmp #8
     bne :+
     lda garden_on           ; garden on / off
     eor #1
@@ -1434,6 +1469,7 @@ menu_change:
     cmp #TEMPO_MAX+1
     bcs :+
     sta tempo
+    sta sv_tempo            ; (every app shares the tempo)
     jmp set_tinc
 :   rts
 @not_tempo:
@@ -1532,7 +1568,15 @@ draw_menu:
 ; value text for line `mi` -> string builder
 menu_value:
     lda mi
-    cmp #8
+    cmp #9
+    bne :+
+    SBT song_lo, song_hi, song_sel
+    rts
+:   cmp #10
+    bne :+
+    SBT bass_lo, bass_hi, bass_sel
+    rts
+:   cmp #8
     bne :+
     SBT onoff_lo, onoff_hi, garden_on
     rts
@@ -2024,6 +2068,7 @@ loop_tick:
 
 loop_show:
     lda menu_on
+    ora vis_mode
     beq :+
     rts
 :
@@ -3479,6 +3524,7 @@ calc_spell:
 refresh_status:
     lda menu_on
     ora drum_scr
+    ora vis_mode            ; (the garden app shows only the garden)
     beq :+
     rts
 :   jsr calc_spell
@@ -4215,17 +4261,17 @@ ROWY_STYLE = 22
 ROWY_SOUND = 24
 ROWY_LOOP  = 26
 
-.define ROWPPU $2000+ROWY_KEY*32, $2000+ROWY_BIG*32, $2000+(ROWY_BIG+1)*32, $2000+ROWY_NUM*32, $2000+ROWY_KB*32, $2000+(ROWY_KB+1)*32, $2000+(ROWY_KB+2)*32, $2000+ROWY_STYLE*32, $2000+ROWY_SOUND*32, $2000+ROWY_LOOP*32
+.define ROWPPU $2000+ROWY_KEY*32, $2000+ROWY_BIG*32, $2000+(ROWY_BIG+1)*32, $2000+ROWY_NUM*32, $2000+ROWY_KB*32, $2000+(ROWY_KB+1)*32, $2000+(ROWY_KB+2)*32, $2000+ROWY_STYLE*32, $2000+ROWY_SOUND*32, $2000+ROWY_LOOP*32, $2000+29*32, $2000+29*32
 rowppu_lo: .lobytes ROWPPU
 rowppu_hi: .hibytes ROWPPU
 ; settings screen: title on row 7, the eight lines on rows 9, 11, ... 23
-.define MROWPPU $2000+7*32, $2000+9*32, $2000+11*32, $2000+13*32, $2000+15*32, $2000+17*32, $2000+19*32, $2000+21*32, $2000+23*32, $2000+25*32
+.define MROWPPU $2000+4*32, $2000+6*32, $2000+8*32, $2000+10*32, $2000+12*32, $2000+14*32, $2000+16*32, $2000+18*32, $2000+20*32, $2000+22*32, $2000+24*32, $2000+26*32
 mrowppu_lo: .lobytes MROWPPU
-.define DROWPPU $2000+ROWY_KEY*32, $2000+11*32, $2000+12*32, $2000+13*32, $2000+14*32, $2000+15*32, $2000+16*32, $2000+17*32, $2000+ROWY_SOUND*32, $2000+ROWY_LOOP*32
+.define DROWPPU $2000+ROWY_KEY*32, $2000+11*32, $2000+12*32, $2000+13*32, $2000+14*32, $2000+15*32, $2000+16*32, $2000+17*32, $2000+ROWY_SOUND*32, $2000+ROWY_LOOP*32, $2000+29*32, $2000+29*32
 drowppu_lo: .lobytes DROWPPU
 drowppu_hi: .hibytes DROWPPU
 mrowppu_hi: .hibytes MROWPPU
-.define ROWOFF rowbuf, rowbuf+32, rowbuf+64, rowbuf+96, rowbuf+128, rowbuf+160, rowbuf+192, rowbuf+224, rowbuf+256, rowbuf+288
+.define ROWOFF rowbuf, rowbuf+32, rowbuf+64, rowbuf+96, rowbuf+128, rowbuf+160, rowbuf+192, rowbuf+224, rowbuf+256, rowbuf+288, rowbuf+320, rowbuf+352
 rowoff_lo: .lobytes ROWOFF
 rowoff_hi: .hibytes ROWOFF
 
@@ -4263,11 +4309,11 @@ bassbase: .byte 24, 24, 24, 24, 36, 48
 
 ; sounds: duty (pre-shifted), peak, sustain, frames per decay step, effects
 ;          SOFT  BRIGHT NASAL PLUCK STRNG CHORUS SWEEP VIBRA BLIP  LASER WOBBL DREAM
-p_duty: .byte $80,  $40,  $00,  $40,  $40,  $40,  $00,  $80,  $80,  $40,  $80,  $80
-p_peak: .byte 9,    11,   11,   12,   11,    10,   10,   10,   11,   12,   11,   8
-p_sust: .byte 7,    6,    6,    0,    10,    7,    7,    8,    4,    2,    9,    6
-p_rate: .byte 4,    3,    3,    2,    8,    4,    4,    6,    2,    2,    8,    8
-p_fx:   .byte 0,    0,    0,    0,    FX_SWELL|FX_VIB,    FX_UNI, FX_PWM, FX_VIB, FX_BLIP, FX_ZAP, FX_TREM, FX_PWM|FX_VIB|FX_UNI
+p_duty_rom: .byte $80,  $40,  $00,  $40,  $40,  $40,  $00,  $80,  $80,  $40,  $80,  $80
+p_peak_rom: .byte 9,    11,   11,   12,   11,    10,   10,   10,   11,   12,   11,   8
+p_sust_rom: .byte 7,    6,    6,    0,    10,    7,    7,    8,    4,    2,    9,    6
+p_rate_rom: .byte 4,    3,    3,    2,    8,    4,    4,    6,    2,    2,    8,    8
+p_fx_rom:   .byte 0,    0,    0,    0,    FX_SWELL|FX_VIB,    FX_UNI, FX_PWM, FX_VIB, FX_BLIP, FX_ZAP, FX_TREM, FX_PWM|FX_VIB|FX_UNI
 
 zapoff:  .byte 24, 20, 16, 12, 9, 6, 3, 1     ; laser: semitones above the note
 vibmag:  .byte 0, 1, 2, 1, 0, 1, 2, 1         ; vibrato shape (second half goes sharp)
@@ -4362,12 +4408,14 @@ mlabel_k: .byte "KEY", 0
 mlabel_r: .byte "CHORDS", 0
 mlabel_ds: .byte "DRUM SPEED", 0
 mlabel_gd: .byte "GARDEN", 0
+mlabel_sg: .byte "SONG", 0
+mlabel_bs: .byte "BASS", 0
 s_off2: .byte "OFF", 0
 s_on2:  .byte "ON", 0
 onoff_lo: .lobytes s_off2, s_on2
 onoff_hi: .hibytes s_off2, s_on2
-mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_ds, mlabel_t, mlabel_k, mlabel_r, mlabel_gd
-mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_ds, mlabel_t, mlabel_k, mlabel_r, mlabel_gd
+mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_ds, mlabel_t, mlabel_k, mlabel_r, mlabel_gd, mlabel_sg, mlabel_bs
+mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_ds, mlabel_t, mlabel_k, mlabel_r, mlabel_gd, mlabel_sg, mlabel_bs
 ds_half: .byte "HALF", 0
 ds_same: .byte "SAME", 0
 ds_dbl:  .byte "DOUBLE", 0
@@ -4445,7 +4493,7 @@ semu_hi: .hibytes su0, su1, su2, su3, su4, su5, su6, su7, su8, su9, su10, su11
 seml_lo: .lobytes sl0, sl1, sl2, sl3, sl4, sl5, sl6, sl7, sl8, sl9, sl10, sl11
 seml_hi: .hibytes sl0, sl1, sl2, sl3, sl4, sl5, sl6, sl7, sl8, sl9, sl10, sl11
 
-menu_rows: .byte ROW_BIG0, ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB1, ROW_KB2, ROW_STYLE, ROW_SOUND, ROW_LOOP
+menu_rows: .byte ROW_BIG0, ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB1, ROW_KB2, ROW_STYLE, ROW_SOUND, ROW_LOOP, ROW_X1, ROW_X2
 ; crossfade length in beats (tools/gen.py XF_BEATS must match)
 xb0:  .byte "1/2 BEAT", 0
 xb1:  .byte "1 BEAT", 0
@@ -4546,8 +4594,12 @@ pa_blp:   .byte "BLIP", 0
 pa_las:   .byte "LASER", 0
 pa_wob:   .byte "WOBBLE", 0
 pa_drm:   .byte "DREAM", 0
-patch_lo: .lobytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm
-patch_hi: .hibytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm
+pa_my1: .byte "MY SOUND 1", 0
+pa_my2: .byte "MY SOUND 2", 0
+pa_my3: .byte "MY SOUND 3", 0
+pa_my4: .byte "MY SOUND 4", 0
+patch_lo: .lobytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm, pa_my1, pa_my2, pa_my3, pa_my4
+patch_hi: .hibytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm, pa_my1, pa_my2, pa_my3, pa_my4
 
 
 ; chord-name suffixes, index quality*4 + sevcode

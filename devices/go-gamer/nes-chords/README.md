@@ -1,7 +1,7 @@
 # Chord Box (NES ROM)
 
-A d-pad chord instrument for the NES sound chip. It's a plain mapper-0 `.nes`
-ROM, so it runs in any NES emulator or flash cart. It started as firmware for
+A d-pad chord instrument for the NES sound chip. It's an MMC1 (mapper 1) `.nes`
+ROM with battery save RAM, so it runs in any NES emulator or flash cart. It started as firmware for
 the My Arcade Go Gamer handheld (an NES-on-a-chip), and the same program can
 go onto its flash chip later (see `../README.md`, Path A).
 
@@ -18,13 +18,27 @@ The ROM boots into a menu (Reset always comes back to it):
 - **Drum builder**: draw beats on a 6 x 16 grid (kick, snare, clap, hat,
   open hat, rim). Four slots. They appear in Chord Box as DRUM > MY BEAT 1-4.
 
+- **Bass builder**: a 6 x 16 grid of bass notes (root, 3rd, 5th, octave and
+  passing tones) that follow the chord. Four slots; Chord Box BASS > MY BASS 1-4.
+- **Song builder**: an 8-row chord chart (I..vii and I up), one column per bar,
+  1-16 bars. Chord Box SONG > MY SONG 1-4 plays it on its own; any d-pad chord
+  you press wins over the song while you hold it.
+- **Sound designer**: shape, volume, sustain, decay and effects (vibrato,
+  pulse sweep, chorus, blip, laser, tremolo, swell). Chord Box SOUND > MY SOUND 1-4.
+- **Metronome + tone**: tempo, beats per bar, click, and a held reference tone
+  (A = 440 Hz family) for tuning.
+- **Garden**: a hands-off generative piece that grows the garden on its own.
+
+The tempo is shared: change it in any app and the others use it.
+
 Builder controls: d-pad moves, A sets a note or hit, B clears the step,
 Start plays it, B + left/right picks the slot, B + up/down sets the number
-of steps (arps) or the tempo (drums).
+of steps (arps), bars (songs) or the tempo (drums, bass).
 
 Everything you make is kept in battery save RAM (the ROM is MMC1 with
 8 KB of save RAM at $6000), so it is still there next time, and every app
-reads the same save.
+reads the same save. The save starts with the tag `CBX2`; a save without it
+(or an older one) is replaced by the starter patterns.
 
 ## Play it
 
