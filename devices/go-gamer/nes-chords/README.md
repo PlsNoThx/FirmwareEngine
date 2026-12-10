@@ -38,15 +38,17 @@ can be **named** (up to 10 letters). The tempo is shared by every app.
 
 Builder controls (Arpeggiator, Drum, Bass and Song builders), the same in
 each: the d-pad moves around the grid and A turns a note or hit on/off.
-**Hold B** and the d-pad changes the grid itself: left/right = number of
-steps (bars, for songs), up/down = speed (1/4, 1/8, 1/16, 1/32 for arps and
-bass lines; half / same / double for beats; the tempo for songs). **Tap B**
-plays / stops. **Start** opens the settings page: play, which one (1-16),
-steps, speed, tempo, name, exit. B + Start names it straight away.
+**Hold B** and a small d-pad appears under the grid: left/right = fewer /
+more steps (bars, for songs), up/down = faster / slower (1/4 .. 1/32 for arps
+and bass lines; half / same / double for beats; the tempo for songs).
+**Select** plays / stops. **Start** opens the settings page: play, which one
+(1-16), steps, speed, tempo, name, exit. B + Start names it straight away.
 Steps and speed are saved with each one, so Chord Box plays it the same way
 (a beat brings its speed into DRUM SPEED when you pick it).
 Sound designer: up/down picks a line, left/right changes it, A plays a chord,
-tap B plays the arp, Start opens its settings page.
+Select plays the arp, Start opens its settings (which sound, name, exit).
+Metronome: Select (or Start) turns the tone on/off.
+On the Go Gamer there is no Select button; the plan is to wire Reset to it.
 
 Naming: left/right moves, up/down picks the letter, A goes to the next
 letter, B puts a space, Start is done.

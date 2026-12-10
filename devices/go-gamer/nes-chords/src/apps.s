@@ -83,6 +83,8 @@ bd_col:     .res 1
 q_y:        .res 1
 bd_cnt:     .res 1
 bd_keys:    .res 1      ; the d-pad presses while B is held
+bd_xon:     .res 1      ; the hold-B d-pad icon: shown
+bd_xrow:    .res 1      ;   next row of it to draw (7: done)
 nm_on:      .res 1      ; naming: 1 while the name editor is open
 nm_idx:     .res 1      ; which name (kind*16 + slot)
 nm_cur:     .res 1      ; letter 0..9
@@ -1248,13 +1250,27 @@ builder:
     jsr engine_frame
     jsr bd_preview
     lda pg_on
-    bne :+
+    bne :++
+    lda nm_on               ; (naming: no icon)
+    beq :+
+    lda bd_xon
+    beq :+
+    lda #0
+    sta bd_xon
+    sta bd_xrow
+    sta bd_bheld
+:   jsr bd_cross
     jsr bd_redraw
 :   jsr nm_draw
     jmp @loop
 
 ; draw the builder's screen (rendering is off)
 bd_screen:
+    lda #0
+    sta bd_xon
+    sta bd_bheld
+    lda #7
+    sta bd_xrow
     ldx bd_kind
     lda k_text_lo,x
     sta ptr
@@ -1309,21 +1325,20 @@ bd_input:
     beq @bup
     lda bd_bheld
     bne @held
-    lda #1                  ; B down
+    lda #1                  ; B down: the d-pad icon
     sta bd_bheld
+    sta bd_xon
     lda #0
     sta bd_bused
+    sta bd_xrow
     jmp @held
 @bup:
     lda bd_bheld
     beq @free
-    lda #0
+    lda #0                  ; B up: the icon goes
     sta bd_bheld
-    lda bd_bused
-    bne @free
-    lda bd_play             ; a tap of B: play / stop
-    eor #1
-    jsr bd_set_play
+    sta bd_xon
+    sta bd_xrow
 @free:
     lda pad_new             ; d-pad moves the cursor
     and #$01                ; right
@@ -1399,6 +1414,12 @@ bd_input:
     and #BTN_A
     beq :+
     jsr bd_toggle
+:   lda pad_new
+    and #BTN_SELECT         ; Select: play / stop
+    beq :+
+    lda bd_play
+    eor #1
+    jsr bd_set_play
 :   lda pad_new
     and #BTN_START          ; Start: settings
     beq :+
@@ -1735,6 +1756,63 @@ bd_redraw:
     ldx #STAT_ROW
     ldy #23
     jsr q_str
+@r: rts
+
+; hold B: a small d-pad under the grid, a row a frame (or rubbed out)
+CX_ROW = 18
+CX_COL = 5
+CX_W   = 22
+bd_cross:
+    lda bd_xrow
+    cmp #7
+    bcs @r
+    lda gq_n                ; (a quiet frame)
+    bne @r
+    ldx bd_xrow
+    lda bx_off,x
+    sta bd_cnt
+    lda #0
+    sta bd_tmp
+@c: lda #0
+    ldy bd_xon
+    beq :+
+    ldy bd_cnt
+    lda bx_tab,y
+:   ldy bd_tmp
+    pha
+    tya
+    clc
+    adc #CX_COL
+    tay
+    lda bd_xrow
+    clc
+    adc #CX_ROW
+    tax
+    pla
+    jsr q_tile
+    inc bd_cnt
+    inc bd_tmp
+    lda bd_tmp
+    cmp #CX_W
+    bne @c
+    lda bd_xon              ; the middle: what left / right changes
+    beq @n
+    lda bd_xrow
+    cmp #3
+    bne @n
+    lda #<bx_steps
+    ldx #>bx_steps
+    ldy bd_kind
+    cpy #3
+    bne :+
+    lda #<bx_bars
+    ldx #>bx_bars
+:   sta ptr
+    stx ptr+1
+    ldx #CX_ROW+3
+    ldy #CX_COL+8
+    jsr q_str
+@n: inc bd_xrow
 @r: rts
 
 ; ptr = this slot's speed as text (songs: the tempo), padded to 6
@@ -2535,37 +2613,16 @@ sd_screen:
     jmp render_on
 
 sd_input:
-    lda pad
-    and #BTN_B
-    bne @bdown
-    lda bd_bheld            ; B let go: a tap plays / stops
-    beq @bnone
-    lda #0
-    sta bd_bheld
-    lda bd_bused
-    bne @bnone
-    jsr sd_play_toggle
-    jmp @bnone
-@bdown:
-    lda bd_bheld
-    bne @bnone
-    lda #1
-    sta bd_bheld
-    lda #0
-    sta bd_bused
-@bnone:
+    lda #0                  ; (no B shortcuts here: the sound is picked in
+    sta bd_bheld            ; the settings)
     lda pad_new
-    and #BTN_START
+    and #BTN_SELECT         ; Select: play / stop
     beq :+
-    lda bd_bheld            ; B + Start: name it
-    beq @set
-    lda #1
-    sta bd_bused
-    lda bd_slot
-    ora #64
-    jmp nm_open
-@set:
-    jmp pg_open             ; Start: settings
+    jsr sd_play_toggle
+:   lda pad_new
+    and #BTN_START          ; Start: settings
+    beq :+
+    jmp pg_open
 :   jmp sd_input_rest
 
 ; play / stop the arp with this sound
@@ -2844,7 +2901,7 @@ metronome:
 
 mt_input:
     lda pad_new
-    and #BTN_START              ; Start: the tone on / off
+    and #(BTN_START | BTN_SELECT) ; Select (or Start): the tone on / off
     beq :+
     lda #4
     sta mt_sel
@@ -3187,6 +3244,17 @@ nmp_hi:   .hibytes nmp_arp, nmp_beat, nmp_bass, nmp_song, nmp_snd
 app_entry:  .addr cb_start-1, arp_builder-1, drum_builder-1, bass_builder-1
             .addr song_builder-1, sound_designer-1, metronome-1, garden_toy-1
 k_rows:     .byte 6, 6, 6, 8
+bx_tab:
+    .byte 0, 0, 0, 0, 0, 0, 0, BOX_TL, BOX_H, BOX_H, BOX_H, BOX_H, BOX_H, BOX_H, BOX_TR, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, BOX_V, 'F'-$20, 'A'-$20, 'S'-$20, 'T'-$20, 'E'-$20, 'R'-$20, BOX_V, 0, 0, 0, 0, 0, 0, 0
+    .byte BOX_TL, BOX_H, BOX_H, BOX_H, BOX_H, BOX_H, BOX_H, BOX_BR, 0, 0, 0, 0, 0, 0, BOX_BL, BOX_H, BOX_H, BOX_H, BOX_H, BOX_H, BOX_H, BOX_TR
+    .byte BOX_V, 'F'-$20, 'E'-$20, 'W'-$20, 'E'-$20, 'R'-$20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'M'-$20, 'O'-$20, 'R'-$20, 'E'-$20, BOX_V
+    .byte BOX_BL, BOX_H, BOX_H, BOX_H, BOX_H, BOX_H, BOX_H, BOX_TR, 0, 0, 0, 0, 0, 0, BOX_TL, BOX_H, BOX_H, BOX_H, BOX_H, BOX_H, BOX_H, BOX_BR
+    .byte 0, 0, 0, 0, 0, 0, 0, BOX_V, 'S'-$20, 'L'-$20, 'O'-$20, 'W'-$20, 'E'-$20, 'R'-$20, BOX_V, 0, 0, 0, 0, 0, 0, 0
+    .byte 0, 0, 0, 0, 0, 0, 0, BOX_BL, BOX_H, BOX_H, BOX_H, BOX_H, BOX_H, BOX_H, BOX_BR, 0, 0, 0, 0, 0, 0, 0
+bx_off:     .byte 0, 22, 44, 66, 88, 110, 132
+bx_steps:   .byte "STEPS", 0
+bx_bars:    .byte "BARS", 0
 k_len_lo:   .lobytes ua_len, ud_len, ub_len, us_len
 k_len_hi:   .hibytes ua_len, ud_len, ub_len, us_len
 spt_4:      .byte "1/4   ", 0
@@ -3332,11 +3400,7 @@ bd_text_arp:
     REC GRID_ROW+3, 2, "5TH"
     REC GRID_ROW+4, 2, "3RD"
     REC GRID_ROW+5, 2, "ROOT"
-    REC 17, 2, "D-PAD MOVE    A NOTE ON/OFF"
-    REC 19, 2, "HOLD B + LEFT/RIGHT: STEPS"
-    REC 21, 2, "HOLD B + UP/DOWN: SPEED"
-    REC 23, 2, "TAP B: PLAY   START: SETTINGS"
-    REC 25, 2, "SAVED AS YOU GO."
+    REC 27, 1, "B EDIT   SEL PLAY   START MENU"
     .byte $FF
 
 bd_text_drum:
@@ -3349,11 +3413,7 @@ bd_text_drum:
     REC GRID_ROW+3, 2, "HAT"
     REC GRID_ROW+4, 2, "OPEN"
     REC GRID_ROW+5, 2, "RIM"
-    REC 17, 2, "D-PAD MOVE    A HIT ON/OFF"
-    REC 19, 2, "HOLD B + LEFT/RIGHT: STEPS"
-    REC 21, 2, "HOLD B + UP/DOWN: SPEED"
-    REC 23, 2, "TAP B: PLAY   START: SETTINGS"
-    REC 25, 2, "SAVED AS YOU GO."
+    REC 27, 1, "B EDIT   SEL PLAY   START MENU"
     .byte $FF
 
 bd_text_bass:
@@ -3366,11 +3426,7 @@ bd_text_bass:
     REC GRID_ROW+3, 2, "ROOT"
     REC GRID_ROW+4, 2, "5 LO"
     REC GRID_ROW+5, 2, "R LO"
-    REC 17, 2, "D-PAD MOVE    A NOTE ON/OFF"
-    REC 19, 2, "HOLD B + LEFT/RIGHT: STEPS"
-    REC 21, 2, "HOLD B + UP/DOWN: SPEED"
-    REC 23, 2, "TAP B: PLAY   START: SETTINGS"
-    REC 25, 2, "SAVED AS YOU GO."
+    REC 27, 1, "B EDIT   SEL PLAY   START MENU"
     .byte $FF
 
 bd_text_song:
@@ -3385,11 +3441,7 @@ bd_text_song:
     REC GRID_ROW+5, 2, "iii"
     REC GRID_ROW+6, 2, "ii"
     REC GRID_ROW+7, 2, "I"
-    REC 17, 2, "D-PAD MOVE    A CHORD ON/OFF"
-    REC 19, 2, "HOLD B + LEFT/RIGHT: BARS"
-    REC 21, 2, "HOLD B + UP/DOWN: TEMPO"
-    REC 23, 2, "TAP B: PLAY   START: SETTINGS"
-    REC 25, 2, "ONE COLUMN = ONE BAR"
+    REC 27, 1, "B EDIT   SEL PLAY   START MENU"
     .byte $FF
 
 sd_text:
@@ -3405,7 +3457,7 @@ sd_text:
     REC SD_ROW+16, 4, "LASER"
     REC SD_ROW+18, 4, "TREMOLO"
     REC SD_ROW+20, 4, "SWELL"
-    REC 28, 1, "A CHORD  B PLAY  START SETUP"
+    REC 28, 1, "A CHORD  SEL PLAY  START MENU"
     .byte $FF
 
 mt_text:
@@ -3420,7 +3472,7 @@ mt_text:
     REC 23, 4, "EXIT"
     REC 23, 14, "(A: APP MENU)"
     REC 26, 1, "UP/DOWN PICK   L/R CHANGE"
-    REC 28, 2, "START: TONE ON/OFF"
+    REC 28, 2, "SELECT: TONE ON/OFF"
     .byte $FF
 
 .segment "STUB0"
