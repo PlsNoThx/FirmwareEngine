@@ -7,6 +7,9 @@
 ; ---------------------------------------------------------------------------
 
 ; ---------------------------------------------------------------- save RAM
+NM_LEN  = 10            ; letters in a name
+NM_SIZE = NM_LEN + 1    ; and its end marker
+
 .segment "SAVE"
 sv_magic:   .res 4      ; "CBX2" once set up
 ua_len:     .res 4      ; arp builder: length of each arp (1..16 steps)
@@ -21,6 +24,7 @@ up_sust:    .res 4
 up_rate:    .res 4
 up_fx:      .res 4
 sv_tempo:   .res 1      ; shared by every app
+sv_names:   .res NM_SIZE*20 ; names: arps, beats, basses, songs, sounds (x4)
 sv_end:
 
 .segment "BSS"
@@ -62,6 +66,13 @@ bd_p:       .res 2      ; this builder's steps in the save RAM
 bd_col:     .res 1
 q_y:        .res 1
 bd_cnt:     .res 1
+nm_on:      .res 1      ; naming: 1 while the name editor is open
+nm_idx:     .res 1      ; which name (kind*4 + slot)
+nm_cur:     .res 1      ; letter 0..9
+nm_dirty:   .res 1
+nm_row:     .res 1      ; where the name is shown
+nm_col:     .res 1
+nm_buf:     .res NM_LEN
 
 AB_ROWS   = 6
 GRID_ROW  = 8           ; top grid row on screen
@@ -119,6 +130,25 @@ sram_check:
     bpl :-
     rts
 @init:
+    ldx #2                  ; an older save (CBX2): keep it, add the names
+:   lda sv_magic,x
+    cmp sv_defaults,x
+    bne @full
+    dex
+    bpl :-
+    lda sv_magic+3
+    cmp #'2'
+    bne @full
+    ldx #0
+:   lda sv_defaults + (sv_names - sv_magic),x
+    sta sv_names,x
+    inx
+    cpx #NM_SIZE*20
+    bne :-
+    lda sv_defaults+3
+    sta sv_magic+3
+    rts
+@full:
     ldx #0
 :   lda sv_defaults,x
     sta sv_magic,x
@@ -592,6 +622,12 @@ builder:
     sta bd_row
     sta bd_play
     sta bd_bheld
+    sta nm_on
+    sta nm_dirty
+    lda #STAT_ROW
+    sta nm_row
+    lda #2
+    sta nm_col
     lda #$FF
     sta bd_ph
     sta bd_dcur
@@ -611,10 +647,15 @@ builder:
 @loop:
     jsr wait_nmi
     jsr read_pad
-    jsr bd_input
-    jsr engine_frame
+    lda nm_on
+    beq :+
+    jsr nm_input
+    jmp :++
+:   jsr bd_input
+:   jsr engine_frame
     jsr bd_preview
     jsr bd_redraw
+    jsr nm_draw
     jmp @loop
 
 ; A = length of this slot (fixed 16 for drums and bass)
@@ -686,6 +727,16 @@ bd_input:
 :   jmp @ab
 @held:                      ; B held: left/right slot, up/down length/tempo
     lda pad_new
+    and #BTN_START
+    beq :+
+    lda #1
+    sta bd_bused
+    lda bd_kind             ; B + Start: name it
+    asl a
+    asl a
+    ora bd_slot
+    jmp nm_open
+:   lda pad_new
     and #$0F
     beq @ab
     sta bd_tmp
@@ -1006,16 +1057,17 @@ bd_redraw:
     lda bd_stat
     beq @r
     lda gq_n                ; (wait for a quiet frame)
-    cmp #GQ_SIZE-12
+    cmp #GQ_SIZE-22
     bcs @r
+    lda nm_on               ; (not while it is being named)
+    bne @r
     lda #0
     sta bd_stat
-    lda bd_slot             ; slot number
-    clc
-    adc #'1' - $20
-    ldx #STAT_ROW
-    ldy #7
-    jsr q_tile
+    lda bd_kind             ; this slot's name
+    asl a
+    asl a
+    ora bd_slot
+    jsr nm_show
     lda bd_kind
     beq @len
     cmp #3
@@ -1027,7 +1079,7 @@ bd_redraw:
 @num:
     jsr q_num3
     ldx #STAT_ROW
-    ldy #17
+    ldy #19
     jsr q_str
     lda #<s_stopped
     ldx #>s_stopped
@@ -1155,6 +1207,243 @@ bd_curtile:
 :   lda #G_CUR_ON
 @r: rts
 
+; ---------------------------------------------------------------- names
+; Every arp, beat, bass, song and sound has a name of up to 10 letters,
+; kept in the save. Chord Box lists them by name. B + Start opens the
+; editor: left/right moves, up/down picks the letter, A next letter,
+; B a space, Start done.
+
+; ptr = name A (kind*4 + slot) in the save
+nm_ptr:
+    tax
+    lda nm_lo,x
+    sta ptr
+    lda nm_hi,x
+    sta ptr+1
+    rts
+
+; queue name A at nm_row/nm_col, padded to 10 with spaces
+nm_show:
+    jsr nm_ptr
+    ldy #0
+:   lda (ptr),y
+    beq @pad
+    sec
+    sbc #$20
+    jsr @put
+    iny
+    cpy #NM_LEN
+    bne :-
+    rts
+@pad:
+    lda #0
+    jsr @put
+    iny
+    cpy #NM_LEN
+    bne @pad
+    rts
+@put:
+    sty tmp4
+    pha
+    tya
+    clc
+    adc nm_col
+    tay
+    ldx nm_row
+    pla
+    jsr q_tile
+    ldy tmp4
+    rts
+
+; A = name index: open the editor on it
+nm_open:
+    sta nm_idx
+    jsr nm_ptr
+    ldy #0                  ; copy it in, padded with spaces
+    ldx #0
+:   lda (ptr),y
+    beq @sp
+    sta nm_buf,y
+    iny
+    cpy #NM_LEN
+    bne :-
+    beq @done
+@sp:
+    lda #' '
+:   sta nm_buf,y
+    iny
+    cpy #NM_LEN
+    bne :-
+@done:
+    lda #0
+    sta nm_cur
+    lda #1
+    sta nm_on
+    lda #3
+    sta nm_dirty
+    rts
+
+nm_input:
+    lda pad_new
+    and #BTN_START          ; Start: done
+    beq :+
+    lda #0
+    sta nm_on
+    lda #5
+    sta nm_dirty
+    lda #$FF
+    sta bd_stat
+    rts
+:   lda pad_new
+    and #$01                ; right, or A: next letter
+    bne @next
+    lda pad_new
+    and #BTN_A
+    beq :+
+@next:
+    lda nm_cur
+    cmp #NM_LEN-1
+    bcs :+
+    inc nm_cur
+    lda #2
+    ora nm_dirty
+    sta nm_dirty
+:   lda pad_new
+    and #$02                ; left
+    beq :+
+    lda nm_cur
+    beq :+
+    dec nm_cur
+    lda #2
+    ora nm_dirty
+    sta nm_dirty
+:   lda pad_new
+    and #BTN_B              ; B: a space
+    beq :+
+    lda #' '
+    jmp nm_set
+:   lda pad_new
+    and #$08                ; up: next letter in the list
+    beq :+
+    jsr nm_find
+    inx
+    cpx #NM_NCH
+    bcc @ok
+    ldx #0
+@ok:
+    lda nm_chars,x
+    jmp nm_set
+:   lda pad_new
+    and #$04                ; down: the one before
+    beq @r
+    jsr nm_find
+    dex
+    bpl :+
+    ldx #NM_NCH-1
+:   lda nm_chars,x
+    jmp nm_set
+@r: rts
+
+; X = where the letter under the cursor is in the list (0 if not there)
+nm_find:
+    ldy nm_cur
+    lda nm_buf,y
+    ldx #NM_NCH-1
+:   cmp nm_chars,x
+    beq @r
+    dex
+    bne :-
+@r: rts
+
+; A = the letter under the cursor; save the name straight away
+nm_set:
+    ldy nm_cur
+    sta nm_buf,y
+    lda nm_idx
+    jsr nm_ptr
+    ldy #0
+:   lda nm_buf,y
+    sta (ptr),y
+    iny
+    cpy #NM_LEN
+    bne :-
+    lda #0
+    sta (ptr),y
+@trim:                      ; trailing spaces end the name
+    dey
+    bmi @blank
+    lda (ptr),y
+    cmp #' '
+    bne @ok
+    lda #0
+    sta (ptr),y
+    beq @trim
+@blank:                     ; all spaces: keep a dash so it shows
+    ldy #0
+    lda #'-'
+    sta (ptr),y
+@ok:
+    lda #1
+    ora nm_dirty
+    sta nm_dirty
+    rts
+
+; redraw what the editor changed: 1 name, 2 cursor + hint, 4 hint off
+nm_draw:
+    lda nm_dirty
+    beq @r
+    lda gq_n
+    cmp #GQ_SIZE-32
+    bcs @r
+    lda nm_dirty
+    and #1
+    beq :+
+    lda nm_idx
+    jsr nm_show
+:   lda nm_dirty
+    and #6
+    beq @done
+    ldx #0                  ; the caret line under the name
+@c: lda #0
+    ldy nm_on
+    beq :+
+    cpx nm_cur
+    bne :+
+    lda #'^' - $20
+:   stx bd_tmp
+    pha
+    txa
+    clc
+    adc nm_col
+    tay
+    ldx nm_row
+    inx
+    pla
+    jsr q_tile
+    ldx bd_tmp
+    inx
+    cpx #NM_LEN
+    bne @c
+    lda #<s_nm_hint
+    ldx #>s_nm_hint
+    ldy nm_on
+    bne :+
+    lda #<s_nm_clear
+    ldx #>s_nm_clear
+:   sta ptr
+    stx ptr+1
+    lda nm_col
+    clc
+    adc #NM_LEN+2
+    tay
+    ldx nm_row
+    inx
+    jsr q_str
+@done:
+    lda #0
+    sta nm_dirty
+@r: rts
+
 ; ---------------------------------------------------------------- sound designer
 ; Make MY SOUND 1-4: up/down picks a line, left/right changes it, Start
 ; plays an arp with it, B + left/right picks the sound.
@@ -1172,6 +1461,11 @@ sound_designer:
     sta sd_line
     sta bd_play
     sta bd_bheld
+    sta nm_on
+    sta nm_dirty
+    lda #4
+    sta nm_row
+    sta nm_col
     lda #$FF
     sta sd_dline
     lda #NUM_BUILTIN_PATCHES
@@ -1187,10 +1481,15 @@ sound_designer:
 @loop:
     jsr wait_nmi
     jsr read_pad
-    jsr sd_input
-    jsr engine_frame
+    lda nm_on
+    beq :+
+    jsr nm_input
+    jmp :++
+:   jsr sd_input
+:   jsr engine_frame
     jsr bd_preview_sd
     jsr sd_cursor
+    jsr nm_draw
     jmp @loop
 
 sd_input:
@@ -1200,6 +1499,12 @@ sd_input:
     lda pad_new
     and #BTN_START
     beq :+
+    lda bd_bheld            ; B + Start: name it
+    beq @play
+    lda bd_slot
+    ora #16
+    jmp nm_open
+@play:
     lda bd_play
     eor #1
     sta bd_play
@@ -1352,7 +1657,10 @@ sd_cursor:
 ; rendering off: labels are static (sd_text); values via the queue
 sd_draw_all:
 sd_draw_vals:
-    lda bd_slot                 ; "MY SOUND n"
+    lda bd_slot                 ; its name, and its number
+    ora #16
+    jsr nm_show
+    lda bd_slot
     clc
     adc #'1' - $20
     ldx #4
@@ -1679,7 +1987,7 @@ mt_vals:
 
 ; ---------------------------------------------------------------- data
 sv_defaults:
-    .byte "CBX2"
+    .byte "CBX3"
     .byte 8, 8, 16, 16
     ; arp 1: up and back over the octave
     .byte 1,2,3,4,3,2,4,3, 0,0,0,0,0,0,0,0
@@ -1718,6 +2026,30 @@ sv_defaults:
     .byte 4, 2, 4, 8                            ; decay
     .byte 0, 0, FX_UNI, FX_PWM|FX_VIB|FX_UNI    ; effects
     .byte 112                                   ; tempo
+.macro NAME text
+    .byte text
+    .res NM_SIZE - .strlen(text), 0
+.endmacro
+    NAME "MY ARP 1"
+    NAME "MY ARP 2"
+    NAME "MY ARP 3"
+    NAME "MY ARP 4"
+    NAME "MY BEAT 1"
+    NAME "MY BEAT 2"
+    NAME "MY BEAT 3"
+    NAME "MY BEAT 4"
+    NAME "MY BASS 1"
+    NAME "MY BASS 2"
+    NAME "MY BASS 3"
+    NAME "MY BASS 4"
+    NAME "MY SONG 1"
+    NAME "MY SONG 2"
+    NAME "MY SONG 3"
+    NAME "MY SONG 4"
+    NAME "MY SOUND 1"
+    NAME "MY SOUND 2"
+    NAME "MY SOUND 3"
+    NAME "MY SOUND 4"
 
 app_entry:  .addr cb_start-1, arp_builder-1, drum_builder-1, bass_builder-1
             .addr song_builder-1, sound_designer-1, metronome-1, garden_app-1
@@ -1745,17 +2077,17 @@ duty_hi:    .hibytes du_12, du_25, du_50, du_75
 s_on3:      .byte "ON ", 0
 s_off3:     .byte "OFF", 0
 song_n0: .byte "OFF", 0
-song_n1: .byte "MY SONG 1", 0
-song_n2: .byte "MY SONG 2", 0
-song_n3: .byte "MY SONG 3", 0
-song_n4: .byte "MY SONG 4", 0
+song_n1 = sv_names + NM_SIZE*12
+song_n2 = sv_names + NM_SIZE*13
+song_n3 = sv_names + NM_SIZE*14
+song_n4 = sv_names + NM_SIZE*15
 song_lo: .lobytes song_n0, song_n1, song_n2, song_n3, song_n4
 song_hi: .hibytes song_n0, song_n1, song_n2, song_n3, song_n4
 bass_n0: .byte "PLAIN", 0
-bass_n1: .byte "MY BASS 1", 0
-bass_n2: .byte "MY BASS 2", 0
-bass_n3: .byte "MY BASS 3", 0
-bass_n4: .byte "MY BASS 4", 0
+bass_n1 = sv_names + NM_SIZE*8
+bass_n2 = sv_names + NM_SIZE*9
+bass_n3 = sv_names + NM_SIZE*10
+bass_n4 = sv_names + NM_SIZE*11
 bass_lo: .lobytes bass_n0, bass_n1, bass_n2, bass_n3, bass_n4
 bass_hi: .hibytes bass_n0, bass_n1, bass_n2, bass_n3, bass_n4
 prog_dirs:  .byte 1, 6, 4, 5            ; I, vi, IV, V
@@ -1766,6 +2098,16 @@ step_col:   .repeat 16, I
                 .byte GRID_COL + I + I / 4
             .endrepeat
 s_playing:  .byte "PLAYING", 0
+s_nm_hint:  .byte "START: DONE", 0
+s_nm_clear: .byte "           ", 0
+nm_chars:   .byte " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-!?.&#'"
+NM_NCH = * - nm_chars
+nm_lo:      .repeat 20, I
+                .lobytes sv_names + NM_SIZE * I
+            .endrepeat
+nm_hi:      .repeat 20, I
+                .hibytes sv_names + NM_SIZE * I
+            .endrepeat
 s_stopped:  .byte "STOPPED", 0
 
 .macro REC row, col, text
@@ -1789,8 +2131,7 @@ launch_text:
 
 bd_text_arp:
     REC 2, 10, "ARP BUILDER"
-    REC STAT_ROW, 2, "ARP"
-    REC STAT_ROW, 10, "STEPS"
+    REC STAT_ROW, 13, "STEPS"
     REC GRID_ROW+0, 2, "5 UP"
     REC GRID_ROW+1, 2, "3 UP"
     REC GRID_ROW+2, 2, "R UP"
@@ -1800,14 +2141,13 @@ bd_text_arp:
     REC 17, 2, "A NOTE   B CLEAR   START PLAY"
     REC 19, 2, "B+LEFT/RIGHT: ARP 1-4"
     REC 21, 2, "B+UP/DOWN: NUMBER OF STEPS"
-    REC 23, 2, "CHORD BOX: ARP > MY ARP 1-4"
+    REC 23, 2, "B+START: NAME IT"
     REC 25, 2, "SAVED AS YOU GO.  RESET: MENU"
     .byte $FF
 
 bd_text_drum:
     REC 2, 10, "DRUM BUILDER"
-    REC STAT_ROW, 2, "BEAT"
-    REC STAT_ROW, 10, "TEMPO"
+    REC STAT_ROW, 13, "TEMPO"
     REC GRID_ROW+0, 2, "KICK"
     REC GRID_ROW+1, 2, "SNAR"
     REC GRID_ROW+2, 2, "CLAP"
@@ -1817,14 +2157,13 @@ bd_text_drum:
     REC 17, 2, "A HIT   B CLEAR   START PLAY"
     REC 19, 2, "B+LEFT/RIGHT: BEAT 1-4"
     REC 21, 2, "B+UP/DOWN: TEMPO"
-    REC 23, 2, "CHORD BOX: DRUM > MY BEAT 1-4"
+    REC 23, 2, "B+START: NAME IT"
     REC 25, 2, "SAVED AS YOU GO.  RESET: MENU"
     .byte $FF
 
 bd_text_bass:
     REC 2, 10, "BASS BUILDER"
-    REC STAT_ROW, 2, "BASS"
-    REC STAT_ROW, 10, "TEMPO"
+    REC STAT_ROW, 13, "TEMPO"
     REC GRID_ROW+0, 2, "R UP"
     REC GRID_ROW+1, 2, "5TH"
     REC GRID_ROW+2, 2, "3RD"
@@ -1834,14 +2173,13 @@ bd_text_bass:
     REC 17, 2, "A NOTE   B CLEAR   START PLAY"
     REC 19, 2, "B+LEFT/RIGHT: BASS 1-4"
     REC 21, 2, "B+UP/DOWN: TEMPO"
-    REC 23, 2, "CHORD BOX: BASS > MY BASS 1-4"
+    REC 23, 2, "B+START: NAME IT"
     REC 25, 2, "SAVED AS YOU GO.  RESET: MENU"
     .byte $FF
 
 bd_text_song:
     REC 2, 10, "SONG BUILDER"
-    REC STAT_ROW, 2, "SONG"
-    REC STAT_ROW, 10, "BARS"
+    REC STAT_ROW, 13, "BARS"
     REC GRID_ROW+0, 2, "I UP"
     REC GRID_ROW+1, 2, "vii"
     REC GRID_ROW+2, 2, "vi"
@@ -1853,13 +2191,12 @@ bd_text_song:
     REC 17, 2, "A CHORD  B CLEAR  START PLAY"
     REC 19, 2, "B+LEFT/RIGHT: SONG 1-4"
     REC 21, 2, "B+UP/DOWN: NUMBER OF BARS"
-    REC 23, 2, "CHORD BOX: SONG > MY SONG 1-4"
+    REC 23, 2, "B+START: NAME IT"
     REC 25, 2, "ONE COLUMN = ONE BAR"
     .byte $FF
 
 sd_text:
     REC 2, 9, "SOUND DESIGNER"
-    REC 4, 4, "MY SOUND"
     REC SD_ROW+0, 4, "SHAPE"
     REC SD_ROW+2, 4, "VOLUME"
     REC SD_ROW+4, 4, "SUSTAIN"
@@ -1871,7 +2208,7 @@ sd_text:
     REC SD_ROW+16, 4, "LASER"
     REC SD_ROW+18, 4, "TREMOLO"
     REC SD_ROW+20, 4, "SWELL"
-    REC 28, 2, "A/START PLAY  B+L/R SOUND"
+    REC 28, 1, "A PLAY B+L/R PICK B+START NAME"
     .byte $FF
 
 mt_text:

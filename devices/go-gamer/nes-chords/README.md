@@ -31,14 +31,19 @@ The ROM boots into a menu (Reset always comes back to it):
 
 The tempo is shared: change it in any app and the others use it.
 
+**Names.** Every arp, beat, bass, song and sound can be named (up to 10
+letters). Hold B and press Start in a builder or the sound designer: left/right
+moves, up/down picks the letter, A goes to the next letter, B puts a space,
+Start is done. Chord Box's settings and play screen list them by name.
+
 Builder controls: d-pad moves, A sets a note or hit, B clears the step,
 Start plays it, B + left/right picks the slot, B + up/down sets the number
 of steps (arps), bars (songs) or the tempo (drums, bass).
 
 Everything you make is kept in battery save RAM (the ROM is MMC1 with
 8 KB of save RAM at $6000), so it is still there next time, and every app
-reads the same save. The save starts with the tag `CBX2`; a save without it
-(or an older one) is replaced by the starter patterns.
+reads the same save. The save starts with the tag `CBX3`. A `CBX2` save keeps its patterns and gets
+the default names; anything else is replaced by the starter patterns.
 
 ## Play it
 

@@ -3577,7 +3577,7 @@ refresh_status:
     jsr sb_num
     SBS s_bpm
     ldx #ROW_SOUND
-    ldy #17
+    ldy #18                 ; (a sound's name can be 10 letters)
     jsr row_put
 
     lda #1
@@ -4531,10 +4531,10 @@ d_shuf:  .byte "SHUFFLE", 0
 d_regg:  .byte "REGGAETON", 0
 d_plena: .byte "PLENA", 0
 d_bomba: .byte "BOMBA", 0
-d_my1: .byte "MY BEAT 1", 0
-d_my2: .byte "MY BEAT 2", 0
-d_my3: .byte "MY BEAT 3", 0
-d_my4: .byte "MY BEAT 4", 0
+d_my1 = sv_names + NM_SIZE*4
+d_my2 = sv_names + NM_SIZE*5
+d_my3 = sv_names + NM_SIZE*6
+d_my4 = sv_names + NM_SIZE*7
 drum_lo: .lobytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf, d_regg, d_plena, d_bomba, d_my1, d_my2, d_my3, d_my4
 drum_hi: .hibytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf, d_regg, d_plena, d_bomba, d_my1, d_my2, d_my3, d_my4
 
@@ -4572,10 +4572,10 @@ st_ud:    .byte "UP-DOWN", 0
 st_rnd:   .byte "RANDOM", 0
 st_oct:   .byte "OCTAVES", 0
 st_gate:  .byte "GATE", 0
-st_my1: .byte "MY ARP 1", 0
-st_my2: .byte "MY ARP 2", 0
-st_my3: .byte "MY ARP 3", 0
-st_my4: .byte "MY ARP 4", 0
+st_my1 = sv_names + NM_SIZE*0
+st_my2 = sv_names + NM_SIZE*1
+st_my3 = sv_names + NM_SIZE*2
+st_my4 = sv_names + NM_SIZE*3
 style_lo: .lobytes st_chord, st_up, st_down, st_ud, st_rnd, st_oct, st_gate, st_my1, st_my2, st_my3, st_my4
 style_hi: .hibytes st_chord, st_up, st_down, st_ud, st_rnd, st_oct, st_gate, st_my1, st_my2, st_my3, st_my4
 
@@ -4594,10 +4594,10 @@ pa_blp:   .byte "BLIP", 0
 pa_las:   .byte "LASER", 0
 pa_wob:   .byte "WOBBLE", 0
 pa_drm:   .byte "DREAM", 0
-pa_my1: .byte "MY SOUND 1", 0
-pa_my2: .byte "MY SOUND 2", 0
-pa_my3: .byte "MY SOUND 3", 0
-pa_my4: .byte "MY SOUND 4", 0
+pa_my1 = sv_names + NM_SIZE*16
+pa_my2 = sv_names + NM_SIZE*17
+pa_my3 = sv_names + NM_SIZE*18
+pa_my4 = sv_names + NM_SIZE*19
 patch_lo: .lobytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm, pa_my1, pa_my2, pa_my3, pa_my4
 patch_hi: .hibytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm, pa_my1, pa_my2, pa_my3, pa_my4
 
