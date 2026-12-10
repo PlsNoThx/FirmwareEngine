@@ -183,8 +183,50 @@ for name, art in GARDEN_ART.items():
     assert len(art) == 8 and all(len(r) == 8 for r in art), name
     tiles.append(tile([[".wgf".index(c) for c in r] for r in art]))
 
+
+# garden toy: trees, bushes, grass, mushrooms, flowers, sunflowers.
+# . background, b colour 1 (bark / white), g green, d colour 3 (shade,
+# berries, apples, caps, petals: the palette picks which)
+def mirror(art):
+    return [r[::-1] for r in art]
+TOY_ART = {
+ "TRUNK_L":  ["...bbbbb", "...bb.bb", "...bbbbb", "...b.bbb", "...bbbbb", "...bbb.b", "...bbbbb", "..bbbbbb"],
+ "CANOPY":   ["ggggdggg", "gdgggggd", "ggggggdg", "ggdggggg", "gggggdgg", "dggdgggg", "gggggggd", "ggdggggg"],
+ "CAN_L":    [".ggggggg", "gggdgggg", "gggggggd", "gdgggggg", "gggggdgg", "gggggggg", ".gggdggg", ".ggggggg"],
+ "CAN_TL":   ["........", "....gggg", "..gggggg", ".gggdggg", ".ggggggg", "gggggdgg", "gdgggggg", "gggggggg"],
+ "CAN_OTL":  ["........", "........", "........", "......gg", "....gggg", "...ggdgg", "..gggggg", ".ggggggg"],
+ "CAN_BL":   ["gggdgggg", ".ggggggg", ".gggggdg", "..gggggg", "...ggggg", ".....ggg", "........", "........"],
+ "PINE_T":   ["........", "........", "........", ".......g", "......gg", ".....ggg", "....gggg", "...ggdgg"],
+ "PINE_L":   ["......gg", ".....ggg", "....gggd", "...ggggg", "..gdgggg", ".ggggggg", "gggggdgg", "gggggggg"],
+ "PINE_W":   ["........", "........", "........", "........", "......gg", "....gggg", "..gggdgg", "gggggggg"],
+ "BUSH_L":   ["........", "........", "....gggg", "..ggdggg", ".ggggggd", "gggdgggg", "gggggggg", "ggggdggg"],
+ "GRASS":    ["........", "..g....g", "g.g...g.", ".gg..gg.", "..g.g.g.", ".g.gg.g.", "g.gggg..", ".gggggg."],
+ "FERN":     ["...g....", "..ggg...", ".g.g.g..", "...g....", "..ggg.g.", ".g.g.g..", "g..gg...", "...g...."],
+ "MUSH":     ["........", "........", "..dddd..", ".dbdddd.", "dddddbdd", "...bb...", "...bb...", "..bbbb.."],
+ "MUSH2":    ["........", "........", "........", "........", "..ddd...", ".ddbdd..", "...b....", "..bbb..."],
+ "MCAP_L":   ["........", "....dddd", "..dddddd", ".ddbdddd", "dddddddb", "dddbdddd", "dddddddd", ".bbbbbbb"],
+ "MSTEM_L":  ["......bb", ".....bbb", ".....bbb", ".....bbb", ".....bbb", ".....bbb", "....bbbb", "..bbbbbb"],
+ "SUNHEAD":  ["..dddd..", ".dddddd.", "ddbbbbdd", "ddbbbbdd", "ddbbbbdd", "ddbbbbdd", ".dddddd.", "..dddd.."],
+}
+for n, m in (("TRUNK_L", "TRUNK_R"), ("CAN_L", "CAN_R"), ("CAN_TL", "CAN_TR"), ("CAN_OTL", "CAN_OTR"),
+             ("CAN_BL", "CAN_BR"), ("PINE_T", "PINE_TR"), ("PINE_L", "PINE_R"), ("PINE_W", "PINE_WR"),
+             ("BUSH_L", "BUSH_R"), ("MCAP_L", "MCAP_R"), ("MSTEM_L", "MSTEM_R")):
+    TOY_ART[m] = mirror(TOY_ART[n])
+# They live in the second pattern table (the garden switches to it) over
+# the big chord letters, which the garden never shows; the rest is a copy.
+TOY = BIG_BASE
+toy_tiles = []
+for name, art in TOY_ART.items():
+    assert len(art) == 8 and all(len(r) == 8 for r in art), name
+    toy_tiles.append(tile([[".bgd".index(c) for c in r] for r in art]))
+assert TOY + len(toy_tiles) <= KB_TA, "toy tiles must fit over the big letters"
+
 assert len(tiles) <= 256, len(tiles)
-chr_data = b"".join(tiles).ljust(0x2000, b"\0")
+table0 = list(tiles) + [bytes(16)] * (256 - len(tiles))
+table1 = list(table0)
+table1[TOY:TOY + len(toy_tiles)] = toy_tiles
+chr_data = b"".join(table0 + table1)
+assert len(chr_data) == 0x2000
 (out_dir / "chr.bin").write_bytes(chr_data)
 
 # ---------------------------------------------------------------- periods
@@ -238,5 +280,62 @@ xf_inc_hi:
 {byterows([v >> 8 for v in xf_inc])}
 """
 inc += "".join(f"G_{n:8} = ${GARDEN + i:02X}\n" for i, n in enumerate(GARDEN_ART))
+
+# garden toy shapes: (column, rows above the ground, tile), in growing order
+def T(n):
+    return TOY + list(TOY_ART).index(n) if n in TOY_ART else GARDEN + list(GARDEN_ART).index(n)
+def rows(*rs):
+    out = []
+    for dy, cells in enumerate(rs, 1):
+        out += [(c, dy, t) for c, t in cells]
+    return out
+CAN_ROW = [(0, "CAN_L"), (1, "CANOPY"), (2, "CANOPY"), (3, "CAN_R")]
+SHAPES = [  # kind, width in pairs, cells
+ (0, 2, rows([(1, "TRUNK_L"), (2, "TRUNK_R")], [(1, "TRUNK_L"), (2, "TRUNK_R")],
+             [(0, "CAN_BL"), (1, "CANOPY"), (2, "CANOPY"), (3, "CAN_BR")], CAN_ROW,
+             [(1, "CAN_TL"), (2, "CAN_TR")])),
+ (0, 2, rows(*[[(1, "TRUNK_L"), (2, "TRUNK_R")]] * 4,
+             [(0, "CAN_BL"), (1, "CANOPY"), (2, "CANOPY"), (3, "CAN_BR")], CAN_ROW, CAN_ROW,
+             [(0, "CAN_OTL"), (1, "CANOPY"), (2, "CANOPY"), (3, "CAN_OTR")],
+             [(1, "CAN_TL"), (2, "CAN_TR")])),
+ (0, 2, rows([(1, "TRUNK_L"), (2, "TRUNK_R")],
+             [(0, "PINE_W"), (1, "PINE_L"), (2, "PINE_R"), (3, "PINE_WR")],
+             [(1, "PINE_L"), (2, "PINE_R")], [(1, "PINE_L"), (2, "PINE_R")],
+             [(1, "PINE_T"), (2, "PINE_TR")])),
+ (1, 1, rows([(0, "BUSH_L"), (1, "BUSH_R")])),
+ (1, 1, rows([(0, "CANOPY"), (1, "CANOPY")], [(0, "BUSH_L"), (1, "BUSH_R")])),
+ (1, 2, rows([(0, "BUSH_L"), (1, "CANOPY"), (2, "CANOPY"), (3, "BUSH_R")], [(1, "BUSH_L"), (2, "BUSH_R")])),
+ (2, 1, rows([(0, "GRASS"), (1, "FERN")])),
+ (2, 1, rows([(0, "FERN"), (1, "GRASS")], [(1, "FERN")])),
+ (3, 1, rows([(0, "MUSH"), (1, "MUSH2")])),
+ (3, 1, rows([(0, "MSTEM_L"), (1, "MSTEM_R")], [(0, "MCAP_L"), (1, "MCAP_R")])),
+ (4, 1, rows([(0, "STEM"), (1, "LEAF_L")], [(0, "LEAF_R"), (1, "DAISY")], [(0, "TULIP")])),
+ (4, 1, rows([(0, "LEAF_R"), (1, "STEM")], [(0, "TULIP"), (1, "LEAF_L")], [(1, "STEM")], [(1, "BLOSSOM")])),
+ (4, 1, rows([(0, "STEM"), (1, "STEM")], [(0, "DAISY"), (1, "LEAF_R")], [(1, "DAISY")])),
+ (5, 1, rows([(0, "STEM"), (1, "LEAF_L")], [(0, "LEAF_R"), (1, "BUD")], [(0, "STEM")], [(0, "LEAF_L")], [(0, "SUNHEAD")])),
+ (5, 1, rows([(0, "STEM"), (1, "STEM")], [(0, "SUNHEAD"), (1, "LEAF_L")], [(1, "STEM")], [(1, "LEAF_R")], [(1, "STEM")], [(1, "SUNHEAD")])),
+]
+TOY_PALS = [(1, 2), (1, 2), (1, 1), (0, 2), (0, 0), (3, 3)]   # per kind: two choices
+inc += "\n; garden toy shapes\n"
+first, nvar = [], []
+for k in range(6):
+    idx = [i for i, sh in enumerate(SHAPES) if sh[0] == k]
+    first.append(idx[0]); nvar.append(len(idx))
+for i, (k, w, cells) in enumerate(SHAPES):
+    inc += f"shp_{i}_c:  .byte " + ",".join(str(c + 0) for c, dy, t in cells) + "\n"
+    inc += f"shp_{i}_y:  .byte " + ",".join(str(dy) for c, dy, t in cells) + "\n"
+    inc += f"shp_{i}_t:  .byte " + ",".join(f"${T(t):02X}" for c, dy, t in cells) + "\n"
+n = len(SHAPES)
+inc += "shp_c_lo: .lobytes " + ",".join(f"shp_{i}_c" for i in range(n)) + "\n"
+inc += "shp_c_hi: .hibytes " + ",".join(f"shp_{i}_c" for i in range(n)) + "\n"
+inc += "shp_y_lo: .lobytes " + ",".join(f"shp_{i}_y" for i in range(n)) + "\n"
+inc += "shp_y_hi: .hibytes " + ",".join(f"shp_{i}_y" for i in range(n)) + "\n"
+inc += "shp_t_lo: .lobytes " + ",".join(f"shp_{i}_t" for i in range(n)) + "\n"
+inc += "shp_t_hi: .hibytes " + ",".join(f"shp_{i}_t" for i in range(n)) + "\n"
+inc += "shp_len:  .byte " + ",".join(str(len(c)) for k, w, c in SHAPES) + "\n"
+inc += "shp_w:    .byte " + ",".join(str(w) for k, w, c in SHAPES) + "\n"
+inc += "toy_first: .byte " + ",".join(map(str, first)) + "\n"
+inc += "toy_nvar:  .byte " + ",".join(map(str, nvar)) + "\n"
+inc += "toy_pal:   .byte " + ",".join(f"{a},{b}" for a, b in TOY_PALS) + "\n"
 (out_dir / "gen.inc").write_text(inc)
 print(f"tiles used: {len(tiles)}  big@{BIG_BASE:#x} kb@{KB_TA:#x}")

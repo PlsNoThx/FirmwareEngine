@@ -39,8 +39,9 @@ BTN_START  = $10
 SETTLE     = 1          ; d-pad must hold still this many extra frames
 
 NUM_MODES   = 2
-NUM_STYLES  = 11
-ST_USER     = 7           ; 7..10: MY ARP 1-4, from the arp builder
+NUM_SLOTS   = 16          ; of each kind the builders make
+NUM_STYLES  = 7 + NUM_SLOTS
+ST_USER     = 7           ; 7..22: MY ARPs, from the arp builder
 ST_CHORD    = 0
 ST_UP       = 1
 ST_DOWN     = 2
@@ -48,15 +49,16 @@ ST_UPDOWN   = 3
 ST_RANDOM   = 4
 ST_OCTAVES  = 5
 ST_GATE     = 6
-MENU_ITEMS  = 11
+MENU_ITEMS  = 12
+MENU_EXIT   = 11          ; the last line: back to the app menu
 G_MAX       = 8           ; garden: tallest plant, in tiles
 G_GROUND    = 17          ; the ground line, just above the keys: plants stand on it
 NUM_DSPEEDS = 3
 B_TAP       = 14          ; frames: a shorter B press is a tap (drums on/off)
 NUM_GROUPS  = 10
 LONG_PRESS  = 40            ; frames Select must be held to clear the loop
-NUM_PATCHES = 16
-NUM_BUILTIN_PATCHES = 12   ; 12..15: MY SOUND 1-4, from the sound designer
+NUM_PATCHES = 12 + NUM_SLOTS
+NUM_BUILTIN_PATCHES = 12   ; 12..27: MY SOUNDs, from the sound designer
 NUM_GLIDES  = 11
 NUM_LAYERS  = 3
 FX_VIB      = 1             ; sound effects, per patch (p_fx)
@@ -69,8 +71,8 @@ FX_SWELL    = 64
 TF          = 12          ; clock ticks per 16th note (48 a beat)
 TEMPO_MIN   = 40
 TEMPO_MAX   = 240
-NUM_DRUMS   = 19
-NUM_BUILTIN_DRUMS = 15    ; 15..18: MY BEAT 1-4, from the drum builder
+NUM_DRUMS   = 15 + NUM_SLOTS
+NUM_BUILTIN_DRUMS = 15    ; 15..30: MY BEATs, from the drum builder
 GQ_SIZE     = 48
 
 ; row ids (each has a 32-byte buffer and is copied to the screen in vblank)
@@ -84,9 +86,10 @@ ROW_KB2   = 6
 ROW_STYLE = 7
 ROW_SOUND = 8
 ROW_LOOP  = 9
-NUM_ROWS  = 12
+NUM_ROWS  = 13
 ROW_X1    = 10
 ROW_X2    = 11
+ROW_X3    = 12
 
 BAR_COL     = 14
 MAX_EVENTS  = 128
@@ -149,6 +152,7 @@ vis_mode:   .res 1      ; garden visualizer: just the garden, it plays itself
 .segment "ZEROPAGE"
 .segment "BSS"
 garden_on:  .res 1
+ppu_bg:    .res 1      ; $10: background tiles from the second table
 g_h:        .res 32     ; garden, per screen column: plant height (tiles)
 g_tgt:      .res 32     ; height it is growing to (0 = no plant)
 g_seed:     .res 32     ; its look: leaves and twigs
@@ -296,7 +300,10 @@ sblen:      .res 1
 sb:         .res 20
 
 .segment "BSS"
+.pushseg
+.segment "SCRATCH"       ; (in the save-RAM chip, cleared at reset)
 rowbuf:     .res NUM_ROWS * 32
+.popseg
 ev_tl:      .res MAX_EVENTS
 ev_th:      .res MAX_EVENTS
 ev_v:       .res MAX_EVENTS
@@ -332,6 +339,8 @@ reset:
     sta $0500,x
     sta $0600,x
     sta $0700,x
+    sta $7000,x             ; scratch in the save-RAM chip
+    sta $7100,x
     inx
     bne @clr
 @vb2:
@@ -575,6 +584,7 @@ nmi:
     sta PPUSCROLL
     sta PPUSCROLL
     lda #$80
+    ora ppu_bg              ; (the garden draws from the second tile table)
     sta PPUCTRL
     lda #1
     sta nmi_flag
@@ -700,7 +710,17 @@ read_joy:
     rts
 
 handle_input:
-    ; --- Start: open / close the settings
+    ; --- A on EXIT (the last settings line): back to the app menu
+    lda menu_on
+    beq :+
+    lda menu_sel
+    cmp #MENU_EXIT
+    bne :+
+    lda pad_new
+    and #BTN_A
+    beq :+
+    jmp exit_app
+:   ; --- Start: open / close the settings
     lda pad_new
     and #BTN_START
     beq @sel
@@ -1312,6 +1332,8 @@ menu_close:
     jsr row_clear
     ldx #ROW_X2
     jsr row_clear
+    ldx #ROW_X3
+    jsr row_clear
     jsr refresh_status
     jsr loop_show
     lda have_chord
@@ -1349,6 +1371,7 @@ screen_swap:
     sta PPUSCROLL
     sta PPUSCROLL
     lda #$80
+    ora ppu_bg              ; (the garden draws from the second tile table)
     sta PPUCTRL
     lda #%00001010
     sta PPUMASK
@@ -1395,16 +1418,19 @@ menu_nav:
 ; tmp4 = +1 or -1
 menu_change:
     lda menu_sel
-    cmp #9
+    cmp #MENU_EXIT
     bne :+
-    lda song_sel            ; song: off, MY SONG 1-4
-    ldx #5
+    jmp exit_app            ; (left/right on EXIT leaves too)
+:   cmp #9
+    bne :+
+    lda song_sel            ; song: off, MY SONGs
+    ldx #NUM_SLOTS+1
     jsr wrap_add
     jmp song_set
 :   cmp #10
     bne :+
-    lda bass_sel            ; bass: plain, MY BASS 1-4
-    ldx #5
+    lda bass_sel            ; bass: plain, MY BASSes
+    ldx #NUM_SLOTS+1
     jsr wrap_add
     sta bass_sel
     rts
@@ -1568,7 +1594,11 @@ draw_menu:
 ; value text for line `mi` -> string builder
 menu_value:
     lda mi
-    cmp #9
+    cmp #MENU_EXIT
+    bne :+
+    SBS s_exit_hint
+    rts
+:   cmp #9
     bne :+
     SBT song_lo, song_hi, song_sel
     rts
@@ -4261,17 +4291,17 @@ ROWY_STYLE = 22
 ROWY_SOUND = 24
 ROWY_LOOP  = 26
 
-.define ROWPPU $2000+ROWY_KEY*32, $2000+ROWY_BIG*32, $2000+(ROWY_BIG+1)*32, $2000+ROWY_NUM*32, $2000+ROWY_KB*32, $2000+(ROWY_KB+1)*32, $2000+(ROWY_KB+2)*32, $2000+ROWY_STYLE*32, $2000+ROWY_SOUND*32, $2000+ROWY_LOOP*32, $2000+29*32, $2000+29*32
+.define ROWPPU $2000+ROWY_KEY*32, $2000+ROWY_BIG*32, $2000+(ROWY_BIG+1)*32, $2000+ROWY_NUM*32, $2000+ROWY_KB*32, $2000+(ROWY_KB+1)*32, $2000+(ROWY_KB+2)*32, $2000+ROWY_STYLE*32, $2000+ROWY_SOUND*32, $2000+ROWY_LOOP*32, $2000+29*32, $2000+29*32, $2000+29*32
 rowppu_lo: .lobytes ROWPPU
 rowppu_hi: .hibytes ROWPPU
 ; settings screen: title on row 7, the eight lines on rows 9, 11, ... 23
-.define MROWPPU $2000+4*32, $2000+6*32, $2000+8*32, $2000+10*32, $2000+12*32, $2000+14*32, $2000+16*32, $2000+18*32, $2000+20*32, $2000+22*32, $2000+24*32, $2000+26*32
+.define MROWPPU $2000+4*32, $2000+6*32, $2000+8*32, $2000+10*32, $2000+12*32, $2000+14*32, $2000+16*32, $2000+18*32, $2000+20*32, $2000+22*32, $2000+24*32, $2000+26*32, $2000+28*32
 mrowppu_lo: .lobytes MROWPPU
-.define DROWPPU $2000+ROWY_KEY*32, $2000+11*32, $2000+12*32, $2000+13*32, $2000+14*32, $2000+15*32, $2000+16*32, $2000+17*32, $2000+ROWY_SOUND*32, $2000+ROWY_LOOP*32, $2000+29*32, $2000+29*32
+.define DROWPPU $2000+ROWY_KEY*32, $2000+11*32, $2000+12*32, $2000+13*32, $2000+14*32, $2000+15*32, $2000+16*32, $2000+17*32, $2000+ROWY_SOUND*32, $2000+ROWY_LOOP*32, $2000+29*32, $2000+29*32, $2000+29*32
 drowppu_lo: .lobytes DROWPPU
 drowppu_hi: .hibytes DROWPPU
 mrowppu_hi: .hibytes MROWPPU
-.define ROWOFF rowbuf, rowbuf+32, rowbuf+64, rowbuf+96, rowbuf+128, rowbuf+160, rowbuf+192, rowbuf+224, rowbuf+256, rowbuf+288, rowbuf+320, rowbuf+352
+.define ROWOFF rowbuf, rowbuf+32, rowbuf+64, rowbuf+96, rowbuf+128, rowbuf+160, rowbuf+192, rowbuf+224, rowbuf+256, rowbuf+288, rowbuf+320, rowbuf+352, rowbuf+384
 rowoff_lo: .lobytes ROWOFF
 rowoff_hi: .hibytes ROWOFF
 
@@ -4358,7 +4388,8 @@ drum_patterns:
 ; B + up: snare fill, building to the next bar (played from wherever it starts)
 fill_pattern:
     .byte K|S, 0,   S,   0,   K|S, 0,   S,   G,   K|S, G,   S,   G,   S,   S,   S|K, S|C
-dr_swing: .byte 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0
+dr_swing: .byte 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0
+          .res NUM_SLOTS, 0
 
 ; noise instruments, in priority order (one noise voice): bit, start
 ; volume, frames per volume step, noise period (0 = highest), clap re-hits
@@ -4410,12 +4441,14 @@ mlabel_ds: .byte "DRUM SPEED", 0
 mlabel_gd: .byte "GARDEN", 0
 mlabel_sg: .byte "SONG", 0
 mlabel_bs: .byte "BASS", 0
+mlabel_ex: .byte "EXIT", 0
+s_exit_hint: .byte "(A: APP MENU)", 0
 s_off2: .byte "OFF", 0
 s_on2:  .byte "ON", 0
 onoff_lo: .lobytes s_off2, s_on2
 onoff_hi: .hibytes s_off2, s_on2
-mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_ds, mlabel_t, mlabel_k, mlabel_r, mlabel_gd, mlabel_sg, mlabel_bs
-mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_ds, mlabel_t, mlabel_k, mlabel_r, mlabel_gd, mlabel_sg, mlabel_bs
+mlabel_lo: .lobytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_ds, mlabel_t, mlabel_k, mlabel_r, mlabel_gd, mlabel_sg, mlabel_bs, mlabel_ex
+mlabel_hi: .hibytes mlabel_o, mlabel_a, mlabel_g, mlabel_b, mlabel_ds, mlabel_t, mlabel_k, mlabel_r, mlabel_gd, mlabel_sg, mlabel_bs, mlabel_ex
 ds_half: .byte "HALF", 0
 ds_same: .byte "SAME", 0
 ds_dbl:  .byte "DOUBLE", 0
@@ -4493,7 +4526,7 @@ semu_hi: .hibytes su0, su1, su2, su3, su4, su5, su6, su7, su8, su9, su10, su11
 seml_lo: .lobytes sl0, sl1, sl2, sl3, sl4, sl5, sl6, sl7, sl8, sl9, sl10, sl11
 seml_hi: .hibytes sl0, sl1, sl2, sl3, sl4, sl5, sl6, sl7, sl8, sl9, sl10, sl11
 
-menu_rows: .byte ROW_BIG0, ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB1, ROW_KB2, ROW_STYLE, ROW_SOUND, ROW_LOOP, ROW_X1, ROW_X2
+menu_rows: .byte ROW_BIG0, ROW_BIG1, ROW_NUM, ROW_KB0, ROW_KB1, ROW_KB2, ROW_STYLE, ROW_SOUND, ROW_LOOP, ROW_X1, ROW_X2, ROW_X3
 ; crossfade length in beats (tools/gen.py XF_BEATS must match)
 xb0:  .byte "1/2 BEAT", 0
 xb1:  .byte "1 BEAT", 0
@@ -4531,12 +4564,40 @@ d_shuf:  .byte "SHUFFLE", 0
 d_regg:  .byte "REGGAETON", 0
 d_plena: .byte "PLENA", 0
 d_bomba: .byte "BOMBA", 0
-d_my1 = sv_names + NM_SIZE*4
-d_my2 = sv_names + NM_SIZE*5
-d_my3 = sv_names + NM_SIZE*6
-d_my4 = sv_names + NM_SIZE*7
-drum_lo: .lobytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf, d_regg, d_plena, d_bomba, d_my1, d_my2, d_my3, d_my4
-drum_hi: .hibytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf, d_regg, d_plena, d_bomba, d_my1, d_my2, d_my3, d_my4
+drum_lo: .lobytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf, d_regg, d_plena, d_bomba
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 0)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 1)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 2)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 3)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 4)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 5)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 6)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 7)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 8)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 9)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 10)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 11)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 12)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 13)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 14)
+    .lobytes sv_names + NM_SIZE*(1*NUM_SLOTS + 15)
+drum_hi: .hibytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf, d_regg, d_plena, d_bomba
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 0)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 1)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 2)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 3)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 4)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 5)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 6)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 7)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 8)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 9)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 10)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 11)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 12)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 13)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 14)
+    .hibytes sv_names + NM_SIZE*(1*NUM_SLOTS + 15)
 
 
 ; keyboard: white keys C D E F G A B
@@ -4572,12 +4633,40 @@ st_ud:    .byte "UP-DOWN", 0
 st_rnd:   .byte "RANDOM", 0
 st_oct:   .byte "OCTAVES", 0
 st_gate:  .byte "GATE", 0
-st_my1 = sv_names + NM_SIZE*0
-st_my2 = sv_names + NM_SIZE*1
-st_my3 = sv_names + NM_SIZE*2
-st_my4 = sv_names + NM_SIZE*3
-style_lo: .lobytes st_chord, st_up, st_down, st_ud, st_rnd, st_oct, st_gate, st_my1, st_my2, st_my3, st_my4
-style_hi: .hibytes st_chord, st_up, st_down, st_ud, st_rnd, st_oct, st_gate, st_my1, st_my2, st_my3, st_my4
+style_lo: .lobytes st_chord, st_up, st_down, st_ud, st_rnd, st_oct, st_gate
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 0)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 1)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 2)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 3)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 4)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 5)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 6)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 7)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 8)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 9)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 10)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 11)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 12)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 13)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 14)
+    .lobytes sv_names + NM_SIZE*(0*NUM_SLOTS + 15)
+style_hi: .hibytes st_chord, st_up, st_down, st_ud, st_rnd, st_oct, st_gate
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 0)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 1)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 2)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 3)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 4)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 5)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 6)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 7)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 8)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 9)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 10)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 11)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 12)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 13)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 14)
+    .hibytes sv_names + NM_SIZE*(0*NUM_SLOTS + 15)
 
 bitmask:      .byte $80, $40, $20, $10, $08, $04, $02, $01
 gate_pattern: .byte %10110101, %10110110    ; 16-step trance gate
@@ -4594,12 +4683,40 @@ pa_blp:   .byte "BLIP", 0
 pa_las:   .byte "LASER", 0
 pa_wob:   .byte "WOBBLE", 0
 pa_drm:   .byte "DREAM", 0
-pa_my1 = sv_names + NM_SIZE*16
-pa_my2 = sv_names + NM_SIZE*17
-pa_my3 = sv_names + NM_SIZE*18
-pa_my4 = sv_names + NM_SIZE*19
-patch_lo: .lobytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm, pa_my1, pa_my2, pa_my3, pa_my4
-patch_hi: .hibytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm, pa_my1, pa_my2, pa_my3, pa_my4
+patch_lo: .lobytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 0)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 1)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 2)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 3)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 4)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 5)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 6)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 7)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 8)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 9)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 10)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 11)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 12)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 13)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 14)
+    .lobytes sv_names + NM_SIZE*(4*NUM_SLOTS + 15)
+patch_hi: .hibytes pa_soft, pa_brt, pa_nas, pa_pl, pa_org, pa_cho, pa_swp, pa_vib, pa_blp, pa_las, pa_wob, pa_drm
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 0)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 1)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 2)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 3)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 4)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 5)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 6)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 7)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 8)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 9)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 10)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 11)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 12)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 13)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 14)
+    .hibytes sv_names + NM_SIZE*(4*NUM_SLOTS + 15)
 
 
 ; chord-name suffixes, index quality*4 + sevcode

@@ -3,29 +3,35 @@
 ; Included from chords.s; shares its sound engine, NMI and helpers.
 ;
 ; Everything made in a builder lives in battery save RAM ($6000), and
-; Chord Box lists it next to its own options (MY ARP 1-4, MY BEAT 1-4).
+; Chord Box lists it next to its own options, by name (16 of each).
 ; ---------------------------------------------------------------------------
 
 ; ---------------------------------------------------------------- save RAM
 NM_LEN  = 10            ; letters in a name
+GD_PLANTS = 16          ; garden toy: plants at once (one per pair of columns)
 NM_SIZE = NM_LEN + 1    ; and its end marker
 
 .segment "SAVE"
-sv_magic:   .res 4      ; "CBX2" once set up
-ua_len:     .res 4      ; arp builder: length of each arp (1..16 steps)
-ua_steps:   .res 64     ; 4 x 16 steps: 0 rest, 1..6 = chord tone k+1
-ud_steps:   .res 64     ; drum builder: 4 x 16 steps of DR_ bits
-ub_steps:   .res 64     ; bass builder: 4 x 16 steps: 0 rest, 1..6 (bass_k)
-us_len:     .res 4      ; song builder: bars in each song (1..16)
-us_steps:   .res 64     ; 4 x 16 bars: 0 keep, 1..8 = d-pad chord (I..I up)
-up_duty:    .res 4      ; sound designer: MY SOUND 1-4
-up_peak:    .res 4
-up_sust:    .res 4
-up_rate:    .res 4
-up_fx:      .res 4
+sv_magic:   .res 4      ; "CBX4" once set up
+            .res $200 - 4  ; (older saves, CBX2/CBX3, sit here and are read once)
+ua_len:     .res NUM_SLOTS          ; arp builder: length of each arp (1..16 steps)
+ua_steps:   .res NUM_SLOTS*16       ; 16 steps each: 0 rest, 1..6 = chord tone k+1
+ud_steps:   .res NUM_SLOTS*16       ; drum builder: 16 steps of DR_ bits
+ub_steps:   .res NUM_SLOTS*16       ; bass builder: 16 steps: 0 rest, 1..6 (bass_k)
+us_len:     .res NUM_SLOTS          ; song builder: bars in each song (1..16)
+us_steps:   .res NUM_SLOTS*16       ; 16 bars: 0 keep, 1..8 = d-pad chord (I..I up)
+up_duty:    .res NUM_SLOTS          ; sound designer: MY SOUND 1-16
+up_peak:    .res NUM_SLOTS
+up_sust:    .res NUM_SLOTS
+up_rate:    .res NUM_SLOTS
+up_fx:      .res NUM_SLOTS
 sv_tempo:   .res 1      ; shared by every app
-sv_names:   .res NM_SIZE*20 ; names: arps, beats, basses, songs, sounds (x4)
+sv_names:   .res NM_SIZE*NUM_SLOTS*5 ; names: arps, beats, basses, songs, sounds
 sv_end:
+
+; where the older (4-slot) saves kept things
+OLD       = $6000
+OLD_NAMES = OLD + 289
 
 .segment "BSS"
 app_sel:    .res 1
@@ -60,19 +66,53 @@ mt_click:   .res 1
 mt_tone:    .res 1
 mt_toneon:  .res 1
 mt_dbeat:   .res 1
+mt_sel:     .res 1
+mt_dsel:    .res 1
+MT_LINES = 6
 .segment "ZEROPAGE"
 bd_p:       .res 2      ; this builder's steps in the save RAM
+gd_tp:      .res 2      ; garden: a shape's tiles
 .segment "BSS"
 bd_col:     .res 1
 q_y:        .res 1
 bd_cnt:     .res 1
 nm_on:      .res 1      ; naming: 1 while the name editor is open
-nm_idx:     .res 1      ; which name (kind*4 + slot)
+nm_idx:     .res 1      ; which name (kind*16 + slot)
 nm_cur:     .res 1      ; letter 0..9
 nm_dirty:   .res 1
 nm_row:     .res 1      ; where the name is shown
 nm_col:     .res 1
 nm_buf:     .res NM_LEN
+nm_hrow:    .res 1      ; where "START: DONE" goes
+nm_hcol:    .res 1
+pg_on:      .res 1      ; an app's settings page is open
+pg_k:       .res 1      ; 0-3 builders, 4 sound designer
+pg_sel:     .res 1
+pg_dsel:    .res 1
+gd_st:      .res GD_PLANTS  ; garden plants: 0 none, 1 growing, 2 grown, 3 fading
+gd_kvs:     .res GD_PLANTS  ; its shape
+gd_x:       .res GD_PLANTS  ; its pair of columns
+gd_n:       .res GD_PLANTS  ; cells drawn
+gd_age:     .res GD_PLANTS
+gd_occ:     .res 16         ; per pair of columns: plant + 1, or 0
+gd_attr:    .res 64         ; the screen's colour table
+gd_pend:    .res 1
+gd_kind:    .res 1
+gd_kv:      .res 1
+gd_w:       .res 1
+gd_p:       .res 1
+gd_pl:      .res 1
+gd_id:      .res 1
+gd_i:       .res 1
+gd_i2:      .res 1
+gd_t:       .res 1
+gd_tmp:     .res 1
+gd_mask:    .res 1
+gd_ai:      .res 1
+gd_cnt:     .res 1
+gd_clock:   .res 1
+gd_col:     .res 1
+gd_tile:    .res 1
 
 AB_ROWS   = 6
 GRID_ROW  = 8           ; top grid row on screen
@@ -124,41 +164,165 @@ T_OFF     = G_CELL_OFF  ; outlined cell
 sram_check:
     ldx #3
 :   lda sv_magic,x
-    cmp sv_defaults,x
+    cmp sv_tag,x
     bne @init
     dex
     bpl :-
     rts
 @init:
-    ldx #2                  ; an older save (CBX2): keep it, add the names
+    lda #0                  ; tmp2: '2' or '3' for an older save, else 0
+    sta tmp2
+    ldx #2
 :   lda sv_magic,x
-    cmp sv_defaults,x
-    bne @full
+    cmp sv_tag,x
+    bne @fresh
     dex
     bpl :-
     lda sv_magic+3
     cmp #'2'
-    bne @full
-    ldx #0
-:   lda sv_defaults + (sv_names - sv_magic),x
-    sta sv_names,x
-    inx
-    cpx #NM_SIZE*20
+    beq :+
+    cmp #'3'
+    bne @fresh
+:   sta tmp2
+@fresh:
+    lda #0                  ; clear $6200-$6FFF
+    sta ptr2
+    tay
+    ldx #$62
+@z: stx ptr2+1
+:   sta (ptr2),y
+    iny
     bne :-
-    lda sv_defaults+3
-    sta sv_magic+3
-    rts
-@full:
-    ldx #0
-:   lda sv_defaults,x
+    inx
+    cpx #$70
+    bne @z
+    ldx #0                  ; the first four of each: from the old save,
+@blk:                       ; or the starters
+    lda sv_blocks,x
+    sta ptr2
+    lda sv_blocks+1,x
+    sta ptr2+1
+    lda sv_blocks+3,x
+    ldy tmp2
+    beq :+
+    lda sv_blocks+5,x
+:   sta ptr
+    lda sv_blocks+4,x
+    ldy tmp2
+    beq :+
+    lda sv_blocks+6,x
+:   sta ptr+1
+    ldy sv_blocks+2,x
+:   dey
+    lda (ptr),y
+    sta (ptr2),y
+    tya
+    bne :-
+    txa
+    clc
+    adc #7
+    tax
+    cpx #SV_NBLOCKS*7
+    bne @blk
+    ldx #4                  ; the rest start empty, with a plain sound
+:   lda #8
+    sta ua_len,x
+    lda #4
+    sta us_len,x
+    lda def_up+0
+    sta up_duty,x
+    lda def_up+4
+    sta up_peak,x
+    lda def_up+8
+    sta up_sust,x
+    lda def_up+12
+    sta up_rate,x
+    inx
+    cpx #NUM_SLOTS
+    bne :-
+    lda #0                  ; names: MY ARP 1 ... MY SND 16
+    sta tmp3
+@name:
+    lda tmp3
+    jsr nm_ptr
+    lda tmp3
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    tax
+    lda nmp_lo,x
+    sta ptr2
+    lda nmp_hi,x
+    sta ptr2+1
+    ldy #0
+:   lda (ptr2),y
+    beq :+
+    sta (ptr),y
+    iny
+    bne :-
+:   lda tmp3
+    and #15
+    clc
+    adc #1
+    cmp #10
+    bcc :+
+    sbc #10
+    tax
+    lda #'1'
+    sta (ptr),y
+    iny
+    txa
+:   ora #'0'
+    sta (ptr),y
+    iny
+    lda #0
+    sta (ptr),y
+    inc tmp3
+    lda tmp3
+    cmp #NUM_SLOTS*5
+    bne @name
+    lda tmp2                ; a CBX3 save: keep its names too
+    cmp #'3'
+    bne @tag
+    lda #<OLD_NAMES
+    sta ptr2
+    lda #>OLD_NAMES
+    sta ptr2+1
+    lda #0
+    sta tmp3
+@old:
+    lda tmp3                ; old name k*4+s -> new k*16+s
+    and #$1C
+    asl a
+    asl a
+    sta tmp4
+    lda tmp3
+    and #3
+    ora tmp4
+    jsr nm_ptr
+    ldy #0
+:   lda (ptr2),y
+    sta (ptr),y
+    iny
+    cpy #NM_SIZE
+    bne :-
+    lda ptr2
+    clc
+    adc #NM_SIZE
+    sta ptr2
+    bcc :+
+    inc ptr2+1
+:   inc tmp3
+    lda tmp3
+    cmp #20
+    bne @old
+@tag:
+    ldx #3
+:   lda sv_tag,x
     sta sv_magic,x
-    inx
-    bne :-
-:   lda sv_defaults+256,x
-    sta sv_magic+256,x
-    inx
-    cpx #(sv_end - sv_magic - 256)
-    bne :-
+    dex
+    bpl :-
     rts
 
 render_off:
@@ -174,6 +338,7 @@ render_on:
     sta PPUSCROLL
     sta PPUSCROLL
     lda #$80
+    ora ppu_bg
     sta PPUCTRL
     lda #%00001010
     sta PPUMASK
@@ -315,19 +480,21 @@ q_num3:
 
 ; write the queue to the PPU (from the NMI, or with rendering off)
 q_flush:
-    ldx gq_n
+    lda gq_n
     beq @r
     lda PPUSTATUS
-:   dex
-    lda gq_hi,x
+    ldx #0                  ; in order: a later write to the same place wins
+:   lda gq_hi,x
     sta PPUADDR
     lda gq_lo,x
     sta PPUADDR
     lda gq_t,x
     sta PPUDATA
-    cpx #0
+    inx
+    cpx gq_n
     bne :-
-    stx gq_n
+    lda #0
+    sta gq_n
 @r: rts
 
 ; ---------------------------------------------------------------- shared
@@ -346,7 +513,7 @@ load_shared:
     sta p_fx,x
     dex
     bpl :-
-    ldx #3
+    ldx #NUM_SLOTS-1
 :   jsr sd_load
     dex
     bpl :-
@@ -358,7 +525,7 @@ load_shared:
     sta tempo
 :   jmp set_tinc
 
-; my sound X (0-3) from the save RAM into the sound tables
+; my sound X (0-15) from the save RAM into the sound tables
 sd_load:
     lda up_duty,x
     sta p_duty+NUM_BUILTIN_PATCHES,x
@@ -497,21 +664,416 @@ vis_tick:
     jmp apply_dir
 @r: rts
 
-garden_app:
-    lda #1
-    sta vis_mode
-    lda #ST_UPDOWN
-    sta style
-    lda #11                 ; dream
-    sta patch
+; ---------------------------------------------------------------- garden
+; A quiet toy: each button grows something somewhere along the ground.
+; Up a tree, Down a bush, Left grass and ferns, Right mushrooms, A flowers,
+; B a sunflower. When the ground is full the oldest plant fades away to
+; make room. Start: settings (clear the garden, exit).
+GD_GROUND = 24              ; the ground line's row; plants stand on it
+
+garden_toy:
+    lda #$10                    ; tiles from the second table
+    sta ppu_bg
     lda #0
-    sta bd_chord
+    sta pg_on
+    sta gd_pend
+    ldx #GD_PLANTS-1
+:   sta gd_st,x
+    sta gd_occ,x
+    dex
+    bpl :-
+    ldx #63
+:   sta gd_attr,x
+    dex
+    bpl :-
+    lda #5
+    sta pg_k
+    jsr gd_screen
+@loop:
+    jsr wait_nmi
+    jsr read_pad
+    lda pg_on
+    beq :+
+    jsr pg_input
+    jmp @loop
+:   jsr gd_input
+    jsr g_rand                  ; (time stirs the randomness)
+    jsr gd_tick
+    jmp @loop
+
+; draw the garden screen (rendering is off)
+gd_screen:
+    lda PPUSTATUS
+    lda #$3F
+    sta PPUADDR
+    lda #$00
+    sta PPUADDR
+    ldx #0
+:   lda gd_pal,x
+    sta PPUDATA
+    inx
+    cpx #16
+    bne :-
+    lda #<gd_text
+    sta ptr
+    lda #>gd_text
+    sta ptr+1
+    jsr draw_records
+    lda #>($2000 + GD_GROUND*32)
+    sta PPUADDR
+    lda #<($2000 + GD_GROUND*32)
+    sta PPUADDR
+    lda #G_GROUND_T
+    ldx #32
+:   sta PPUDATA
+    dex
+    bne :-
+    lda #$23                    ; colours, by pairs of columns
+    sta PPUADDR
+    lda #$C0
+    sta PPUADDR
+    ldx #0
+:   lda gd_attr,x
+    sta PPUDATA
+    inx
+    cpx #64
+    bne :-
+    lda #0                      ; every plant as far as it has grown
+    sta gd_id
+@pl:
+    ldx gd_id
+    lda gd_st,x
+    beq @nx
+    lda #0
+    sta gd_i
+@tl:
+    ldx gd_id
+    lda gd_i
+    cmp gd_n,x
+    bcs @nx
+    tay
+    lda #$FF
+    jsr gd_put
+    jsr q_flush
+    inc gd_i
+    jmp @tl
+@nx:
+    inc gd_id
+    lda gd_id
+    cmp #GD_PLANTS
+    bne @pl
+    jmp render_on
+
+gd_input:
+    lda pad_new
+    and #BTN_START
+    beq :+
+    jmp pg_open
+:   ldx #5
+@b: lda pad_new
+    and gd_btn,x
+    beq :+
+    txa
+    pha
+    jsr gd_plant
+    pla
+    tax
+:   dex
+    bpl @b
+    rts
+
+; A = kind: grow one somewhere free
+gd_plant:
+    sta gd_kind
+    jsr g_rand                  ; which one of its kind
+    and #7
+    ldx gd_kind
+:   cmp toy_nvar,x
+    bcc :+
+    sbc toy_nvar,x
+    jmp :-
+:   clc
+    adc toy_first,x
+    sta gd_kv
+    tay
+    lda shp_w,y
+    sta gd_w
+    jsr g_rand                  ; where: from a random spot, the first that fits
+    and #15
+    sta gd_p
+    ldy #16
+@try:
+    ldx gd_p
+    lda gd_occ,x
+    bne @no
+    lda gd_w
+    cmp #2
+    bcc @fit
+    cpx #15
+    bcs @no
+    lda gd_occ+1,x
+    beq @fit
+@no:
+    inx
+    txa
+    and #15
+    sta gd_p
+    dey
+    bne @try
+    lda gd_kind                 ; full: the oldest fades to make room
+    clc
+    adc #1
+    sta gd_pend
+    jmp gd_fade_oldest
+@fit:
+    ldx #0                      ; a free plant
+:   lda gd_st,x
+    beq :+
+    inx
+    cpx #GD_PLANTS
+    bne :-
+    rts
+:   stx gd_id
+    lda gd_kv
+    sta gd_kvs,x
+    lda gd_p
+    sta gd_x,x
+    lda #0
+    sta gd_n,x
     lda #1
-    sta vis_bar
-    lda #96
-    sta tempo
-    jsr set_tinc
-    jmp cb_start
+    sta gd_st,x
+    inc gd_clock
+    lda gd_clock
+    sta gd_age,x
+    inx                         ; mark the ground taken
+    txa
+    ldx gd_p
+    sta gd_occ,x
+    ldy gd_w
+    cpy #2
+    bcc :+
+    sta gd_occ+1,x
+:   jsr g_rand                  ; its colours
+    and #1
+    sta gd_tmp
+    lda gd_kind
+    asl a
+    ora gd_tmp
+    tax
+    lda toy_pal,x
+    sta gd_pl
+    ldx gd_p
+    jsr gd_setpal
+    lda gd_w
+    cmp #2
+    bcc :+
+    ldx gd_p
+    inx
+    jsr gd_setpal
+:   rts
+
+; the oldest grown plant starts to fade
+gd_fade_oldest:
+    lda #0
+    sta gd_tmp                  ; best age gap so far
+    ldy #$FF
+    ldx #GD_PLANTS-1
+@l: lda gd_st,x
+    cmp #2
+    bne @n
+    lda gd_clock
+    sec
+    sbc gd_age,x
+    cmp gd_tmp
+    bcc @n
+    sta gd_tmp
+    txa
+    tay
+@n: dex
+    bpl @l
+    tya
+    bmi @r
+    lda #3
+    sta gd_st,y
+@r: rts
+
+; X = pair of columns, gd_pl = palette: set its colours (rows 4..23)
+gd_setpal:
+    lda gd_pl
+    ldy #%11001100              ; keep the other half
+    cpx #0
+    txa
+    and #1
+    bne :+
+    lda gd_pl                   ; left half: bits 0-1 and 4-5
+    sta gd_tmp
+    asl a
+    asl a
+    asl a
+    asl a
+    ora gd_tmp
+    jmp @v
+:   ldy #%00110011              ; right half: bits 2-3 and 6-7
+    lda gd_pl
+    asl a
+    asl a
+    sta gd_tmp
+    asl a
+    asl a
+    asl a
+    asl a
+    ora gd_tmp
+@v: sta gd_tmp
+    sty gd_mask
+    txa
+    lsr a
+    clc
+    adc #8                      ; attribute rows 1..5
+    sta gd_ai
+    lda #5
+    sta gd_cnt
+@a: ldx gd_ai
+    lda gd_attr,x
+    and gd_mask
+    ora gd_tmp
+    sta gd_attr,x
+    pha
+    txa
+    and #31
+    tay
+    txa
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    clc
+    adc #30
+    tax
+    pla
+    jsr q_tile
+    lda gd_ai
+    clc
+    adc #8
+    sta gd_ai
+    dec gd_cnt
+    bne @a
+    rts
+
+; every few frames: each plant grows (or fades) a tile
+gd_tick:
+    inc gd_t
+    lda gd_t
+    and #3
+    bne @r
+    ldx #GD_PLANTS-1
+@l: stx gd_id
+    lda gd_st,x
+    cmp #1
+    beq @grow
+    cmp #3
+    beq @fade
+@n: ldx gd_id
+    dex
+    bpl @l
+@r: rts
+@grow:
+    ldy gd_n,x
+    lda #$FF
+    jsr gd_put
+    ldx gd_id
+    inc gd_n,x
+    lda gd_n,x
+    ldy gd_kvs,x
+    cmp shp_len,y
+    bcc @n
+    lda #2
+    sta gd_st,x
+    jmp @n
+@fade:
+    dec gd_n,x
+    ldy gd_n,x
+    lda #0
+    jsr gd_put
+    ldx gd_id
+    lda gd_n,x
+    bne @n
+    sta gd_st,x                 ; gone: free its ground
+    ldy gd_x,x
+    sta gd_occ,y
+    ldy gd_kvs,x
+    lda shp_w,y
+    cmp #2
+    bcc :+
+    ldy gd_x,x
+    lda #0
+    sta gd_occ+1,y
+:   lda gd_pend                 ; a plant was waiting for room
+    beq @n
+    sec
+    sbc #1
+    ldy #0
+    sty gd_pend
+    tay
+    lda gd_id
+    pha
+    tya
+    jsr gd_plant
+    pla
+    sta gd_id
+    jmp @n
+
+; X = plant, Y = its cell, A = tile ($FF: the shape's own): queue it
+gd_put:
+    sta gd_tile
+    sty gd_i2
+    ldy gd_kvs,x
+    lda gd_x,x
+    asl a
+    sta gd_col
+    lda shp_c_lo,y
+    sta ptr
+    lda shp_c_hi,y
+    sta ptr+1
+    lda shp_y_lo,y
+    sta ptr2
+    lda shp_y_hi,y
+    sta ptr2+1
+    lda gd_tile
+    cmp #$FF
+    bne :+
+    lda shp_t_lo,y
+    sta gd_tp
+    lda shp_t_hi,y
+    sta gd_tp+1
+    ldy gd_i2
+    lda (gd_tp),y
+    sta gd_tile
+:   ldy gd_i2
+    lda (ptr),y
+    clc
+    adc gd_col
+    sta gd_col
+    lda #GD_GROUND
+    sec
+    sbc (ptr2),y
+    tax
+    ldy gd_col
+    lda gd_tile
+    jmp q_tile
+
+; settings: CLEAR fades everything away
+gd_clear_all:
+    lda #0
+    sta gd_pend
+    ldx #GD_PLANTS-1
+:   lda gd_st,x
+    beq :+
+    lda #3
+    sta gd_st,x
+:   dex
+    bpl :--
+    rts
 
 ; ---------------------------------------------------------------- boot menu
 NUM_APPS = 8
@@ -611,11 +1173,6 @@ builder:
     sta bd_p
     lda k_steps_hi,x
     sta bd_p+1
-    lda k_text_lo,x
-    sta ptr
-    lda k_text_hi,x
-    sta ptr+1
-    jsr draw_records
     lda #0
     sta bd_slot
     sta bd_cur
@@ -624,10 +1181,47 @@ builder:
     sta bd_bheld
     sta nm_on
     sta nm_dirty
+    sta pg_on
+    lda bd_kind
+    sta pg_k
+    jsr bd_screen
+@loop:
+    jsr wait_nmi
+    jsr read_pad
+    lda pg_on
+    beq :+
+    jsr pg_input
+    jmp @eng
+:   lda nm_on
+    beq :+
+    jsr nm_input
+    jmp @eng
+:   jsr bd_input
+@eng:
+    jsr engine_frame
+    jsr bd_preview
+    lda pg_on
+    bne :+
+    jsr bd_redraw
+:   jsr nm_draw
+    jmp @loop
+
+; draw the builder's screen (rendering is off)
+bd_screen:
+    ldx bd_kind
+    lda k_text_lo,x
+    sta ptr
+    lda k_text_hi,x
+    sta ptr+1
+    jsr draw_records
     lda #STAT_ROW
     sta nm_row
     lda #2
     sta nm_col
+    lda #STAT_ROW+1
+    sta nm_hrow
+    lda #14
+    sta nm_hcol
     lda #$FF
     sta bd_ph
     sta bd_dcur
@@ -643,20 +1237,7 @@ builder:
     ora bd_dirty+1
     ora bd_stat
     bne @first
-    jsr render_on
-@loop:
-    jsr wait_nmi
-    jsr read_pad
-    lda nm_on
-    beq :+
-    jsr nm_input
-    jmp :++
-:   jsr bd_input
-:   jsr engine_frame
-    jsr bd_preview
-    jsr bd_redraw
-    jsr nm_draw
-    jmp @loop
+    jmp render_on
 
 ; A = length of this slot (fixed 16 for drums and bass)
 bd_len:
@@ -693,7 +1274,9 @@ bd_input:
     sta bd_bheld
     lda bd_bused
     bne @free
-    jsr bd_clear_step       ; a tap of B: clear this step
+    lda bd_play             ; a tap of B: play / stop
+    eor #1
+    jsr bd_set_play
 @free:
     lda pad_new             ; d-pad moves the cursor
     and #$01                ; right
@@ -734,6 +1317,8 @@ bd_input:
     lda bd_kind             ; B + Start: name it
     asl a
     asl a
+    asl a
+    asl a
     ora bd_slot
     jmp nm_open
 :   lda pad_new
@@ -748,7 +1333,7 @@ bd_input:
     lda bd_slot
     clc
     adc #1
-    and #3
+    and #NUM_SLOTS-1
     jsr bd_set_slot
 :   lda bd_tmp
     and #$02
@@ -756,7 +1341,7 @@ bd_input:
     lda bd_slot
     sec
     sbc #1
-    and #3
+    and #NUM_SLOTS-1
     jsr bd_set_slot
 :   lda bd_tmp
     and #$08
@@ -774,11 +1359,9 @@ bd_input:
     beq :+
     jsr bd_toggle
 :   lda pad_new
-    and #BTN_START
+    and #BTN_START          ; Start: settings
     beq :+
-    lda bd_play
-    eor #1
-    jsr bd_set_play
+    jmp pg_open
 :   rts
 
 ; A = +1 / -1: number of steps / bars, or the tempo (5 BPM steps)
@@ -1066,6 +1649,8 @@ bd_redraw:
     lda bd_kind             ; this slot's name
     asl a
     asl a
+    asl a
+    asl a
     ora bd_slot
     jsr nm_show
     lda bd_kind
@@ -1205,6 +1790,359 @@ bd_curtile:
     lda #G_CUR_OFF
     rts
 :   lda #G_CUR_ON
+@r: rts
+
+; EXIT, from any app's settings: back to the app menu. Everything you
+; made is already in the save; a fresh start is the cleanest way back.
+exit_app:
+    lda #0
+    sta PPUMASK
+    sta PPUCTRL
+    sta $4015               ; (quiet)
+    jmp reset
+
+; ---------------------------------------------------------------- settings page
+; Start in a builder or the sound designer: a page like Chord Box's
+; settings. Up/down picks a line, left/right changes it, A acts on it
+; (PLAY, NAME, EXIT), Start goes back. The music keeps going.
+PG_ROW = 8                  ; first line on screen (then every other row)
+PG_VAL = 16                 ; value column
+P_PLAY = 0
+P_SLOT = 1
+P_LEN  = 2
+P_NAME = 3
+P_EXIT = 4
+P_CLEAR = 5
+
+; X = line: A = what it is (P_...)
+pg_id:
+    lda pg_k
+    cmp #5
+    bcc :+
+    lda pg_ids_gd,x
+    rts
+:   cmp #4
+    bcc :+
+    lda pg_ids_sd,x
+    rts
+:   lda pg_ids_bd,x
+    rts
+
+; A = lines on this page
+pg_count:
+    lda pg_k
+    cmp #5
+    bcc :+
+    lda #2
+    rts
+:   cmp #4
+    bcc :+
+    lda #4
+    rts
+:   lda #5
+    rts
+
+; X = line: X = its screen row
+pg_rowx:
+    txa
+    asl a
+    clc
+    adc #PG_ROW
+    tax
+    rts
+
+pg_open:
+    lda #1
+    sta pg_on
+    lda #0
+    sta pg_sel
+    lda #$FF
+    sta pg_dsel
+    jsr render_off
+    jsr clear_nt
+    lda #0
+    sta gq_n
+    lda #<pg_text
+    sta ptr
+    lda #>pg_text
+    sta ptr+1
+    jsr draw_records
+    ldx #0                      ; the labels
+@lab:
+    stx pg_dsel
+    jsr pg_id
+    tay
+    lda pg_lab_lo,y
+    sta ptr
+    lda pg_lab_hi,y
+    sta ptr+1
+    cpy #P_SLOT
+    bne :+
+    ldy pg_k
+    lda pg_slot_lo,y
+    sta ptr
+    lda pg_slot_hi,y
+    sta ptr+1
+:   cpy #P_LEN
+    bne :+
+    ldy pg_k
+    lda pg_len_lo,y
+    sta ptr
+    lda pg_len_hi,y
+    sta ptr+1
+:   ldx pg_dsel
+    jsr pg_rowx
+    ldy #4
+    jsr q_str
+    jsr q_flush
+    ldx pg_dsel
+    inx
+    jsr pg_count
+    sta tmp2
+    cpx tmp2
+    bne @lab
+    ldx #0                      ; the name line: where the editor works
+:   jsr pg_id
+    cmp #P_NAME
+    beq :+
+    inx
+    cpx #5
+    bne :-
+:   jsr pg_rowx
+    stx nm_row
+    lda #PG_VAL
+    sta nm_col
+    lda #24
+    sta nm_hrow
+    lda #4
+    sta nm_hcol
+    lda #$FF
+    sta pg_dsel
+    jsr pg_vals
+    jsr q_flush
+    jsr pg_cursor
+    jsr q_flush
+    jmp render_on
+
+pg_close:
+    lda #0
+    sta pg_on
+    jsr render_off
+    jsr clear_nt
+    lda #0
+    sta gq_n
+    lda pg_k
+    cmp #5
+    bcc :+
+    jmp gd_screen
+:   cmp #4
+    bcc :+
+    jmp sd_screen
+:   lda #$FF                    ; (the status line redraws too)
+    sta bd_stat
+    jmp bd_screen
+
+pg_input:
+    lda nm_on
+    beq :+
+    jmp nm_input
+:   lda pad_new
+    and #BTN_START
+    beq :+
+    jmp pg_close
+:   jsr pg_count
+    sta tmp2
+    lda pad_new
+    and #$08                    ; up
+    beq :+
+    dec pg_sel
+    bpl :+
+    ldx tmp2
+    dex
+    stx pg_sel
+:   lda pad_new
+    and #$04                    ; down
+    beq :+
+    inc pg_sel
+    lda pg_sel
+    cmp tmp2
+    bcc :+
+    lda #0
+    sta pg_sel
+:   jsr pg_cursor
+    lda pad_new
+    and #$01
+    beq :+
+    lda #1
+    jmp pg_change
+:   lda pad_new
+    and #$02
+    beq :+
+    lda #$FF
+    jmp pg_change
+:   lda pad_new
+    and #BTN_A
+    beq @r
+    ldx pg_sel
+    jsr pg_id
+    cmp #P_NAME
+    bne :+
+    lda pg_k                    ; A on NAME: the editor
+    asl a
+    asl a
+    asl a
+    asl a
+    ora bd_slot
+    jmp nm_open
+:   cmp #P_EXIT
+    bne :+
+    jmp exit_app
+:   cmp #P_CLEAR
+    bne :+
+    jsr gd_clear_all            ; clear the garden, and back to it
+    jmp pg_close
+:   cmp #P_LEN
+    beq @r
+    lda #1                      ; PLAY, SLOT: like right
+    jmp pg_change
+@r: rts
+
+; A = +1 / -1 on the line the cursor is on
+pg_change:
+    sta tmp4
+    ldx pg_sel
+    jsr pg_id
+    cmp #P_PLAY
+    bne @slot
+    lda pg_k
+    cmp #4
+    bcc :+
+    jsr sd_play_toggle
+    jmp pg_vals
+:   lda bd_play
+    eor #1
+    jsr bd_set_play
+    jmp pg_vals
+@slot:
+    cmp #P_SLOT
+    bne @len
+    lda bd_slot
+    clc
+    adc tmp4
+    and #NUM_SLOTS-1
+    ldx pg_k
+    cpx #4
+    bcc :+
+    sta bd_slot
+    clc
+    adc #NUM_BUILTIN_PATCHES
+    sta patch
+    jmp pg_vals
+:   jsr bd_set_slot
+    jmp pg_vals
+@len:
+    cmp #P_LEN
+    bne @r
+    lda tmp4
+    jsr bd_updown
+    jmp pg_vals
+@r: rts
+
+; the values of every line
+pg_vals:
+    ldx #0
+@v: stx pg_dsel+0               ; (pg_dsel is redrawn below anyway)
+    stx tmp3
+    jsr pg_id
+    sta tmp2
+    ldx tmp3
+    jsr pg_rowx
+    stx tmp3                    ; tmp3 = screen row now
+    lda tmp2
+    cmp #P_PLAY
+    bne :+
+    lda #<s_off3
+    ldx #>s_off3
+    ldy bd_play
+    beq @str
+    lda #<s_on3
+    ldx #>s_on3
+    bne @str
+:   cmp #P_SLOT
+    bne :+
+    ldx bd_slot
+    inx
+    txa
+    jmp @num
+:   cmp #P_LEN
+    bne :+
+    jsr bd_len
+    ldx bd_kind
+    cpx #1
+    beq @tempo
+    cpx #2
+    bne @num
+@tempo:
+    lda tempo
+    jmp @num
+:   cmp #P_NAME
+    bne :+
+    lda pg_k
+    asl a
+    asl a
+    asl a
+    asl a
+    ora bd_slot
+    jsr nm_show
+    jmp @next
+:   cmp #P_CLEAR
+    bne :+
+    lda #<s_a_hint
+    ldx #>s_a_hint
+    bne @str
+:   lda #<s_exit_hint
+    ldx #>s_exit_hint
+@str:
+    sta ptr
+    stx ptr+1
+    ldx tmp3
+    ldy #PG_VAL
+    jsr q_str
+    jmp @next
+@num:
+    jsr q_num3
+    ldx tmp3
+    ldy #PG_VAL
+    jsr q_str
+@next:
+    ldx pg_dsel+0
+    inx
+    jsr pg_count
+    sta tmp2
+    cpx tmp2
+    beq :+
+    jmp @v
+:   lda #$FF
+    sta pg_dsel
+    rts
+
+; ">" beside the line
+pg_cursor:
+    lda pg_sel
+    cmp pg_dsel
+    beq @r
+    ldx pg_dsel
+    bmi :+
+    jsr pg_rowx
+    ldy #2
+    lda #0
+    jsr q_tile
+:   ldx pg_sel
+    stx pg_dsel
+    jsr pg_rowx
+    ldy #2
+    lda #'>' - $20
+    jmp q_tile
 @r: rts
 
 ; ---------------------------------------------------------------- names
@@ -1432,12 +2370,8 @@ nm_draw:
     ldx #>s_nm_clear
 :   sta ptr
     stx ptr+1
-    lda nm_col
-    clc
-    adc #NM_LEN+2
-    tay
-    ldx nm_row
-    inx
+    ldy nm_hcol
+    ldx nm_hrow
     jsr q_str
 @done:
     lda #0
@@ -1451,11 +2385,6 @@ SD_LINES = 11
 SD_ROW   = 6
 
 sound_designer:
-    lda #<sd_text
-    sta ptr
-    lda #>sd_text
-    sta ptr+1
-    jsr draw_records
     lda #0
     sta bd_slot
     sta sd_line
@@ -1463,48 +2392,93 @@ sound_designer:
     sta bd_bheld
     sta nm_on
     sta nm_dirty
+    sta pg_on
     lda #4
-    sta nm_row
-    sta nm_col
-    lda #$FF
-    sta sd_dline
+    sta pg_k
     lda #NUM_BUILTIN_PATCHES
     sta patch
     lda #ST_UP
     sta style
-    jsr sd_draw_all
-@first:
-    jsr q_flush
-    jsr sd_cursor
-    jsr q_flush
-    jsr render_on
+    jsr sd_screen
 @loop:
     jsr wait_nmi
     jsr read_pad
-    lda nm_on
+    lda pg_on
+    beq :+
+    jsr pg_input
+    jmp @eng
+:   lda nm_on
     beq :+
     jsr nm_input
-    jmp :++
+    jmp @eng
 :   jsr sd_input
-:   jsr engine_frame
+@eng:
+    jsr engine_frame
     jsr bd_preview_sd
+    lda pg_on
+    bne :+
     jsr sd_cursor
-    jsr nm_draw
+:   jsr nm_draw
     jmp @loop
+
+; draw the sound designer's screen (rendering is off)
+sd_screen:
+    lda #<sd_text
+    sta ptr
+    lda #>sd_text
+    sta ptr+1
+    jsr draw_records
+    lda #4
+    sta nm_row
+    sta nm_col
+    lda #5
+    sta nm_hrow
+    lda #16
+    sta nm_hcol
+    lda #$FF
+    sta sd_dline
+    jsr sd_draw_all
+    jsr q_flush
+    jsr sd_cursor
+    jsr q_flush
+    jmp render_on
 
 sd_input:
     lda pad
     and #BTN_B
+    bne @bdown
+    lda bd_bheld            ; B let go: a tap plays / stops
+    beq @bnone
+    lda #0
     sta bd_bheld
+    lda bd_bused
+    bne @bnone
+    jsr sd_play_toggle
+    jmp @bnone
+@bdown:
+    lda bd_bheld
+    bne @bnone
+    lda #1
+    sta bd_bheld
+    lda #0
+    sta bd_bused
+@bnone:
     lda pad_new
     and #BTN_START
     beq :+
     lda bd_bheld            ; B + Start: name it
-    beq @play
+    beq @set
+    lda #1
+    sta bd_bused
     lda bd_slot
-    ora #16
+    ora #64
     jmp nm_open
-@play:
+@set:
+    jmp pg_open             ; Start: settings
+:   jmp sd_input_rest
+
+; play / stop the arp with this sound
+sd_play_toggle:
     lda bd_play
     eor #1
     sta bd_play
@@ -1515,11 +2489,12 @@ sd_input:
     lda beat_pos
     sta bd_lastbp
     lda #1
-    jsr apply_dir
-    jmp :+
+    jmp apply_dir
 @stop:
-    jsr chord_off
-:   lda pad_new
+    jmp chord_off
+
+sd_input_rest:
+    lda pad_new
     and #BTN_A                  ; A: play / stop a chord too
     beq :+
     lda gate
@@ -1545,8 +2520,11 @@ sd_input:
     sec
     sbc #1
 @slot:
-    and #3
+    and #NUM_SLOTS-1
     sta bd_slot
+    lda #1
+    sta bd_bused
+    lda bd_slot
     clc
     adc #NUM_BUILTIN_PATCHES
     sta patch
@@ -1658,14 +2636,15 @@ sd_cursor:
 sd_draw_all:
 sd_draw_vals:
     lda bd_slot                 ; its name, and its number
-    ora #16
+    ora #64
     jsr nm_show
-    lda bd_slot
-    clc
-    adc #'1' - $20
+    ldx bd_slot
+    inx
+    txa
+    jsr q_num3
     ldx #4
-    ldy #18
-    jsr q_tile
+    ldy #17
+    jsr q_str
     ldx bd_slot
     lda up_duty,x               ; duty
     rol a
@@ -1756,7 +2735,12 @@ metronome:
     sta mt_t
     lda #$FF
     sta mt_dbeat
+    sta mt_dsel
+    lda #0
+    sta mt_sel
     jsr mt_vals
+    jsr q_flush
+    jsr mt_cursor
     jsr q_flush
     jsr render_on
 @loop:
@@ -1768,70 +2752,122 @@ metronome:
     jmp @loop
 
 mt_input:
-    lda pad
-    and #BTN_B
-    beq @free
-    lda pad_new                 ; B + left/right: the tone
-    and #$01
-    beq :+
-    lda mt_tone
-    cmp #84
-    bcs :+
-    inc mt_tone
-    jmp @tone
-:   lda pad_new
-    and #$02
-    beq @ab
-    lda mt_tone
-    cmp #41
-    bcc @ab
-    dec mt_tone
-@tone:
-    jsr mt_tone_out
-    jmp mt_vals
-@free:
     lda pad_new
-    and #$08
+    and #BTN_START              ; Start: the tone on / off
     beq :+
+    lda #4
+    sta mt_sel
+    jsr mt_cursor
     lda #1
-    jsr mt_tempo
+    jmp mt_change
+:   lda pad_new
+    and #$08                    ; up / down: the line
+    beq :+
+    dec mt_sel
+    bpl :+
+    lda #MT_LINES-1
+    sta mt_sel
 :   lda pad_new
     and #$04
     beq :+
-    lda #$FF
-    jsr mt_tempo
-:   lda pad_new
+    inc mt_sel
+    lda mt_sel
+    cmp #MT_LINES
+    bcc :+
+    lda #0
+    sta mt_sel
+:   jsr mt_cursor
+    lda pad_new
     and #$01
     beq :+
-    lda mt_beats
-    cmp #8
-    bcs :+
-    inc mt_beats
-    jsr mt_vals
+    lda #1
+    jmp mt_change
 :   lda pad_new
     and #$02
-    beq @ab
-    lda mt_beats
-    cmp #2
-    bcc @ab
-    dec mt_beats
-    jsr mt_vals
-@ab:
-    lda pad_new
-    and #BTN_A
     beq :+
+    lda #$FF
+    jmp mt_change
+:   lda pad_new
+    and #BTN_A
+    beq @r
+    lda mt_sel
+    cmp #MT_LINES-1
+    bne :+
+    jmp exit_app                ; A on EXIT
+:   cmp #2
+    beq :+
+    cmp #4
+    bne @r
+:   lda #1
+    jmp mt_change
+@r: rts
+
+; A = +1 / -1 on line mt_sel
+mt_change:
+    sta tmp4
+    ldx mt_sel
+    bne @beats
+    jmp mt_tempo
+@beats:
+    dex
+    bne @click
+    clc
+    adc mt_beats
+    beq @r
+    cmp #9
+    bcs @r
+    sta mt_beats
+    jmp mt_vals
+@click:
+    dex
+    bne @tone
     lda mt_click
     eor #1
     sta mt_click
-    jsr mt_vals
-:   lda pad_new
-    and #BTN_START
-    beq @r
+    jmp mt_vals
+@tone:
+    dex
+    bne @on
+    clc
+    adc mt_tone
+    cmp #41
+    bcc @r
+    cmp #85
+    bcs @r
+    sta mt_tone
+    jsr mt_tone_out
+    jmp mt_vals
+@on:
+    dex
+    bne @r
     lda mt_toneon
     eor #1
     sta mt_toneon
     jsr mt_tone_out
     jmp mt_vals
+@r: rts
+
+; ">" beside the line
+mt_cursor:
+    lda mt_sel
+    cmp mt_dsel
+    beq @r
+    lda mt_dsel
+    bmi :+
+    asl a
+    adc #13
+    tax
+    ldy #2
+    lda #0
+    jsr q_tile
+:   lda mt_sel
+    sta mt_dsel
+    asl a
+    adc #13
+    tax
+    ldy #2
+    lda #'>' - $20
+    jmp q_tile
 @r: rts
 
 ; A = +1 / -1 BPM (saved for every app)
@@ -1986,9 +3022,10 @@ mt_vals:
     jmp q_str
 
 ; ---------------------------------------------------------------- data
-sv_defaults:
-    .byte "CBX3"
-    .byte 8, 8, 16, 16
+sv_tag:     .byte "CBX4"
+; starters for the first four of each (the old save layout, in order)
+def_ua_len: .byte 8, 8, 16, 16
+def_ua:
     ; arp 1: up and back over the octave
     .byte 1,2,3,4,3,2,4,3, 0,0,0,0,0,0,0,0
     ; arp 2: broken chord
@@ -1997,6 +3034,7 @@ sv_defaults:
     .byte 1,0,2,0,3,4,0,3, 2,0,1,0,6,0,5,0
     ; arp 4: two octaves up and down
     .byte 1,2,3,4,5,6,5,4, 3,2,1,2,3,4,5,6
+def_ud:
     ; beat 1: rock
     .byte 1|4,0,4,0, 2|4,0,4,0, 1|4,0,1|4,0, 2|4,0,4,4
     ; beat 2: four on the floor, clap, open hats
@@ -2005,6 +3043,7 @@ sv_defaults:
     .byte 1,0,0,0, 0,0,0,0, 2,0,0,0, 0,0,0,0
     ; beat 4: empty
     .byte 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0
+def_ub:
     ; bass 1: root pulse with the 5th
     .byte 3,0,0,3, 0,0,5,0, 3,0,0,3, 0,0,5,0
     ; bass 2: octaves
@@ -2013,46 +3052,49 @@ sv_defaults:
     .byte 3,0,4,0, 5,0,6,0, 5,0,4,0, 3,0,2,0
     ; bass 4: dembow
     .byte 1,0,0,1, 0,0,3,0, 1,0,0,1, 0,0,2,0
-    ; songs: bars
-    .byte 4, 4, 8, 8
+def_us_len: .byte 4, 4, 8, 8
+def_us:
     .byte 1,5,6,4, 0,0,0,0, 0,0,0,0, 0,0,0,0     ; I V vi IV
     .byte 6,4,1,5, 0,0,0,0, 0,0,0,0, 0,0,0,0     ; vi IV I V
     .byte 1,6,4,5, 1,6,2,5, 0,0,0,0, 0,0,0,0     ; I vi IV V I vi ii V
     .byte 1,3,6,4, 2,5,1,8, 0,0,0,0, 0,0,0,0
     ; my sounds start as soft, pluck, chorus, dream
+def_up:
     .byte $80, $40, $40, $80                    ; duty
     .byte 9, 12, 10, 8                          ; volume
     .byte 7, 0, 7, 6                            ; sustain
     .byte 4, 2, 4, 8                            ; decay
     .byte 0, 0, FX_UNI, FX_PWM|FX_VIB|FX_UNI    ; effects
-    .byte 112                                   ; tempo
-.macro NAME text
-    .byte text
-    .res NM_SIZE - .strlen(text), 0
+def_tempo:  .byte 112
+.macro BLK dst, len, rom, old
+    .addr dst
+    .byte len
+    .addr rom, old
 .endmacro
-    NAME "MY ARP 1"
-    NAME "MY ARP 2"
-    NAME "MY ARP 3"
-    NAME "MY ARP 4"
-    NAME "MY BEAT 1"
-    NAME "MY BEAT 2"
-    NAME "MY BEAT 3"
-    NAME "MY BEAT 4"
-    NAME "MY BASS 1"
-    NAME "MY BASS 2"
-    NAME "MY BASS 3"
-    NAME "MY BASS 4"
-    NAME "MY SONG 1"
-    NAME "MY SONG 2"
-    NAME "MY SONG 3"
-    NAME "MY SONG 4"
-    NAME "MY SOUND 1"
-    NAME "MY SOUND 2"
-    NAME "MY SOUND 3"
-    NAME "MY SOUND 4"
+sv_blocks:
+    BLK ua_len,   4,  def_ua_len, OLD+4
+    BLK ua_steps, 64, def_ua,     OLD+8
+    BLK ud_steps, 64, def_ud,     OLD+72
+    BLK ub_steps, 64, def_ub,     OLD+136
+    BLK us_len,   4,  def_us_len, OLD+200
+    BLK us_steps, 64, def_us,     OLD+204
+    BLK up_duty,  4,  def_up+0,   OLD+268
+    BLK up_peak,  4,  def_up+4,   OLD+272
+    BLK up_sust,  4,  def_up+8,   OLD+276
+    BLK up_rate,  4,  def_up+12,  OLD+280
+    BLK up_fx,    4,  def_up+16,  OLD+284
+    BLK sv_tempo, 1,  def_tempo,  OLD+288
+SV_NBLOCKS = (* - sv_blocks) / 7
+nmp_arp:  .byte "MY ARP ", 0
+nmp_beat: .byte "MY BEAT ", 0
+nmp_bass: .byte "MY BASS ", 0
+nmp_song: .byte "MY SONG ", 0
+nmp_snd:  .byte "MY SND ", 0
+nmp_lo:   .lobytes nmp_arp, nmp_beat, nmp_bass, nmp_song, nmp_snd
+nmp_hi:   .hibytes nmp_arp, nmp_beat, nmp_bass, nmp_song, nmp_snd
 
 app_entry:  .addr cb_start-1, arp_builder-1, drum_builder-1, bass_builder-1
-            .addr song_builder-1, sound_designer-1, metronome-1, garden_app-1
+            .addr song_builder-1, sound_designer-1, metronome-1, garden_toy-1
 k_rows:     .byte 6, 6, 6, 8
 k_mono:     .byte 1, 0, 1, 1
 k_steps_lo: .lobytes ua_steps, ud_steps, ub_steps, us_steps
@@ -2077,19 +3119,23 @@ duty_hi:    .hibytes du_12, du_25, du_50, du_75
 s_on3:      .byte "ON ", 0
 s_off3:     .byte "OFF", 0
 song_n0: .byte "OFF", 0
-song_n1 = sv_names + NM_SIZE*12
-song_n2 = sv_names + NM_SIZE*13
-song_n3 = sv_names + NM_SIZE*14
-song_n4 = sv_names + NM_SIZE*15
-song_lo: .lobytes song_n0, song_n1, song_n2, song_n3, song_n4
-song_hi: .hibytes song_n0, song_n1, song_n2, song_n3, song_n4
+song_lo: .byte <song_n0
+            .repeat NUM_SLOTS, I
+                .lobytes sv_names + NM_SIZE*(3*NUM_SLOTS + I)
+            .endrepeat
+song_hi: .byte >song_n0
+            .repeat NUM_SLOTS, I
+                .hibytes sv_names + NM_SIZE*(3*NUM_SLOTS + I)
+            .endrepeat
 bass_n0: .byte "PLAIN", 0
-bass_n1 = sv_names + NM_SIZE*8
-bass_n2 = sv_names + NM_SIZE*9
-bass_n3 = sv_names + NM_SIZE*10
-bass_n4 = sv_names + NM_SIZE*11
-bass_lo: .lobytes bass_n0, bass_n1, bass_n2, bass_n3, bass_n4
-bass_hi: .hibytes bass_n0, bass_n1, bass_n2, bass_n3, bass_n4
+bass_lo: .byte <bass_n0
+            .repeat NUM_SLOTS, I
+                .lobytes sv_names + NM_SIZE*(2*NUM_SLOTS + I)
+            .endrepeat
+bass_hi: .byte >bass_n0
+            .repeat NUM_SLOTS, I
+                .hibytes sv_names + NM_SIZE*(2*NUM_SLOTS + I)
+            .endrepeat
 prog_dirs:  .byte 1, 6, 4, 5            ; I, vi, IV, V
 drow_bit:   .byte DR_KICK, DR_SNARE, DR_CLAP, DR_HAT, DR_OPEN, DR_GHOST
 bitmask16_lo: .byte 1,2,4,8,16,32,64,128, 0,0,0,0,0,0,0,0
@@ -2098,14 +3144,36 @@ step_col:   .repeat 16, I
                 .byte GRID_COL + I + I / 4
             .endrepeat
 s_playing:  .byte "PLAYING", 0
+pg_ids_bd:  .byte P_PLAY, P_SLOT, P_LEN, P_NAME, P_EXIT
+pg_ids_sd:  .byte P_PLAY, P_SLOT, P_NAME, P_EXIT
+pg_ids_gd:  .byte P_CLEAR, P_EXIT
+pl_clear:   .byte "CLEAR", 0
+s_a_hint:   .byte "(A)", 0
+pl_play:    .byte "PLAY", 0
+pl_name:    .byte "NAME", 0
+pl_exit:    .byte "EXIT", 0
+pg_lab_lo:  .lobytes pl_play, pl_play, pl_play, pl_name, pl_exit, pl_clear
+pg_lab_hi:  .hibytes pl_play, pl_play, pl_play, pl_name, pl_exit, pl_clear
+ps_arp:     .byte "ARP", 0
+ps_beat:    .byte "BEAT", 0
+ps_bass:    .byte "BASS", 0
+ps_song:    .byte "SONG", 0
+ps_sound:   .byte "SOUND", 0
+pg_slot_lo: .lobytes ps_arp, ps_beat, ps_bass, ps_song, ps_sound
+pg_slot_hi: .hibytes ps_arp, ps_beat, ps_bass, ps_song, ps_sound
+pn_steps:   .byte "STEPS", 0
+pn_tempo:   .byte "TEMPO", 0
+pn_bars:    .byte "BARS", 0
+pg_len_lo:  .lobytes pn_steps, pn_tempo, pn_tempo, pn_bars, pn_steps
+pg_len_hi:  .hibytes pn_steps, pn_tempo, pn_tempo, pn_bars, pn_steps
 s_nm_hint:  .byte "START: DONE", 0
 s_nm_clear: .byte "           ", 0
 nm_chars:   .byte " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-!?.&#'"
 NM_NCH = * - nm_chars
-nm_lo:      .repeat 20, I
+nm_lo:      .repeat NUM_SLOTS*5, I
                 .lobytes sv_names + NM_SIZE * I
             .endrepeat
-nm_hi:      .repeat 20, I
+nm_hi:      .repeat NUM_SLOTS*5, I
                 .hibytes sv_names + NM_SIZE * I
             .endrepeat
 s_stopped:  .byte "STOPPED", 0
@@ -2113,6 +3181,21 @@ s_stopped:  .byte "STOPPED", 0
 .macro REC row, col, text
     .byte row, col, text, 0
 .endmacro
+
+pg_text:
+    REC 2, 11, "SETTINGS"
+    REC 26, 2, "UP/DOWN PICK   L/R CHANGE"
+    REC 28, 2, "A: GO   START: BACK"
+    .byte $FF
+
+gd_text:
+    REC 1, 13, "GARDEN"
+    REC 26, 1, "UP TREE   DOWN BUSH   A FLOWER"
+    REC 27, 1, "LEFT GRASS   RIGHT MUSHROOM"
+    REC 28, 1, "B SUNFLOWER   START: SETUP"
+    .byte $FF
+gd_pal:     .byte $0F,$30,$1A,$25, $0F,$17,$1A,$0A, $0F,$17,$1A,$16, $0F,$17,$1A,$28
+gd_btn:     .byte $08, $04, $02, $01, BTN_A, BTN_B
 
 launch_text:
     REC 2, 11, "CHORD BOX"
@@ -2126,7 +3209,7 @@ launch_text:
     REC 19, 9, "METRONOME + TONE"
     REC 21, 9, "GARDEN"
     REC 24, 3, "UP/DOWN PICK   A: START"
-    REC 26, 3, "RESET: BACK TO THIS MENU"
+    REC 26, 3, "SETTINGS > EXIT: BACK HERE"
     .byte $FF
 
 bd_text_arp:
@@ -2138,11 +3221,11 @@ bd_text_arp:
     REC GRID_ROW+3, 2, "5TH"
     REC GRID_ROW+4, 2, "3RD"
     REC GRID_ROW+5, 2, "ROOT"
-    REC 17, 2, "A NOTE   B CLEAR   START PLAY"
-    REC 19, 2, "B+LEFT/RIGHT: ARP 1-4"
+    REC 17, 2, "A NOTE  B PLAY  START SETUP"
+    REC 19, 2, "B+LEFT/RIGHT: ARP 1-16"
     REC 21, 2, "B+UP/DOWN: NUMBER OF STEPS"
     REC 23, 2, "B+START: NAME IT"
-    REC 25, 2, "SAVED AS YOU GO.  RESET: MENU"
+    REC 25, 2, "SAVED AS YOU GO."
     .byte $FF
 
 bd_text_drum:
@@ -2154,11 +3237,11 @@ bd_text_drum:
     REC GRID_ROW+3, 2, "HAT"
     REC GRID_ROW+4, 2, "OPEN"
     REC GRID_ROW+5, 2, "RIM"
-    REC 17, 2, "A HIT   B CLEAR   START PLAY"
-    REC 19, 2, "B+LEFT/RIGHT: BEAT 1-4"
+    REC 17, 2, "A HIT   B PLAY  START SETUP"
+    REC 19, 2, "B+LEFT/RIGHT: BEAT 1-16"
     REC 21, 2, "B+UP/DOWN: TEMPO"
     REC 23, 2, "B+START: NAME IT"
-    REC 25, 2, "SAVED AS YOU GO.  RESET: MENU"
+    REC 25, 2, "SAVED AS YOU GO."
     .byte $FF
 
 bd_text_bass:
@@ -2170,11 +3253,11 @@ bd_text_bass:
     REC GRID_ROW+3, 2, "ROOT"
     REC GRID_ROW+4, 2, "5 LO"
     REC GRID_ROW+5, 2, "R LO"
-    REC 17, 2, "A NOTE   B CLEAR   START PLAY"
-    REC 19, 2, "B+LEFT/RIGHT: BASS 1-4"
+    REC 17, 2, "A NOTE  B PLAY  START SETUP"
+    REC 19, 2, "B+LEFT/RIGHT: BASS 1-16"
     REC 21, 2, "B+UP/DOWN: TEMPO"
     REC 23, 2, "B+START: NAME IT"
-    REC 25, 2, "SAVED AS YOU GO.  RESET: MENU"
+    REC 25, 2, "SAVED AS YOU GO."
     .byte $FF
 
 bd_text_song:
@@ -2188,8 +3271,8 @@ bd_text_song:
     REC GRID_ROW+5, 2, "iii"
     REC GRID_ROW+6, 2, "ii"
     REC GRID_ROW+7, 2, "I"
-    REC 17, 2, "A CHORD  B CLEAR  START PLAY"
-    REC 19, 2, "B+LEFT/RIGHT: SONG 1-4"
+    REC 17, 2, "A CHORD  B PLAY  START SETUP"
+    REC 19, 2, "B+LEFT/RIGHT: SONG 1-16"
     REC 21, 2, "B+UP/DOWN: NUMBER OF BARS"
     REC 23, 2, "B+START: NAME IT"
     REC 25, 2, "ONE COLUMN = ONE BAR"
@@ -2208,24 +3291,22 @@ sd_text:
     REC SD_ROW+16, 4, "LASER"
     REC SD_ROW+18, 4, "TREMOLO"
     REC SD_ROW+20, 4, "SWELL"
-    REC 28, 1, "A PLAY B+L/R PICK B+START NAME"
+    REC 28, 1, "A CHORD  B PLAY  START SETUP"
     .byte $FF
 
 mt_text:
     REC 2, 8, "METRONOME + TONE"
+    REC 4, 3, "TEMPO IS SHARED BY ALL APPS"
     REC 13, 4, "TEMPO"
     REC 13, 18, "BPM"
-    REC 13, 23, "UP/DOWN"
     REC 15, 4, "BEATS"
-    REC 15, 23, "L/R"
     REC 17, 4, "CLICK"
-    REC 17, 23, "A"
     REC 19, 4, "TONE"
-    REC 19, 23, "B+L/R"
     REC 21, 4, "TONE ON"
-    REC 21, 23, "START"
-    REC 24, 3, "TEMPO IS SHARED BY ALL APPS"
-    REC 26, 3, "RESET: MENU"
+    REC 23, 4, "EXIT"
+    REC 23, 14, "(A: APP MENU)"
+    REC 26, 1, "UP/DOWN PICK   L/R CHANGE"
+    REC 28, 2, "START: TONE ON/OFF"
     .byte $FF
 
 .segment "STUB0"

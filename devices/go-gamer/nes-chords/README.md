@@ -9,41 +9,50 @@ The name on screen is set in one place: `.define TITLE` in `src/chords.s`.
 
 ## Apps
 
-The ROM boots into a menu (Reset always comes back to it):
+The ROM boots into a menu. Every app has a settings page (Start) with
+**EXIT** at the bottom, which comes back to the menu; Reset does too.
 
-- **Chord Box**, the instrument below.
+- **Chord Box**, the instrument below. EXIT is the last line of its settings.
 - **Arp builder**: draw your own arpeggios on a 6 x 16 grid (rows are chord
-  tones: root, 3rd, 5th and the same an octave up). Four slots, 1-16 steps.
-  They appear in Chord Box as ARP > MY ARP 1-4 and follow whatever chord you play.
+  tones: root, 3rd, 5th and the same an octave up), 1-16 steps.
+  They appear in Chord Box under ARP and follow whatever chord you play.
 - **Drum builder**: draw beats on a 6 x 16 grid (kick, snare, clap, hat,
-  open hat, rim). Four slots. They appear in Chord Box as DRUM > MY BEAT 1-4.
-
+  open hat, rim). Chord Box: DRUM.
 - **Bass builder**: a 6 x 16 grid of bass notes (root, 3rd, 5th, octave and
-  passing tones) that follow the chord. Four slots; Chord Box BASS > MY BASS 1-4.
+  passing tones) that follow the chord. Chord Box: BASS.
 - **Song builder**: an 8-row chord chart (I..vii and I up), one column per bar,
-  1-16 bars. Chord Box SONG > MY SONG 1-4 plays it on its own; any d-pad chord
-  you press wins over the song while you hold it.
+  1-16 bars. Chord Box SONG plays it on its own; any d-pad chord you press
+  wins over the song while you hold it.
 - **Sound designer**: shape, volume, sustain, decay and effects (vibrato,
-  pulse sweep, chorus, blip, laser, tremolo, swell). Chord Box SOUND > MY SOUND 1-4.
-- **Metronome + tone**: tempo, beats per bar, click, and a held reference tone
-  (A = 440 Hz family) for tuning.
-- **Garden**: a hands-off generative piece that grows the garden on its own.
+  pulse sweep, chorus, blip, laser, tremolo, swell). Chord Box: SOUND.
+- **Metronome + tone**: a list like a settings page: tempo, beats per bar,
+  click, a held reference tone for tuning, and EXIT. Start turns the tone on/off.
+- **Garden**: a silent toy. Each button grows something somewhere along the
+  ground: Up a tree (round, big or pine), Down a bush, Left grass and ferns,
+  Right mushrooms, A flowers, B a sunflower. When the ground is full the
+  oldest plant fades to make room. Settings: CLEAR, EXIT. Its tiles live in
+  the second pattern table (over the big chord letters it never shows).
 
-The tempo is shared: change it in any app and the others use it.
+Each builder and the sound designer keeps **16** of what it makes, and each
+can be **named** (up to 10 letters). The tempo is shared by every app.
 
-**Names.** Every arp, beat, bass, song and sound can be named (up to 10
-letters). Hold B and press Start in a builder or the sound designer: left/right
-moves, up/down picks the letter, A goes to the next letter, B puts a space,
-Start is done. Chord Box's settings and play screen list them by name.
+Builder controls: d-pad moves, A sets a note or hit, **tap B plays / stops**,
+**Start opens the settings page** (play, which slot, steps/bars/tempo, name,
+exit). Shortcuts: B + left/right picks the slot, B + up/down sets the number
+of steps (arps), bars (songs) or the tempo (drums, bass), B + Start names it.
+Sound designer: up/down picks a line, left/right changes it, A plays a chord,
+tap B plays the arp, Start opens its settings page.
 
-Builder controls: d-pad moves, A sets a note or hit, B clears the step,
-Start plays it, B + left/right picks the slot, B + up/down sets the number
-of steps (arps), bars (songs) or the tempo (drums, bass).
+Naming: left/right moves, up/down picks the letter, A goes to the next
+letter, B puts a space, Start is done.
 
 Everything you make is kept in battery save RAM (the ROM is MMC1 with
 8 KB of save RAM at $6000), so it is still there next time, and every app
-reads the same save. The save starts with the tag `CBX3`. A `CBX2` save keeps its patterns and gets
-the default names; anything else is replaced by the starter patterns.
+reads the same save. The save starts with the tag `CBX4`; the 16-slot data
+starts at $6200. An older `CBX3` or `CBX2` save (4 slots, at $6004) is read
+once into slots 1-4, names and all; anything else gets the starter patterns.
+$7000-$71FF of the same chip is scratch memory (screen row buffers), cleared
+at reset.
 
 ## Play it
 
