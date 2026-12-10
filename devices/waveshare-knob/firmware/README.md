@@ -7,7 +7,7 @@ to come back.
 | App | Status | Needs |
 |---|---|---|
 | Sonos | Works: volume, play/pause, next/prev, rooms, album art (see components/app_sonos/README.md, in PR 2) | Wi-Fi |
-| Muninn | Placeholder; being built in its own thread (globe on the knob, phone as the big screen) | Wi-Fi |
+| Muninn | Built, not yet tried on the knob: Muninn's globe drawn on the knob (zoom on the encoder, drag to move, tap a coin), linked live to the phone. See `components/app_muninn/README.md` | Wi-Fi |
 | Mesh (Meshtastic) | Placeholder; [plan](plans/mesh.md): Heltec V4 or RAK over BLE | BLE |
 | Espresso | Placeholder; [plan](plans/espresso.md): screen for a GaggiMate PID mod in the Lelit PL041 | Wi-Fi |
 | Settings | Works: brightness, Wi-Fi (scan, join with a knob keyboard, forget), Bluetooth devices (find, remember, forget), screen timers, haptics, lock on/off and code, about | - |
