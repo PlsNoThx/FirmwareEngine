@@ -48,6 +48,8 @@ function holdShot(deg, mods, name) {
 }
 
 run(30);
+shot("00_menu");
+tap(["A"]); run(10);    // boot menu: Chord Box
 shot("00_boot");
 holdShot("V", [], "01_G");
 holdShot("vii", [], "02_Bdim");

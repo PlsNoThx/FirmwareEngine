@@ -39,7 +39,8 @@ BTN_START  = $10
 SETTLE     = 1          ; d-pad must hold still this many extra frames
 
 NUM_MODES   = 2
-NUM_STYLES  = 7
+NUM_STYLES  = 11
+ST_USER     = 7           ; 7..10: MY ARP 1-4, from the arp builder
 ST_CHORD    = 0
 ST_UP       = 1
 ST_DOWN     = 2
@@ -67,7 +68,9 @@ FX_SWELL    = 64
 TF          = 12          ; clock ticks per 16th note (48 a beat)
 TEMPO_MIN   = 40
 TEMPO_MAX   = 240
-NUM_DRUMS   = 15
+NUM_DRUMS   = 19
+NUM_BUILTIN_DRUMS = 15    ; 15..18: MY BEAT 1-4, from the drum builder
+GQ_SIZE     = 32
 
 ; row ids (each has a 32-byte buffer and is copied to the screen in vblank)
 ROW_KEY   = 0
@@ -112,7 +115,7 @@ KB_COL    = 9
     .byte "NES", $1A
     .byte 2             ; 2 x 16 KB PRG
     .byte 1             ; 1 x 8 KB CHR
-    .byte $00, $00      ; mapper 0
+    .byte $12, $00      ; mapper 1 (MMC1), battery-backed save RAM
     .byte 0,0,0,0,0,0,0,0
 
 .segment "ZEROPAGE"
@@ -151,9 +154,9 @@ g_note:     .res 1
 g_tmp:      .res 1
 g_tile:     .res 1
 gq_n:       .res 1      ; tile writes for the NMI
-gq_hi:      .res 8
-gq_lo:      .res 8
-gq_t:       .res 8
+gq_hi:      .res GQ_SIZE
+gq_lo:      .res GQ_SIZE
+gq_t:       .res GQ_SIZE
 gpal_req:   .res 1      ; NMI: write the garden colours
 gpal_g:     .res 1
 gpal_f:     .res 1
@@ -349,19 +352,6 @@ reset:
     dex
     bne @nt
 
-    jsr draw_static
-    jsr garden_draw_all     ; (the ground line)
-    lda #$23                ; garden rows 8..17: palette 1
-    sta PPUADDR
-    lda #$D0
-    sta PPUADDR
-    ldx #0
-:   lda garden_attr,x
-    sta PPUDATA
-    inx
-    cpx #24
-    bne :-
-
     ; default settings
     lda #4
     sta octave
@@ -417,6 +407,26 @@ reset:
     lda #DMC_CENTER
     sta $4011
 
+    jsr sram_check
+    jmp launcher            ; the boot menu (apps.s)
+
+; Chord Box starts here (from the boot menu, rendering off)
+cb_start:
+    lda #0
+    sta menu_on
+    jsr draw_static
+    jsr garden_draw_all     ; (the ground line)
+    lda #$23                ; garden rows 8..17: palette 1
+    sta PPUADDR
+    lda #$D0
+    sta PPUADDR
+    ldx #0
+:   lda garden_attr,x
+    sta PPUDATA
+    inx
+    cpx #24
+    bne :-
+
     jsr refresh_status
     jsr show_ready
     jsr loop_show
@@ -435,6 +445,11 @@ main:
     jsr wait_nmi
     jsr read_pad
     jsr handle_input
+    jsr engine_frame
+    jmp main
+
+; one frame of music: the clock's ticks, then the per-frame sound
+engine_frame:
     lda tacc                ; the music clock: BPM / 75 ticks a frame,
     clc                     ; 12 ticks a 16th note
     adc tinc
@@ -462,8 +477,7 @@ main:
     jsr garden_tick
     jsr drum_frame
     jsr env
-    jsr audio_out
-    jmp main
+    jmp audio_out
 
 ; tinc = tempo * 256 / 75 = tempo * 3 + tempo * 106 / 256
 set_tinc:
@@ -521,20 +535,7 @@ nmi:
     cpx #NUM_ROWS
     bne @lp
 @done:
-    ldx gq_n                ; garden tiles
-    beq @gq_done
-    lda PPUSTATUS
-:   dex
-    lda gq_hi,x
-    sta PPUADDR
-    lda gq_lo,x
-    sta PPUADDR
-    lda gq_t,x
-    sta PPUDATA
-    cpx #0
-    bne :-
-    stx gq_n
-@gq_done:
+    jsr q_flush             ; queued tiles (garden, builders)
     lda gpal_req            ; garden colours (stems, flowers)
     beq @pal_done
     lda #0
@@ -2549,7 +2550,12 @@ arp_tick:
 :   ; one arp line on the lead pulse, echoed a step late on the other
     jsr arp_k
     sta arpk
-    jsr tone
+    cmp #$FF
+    bne :+
+    ldx lead                ; a rest
+    jsr pulse_release
+    jmp @advance
+:   jsr tone
     pha
     lda axf
     beq @one
@@ -2636,7 +2642,11 @@ arp_tick:
 ; A = steps in one cycle of the current arp (n = notes in the chord)
 arp_period:
     ldx style
-    lda seqlen
+    cpx #ST_USER
+    bcc :+
+    lda ua_len-ST_USER,x    ; my arps: their own length
+    rts
+:   lda seqlen
     cpx #ST_UP
     beq @n1
     cpx #ST_DOWN
@@ -2658,7 +2668,23 @@ arp_period:
 ; A = which chord tone to play this step (0 = root, n = root an octave up)
 arp_k:
     lda style
-    cmp #ST_UP
+    cmp #ST_USER
+    bcc :+
+    sbc #ST_USER            ; my arps: this step from the save RAM
+    asl a
+    asl a
+    asl a
+    asl a
+    sta tmp
+    lda stepi
+    and #15
+    ora tmp
+    tax
+    lda ua_steps,x
+    sec
+    sbc #1                  ; (0, a rest, comes back as $FF)
+    rts
+:   cmp #ST_UP
     beq @up
     cmp #ST_DOWN
     beq @down
@@ -2933,7 +2959,7 @@ audio_out:
     ldy style
     beq @full
     cpy #ST_GATE
-    bcs @full
+    beq @full
     cpx lead                ; the arp itself
     beq @full
     lda axf                 ; mid arp crossfade: both are arps
@@ -3120,6 +3146,18 @@ drum_tick:
     sta drum_cnt
 @nosw:
     lda drum_pat
+    cmp #NUM_BUILTIN_DRUMS
+    bcc @builtin
+    sbc #NUM_BUILTIN_DRUMS  ; my beats: from the save RAM
+    asl a
+    asl a
+    asl a
+    asl a
+    ora drum_step
+    tax
+    lda ud_steps,x
+    jmp @got
+@builtin:
     asl a
     asl a
     asl a
@@ -3127,6 +3165,7 @@ drum_tick:
     ora drum_step
     tax
     lda drum_patterns,x
+@got:
     ldx fill_on             ; B + up: the fill takes over to the end of the bar
     beq :+
     ldx drum_step
@@ -4033,8 +4072,8 @@ g_queue_tile:
     ldx drum_scr
     bne @r
     ldx gq_n
-    cpx #8
-    bcs @r                  ; (full: shows on the next redraw)
+    cpx #8                  ; (a few at a time; full: shows on the next redraw)
+    bcs @r
     sta gq_t,x
     lda #G_GROUND           ; row = G_GROUND - level
     sec
@@ -4273,7 +4312,7 @@ drum_patterns:
 ; B + up: snare fill, building to the next bar (played from wherever it starts)
 fill_pattern:
     .byte K|S, 0,   S,   0,   K|S, 0,   S,   G,   K|S, G,   S,   G,   S,   S,   S|K, S|C
-dr_swing: .byte 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0
+dr_swing: .byte 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0
 
 ; noise instruments, in priority order (one noise voice): bit, start
 ; volume, frames per volume step, noise period (0 = highest), clap re-hits
@@ -4444,8 +4483,12 @@ d_shuf:  .byte "SHUFFLE", 0
 d_regg:  .byte "REGGAETON", 0
 d_plena: .byte "PLENA", 0
 d_bomba: .byte "BOMBA", 0
-drum_lo: .lobytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf, d_regg, d_plena, d_bomba
-drum_hi: .hibytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf, d_regg, d_plena, d_bomba
+d_my1: .byte "MY BEAT 1", 0
+d_my2: .byte "MY BEAT 2", 0
+d_my3: .byte "MY BEAT 3", 0
+d_my4: .byte "MY BEAT 4", 0
+drum_lo: .lobytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf, d_regg, d_plena, d_bomba, d_my1, d_my2, d_my3, d_my4
+drum_hi: .hibytes d_off, d_rock, d_funk, d_boom, d_house, d_disco, d_half, d_brk, d_latin, d_trap, d_ball, d_shuf, d_regg, d_plena, d_bomba, d_my1, d_my2, d_my3, d_my4
 
 
 ; keyboard: white keys C D E F G A B
@@ -4481,8 +4524,12 @@ st_ud:    .byte "UP-DOWN", 0
 st_rnd:   .byte "RANDOM", 0
 st_oct:   .byte "OCTAVES", 0
 st_gate:  .byte "GATE", 0
-style_lo: .lobytes st_chord, st_up, st_down, st_ud, st_rnd, st_oct, st_gate
-style_hi: .hibytes st_chord, st_up, st_down, st_ud, st_rnd, st_oct, st_gate
+st_my1: .byte "MY ARP 1", 0
+st_my2: .byte "MY ARP 2", 0
+st_my3: .byte "MY ARP 3", 0
+st_my4: .byte "MY ARP 4", 0
+style_lo: .lobytes st_chord, st_up, st_down, st_ud, st_rnd, st_oct, st_gate, st_my1, st_my2, st_my3, st_my4
+style_hi: .hibytes st_chord, st_up, st_down, st_ud, st_rnd, st_oct, st_gate, st_my1, st_my2, st_my3, st_my4
 
 bitmask:      .byte $80, $40, $20, $10, $08, $04, $02, $01
 gate_pattern: .byte %10110101, %10110110    ; 16-step trance gate
@@ -4557,6 +4604,8 @@ romu_lo: .lobytes ru1, ru2, ru3, ru4, ru5, ru6, ru7
 romu_hi: .hibytes ru1, ru2, ru3, ru4, ru5, ru6, ru7
 roml_lo: .lobytes rl1, rl2, rl3, rl4, rl5, rl6, rl7
 roml_hi: .hibytes rl1, rl2, rl3, rl4, rl5, rl6, rl7
+
+.include "apps.s"
 
 .segment "DPCM"
     .incbin "dpcm.bin"

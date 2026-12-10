@@ -7,6 +7,25 @@ go onto its flash chip later (see `../README.md`, Path A).
 
 The name on screen is set in one place: `.define TITLE` in `src/chords.s`.
 
+## Apps
+
+The ROM boots into a menu (Reset always comes back to it):
+
+- **Chord Box**, the instrument below.
+- **Arp builder**: draw your own arpeggios on a 6 x 16 grid (rows are chord
+  tones: root, 3rd, 5th and the same an octave up). Four slots, 1-16 steps.
+  They appear in Chord Box as ARP > MY ARP 1-4 and follow whatever chord you play.
+- **Drum builder**: draw beats on a 6 x 16 grid (kick, snare, clap, hat,
+  open hat, rim). Four slots. They appear in Chord Box as DRUM > MY BEAT 1-4.
+
+Builder controls: d-pad moves, A sets a note or hit, B clears the step,
+Start plays it, B + left/right picks the slot, B + up/down sets the number
+of steps (arps) or the tempo (drums).
+
+Everything you make is kept in battery save RAM (the ROM is MMC1 with
+8 KB of save RAM at $6000), so it is still there next time, and every app
+reads the same save.
+
 ## Play it
 
 Open `chord-box.nes` in [Mesen](https://www.mesen.ca/) (or any NES emulator,

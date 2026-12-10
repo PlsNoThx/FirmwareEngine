@@ -173,6 +173,10 @@ GARDEN_ART = {
  "DAISY":  ["...ww...", ".w.ww.w.", "..wffw..", "wwffffww", "..wffw..", ".w.gg.w.", "...gg...", "...gg..."],
  "BLOSSOM":["..ffff..", ".ffffff.", "fffwwfff", "fffwwfff", ".ffffff.", "..ffff..", "...gg...", "...gg..."],
  "BERRY":  ["........", ".ff..ff.", "fwf..fwf", ".ff..ff.", "..g..g..", "...gg...", "...gg...", "...gg..."],
+ "CELL_ON":  ["........", ".gggggg.", ".gggggg.", ".gggggg.", ".gggggg.", ".gggggg.", ".gggggg.", "........"],
+ "CELL_OFF": ["........", "........", "........", "...ww...", "...ww...", "........", "........", "........"],
+ "CUR_ON":   ["wwwwwwww", "wggggggw", "wggggggw", "wggggggw", "wggggggw", "wggggggw", "wggggggw", "wwwwwwww"],
+ "CUR_OFF":  ["wwwwwwww", "w......w", "w......w", "w..ww..w", "w..ww..w", "w......w", "w......w", "wwwwwwww"],
  "GROUND_T": ["gggggggg", "........", "........", "........", "........", "........", "........", "........"],
 }
 for name, art in GARDEN_ART.items():
