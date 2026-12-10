@@ -1,0 +1,51 @@
+menu "Knob OS"
+
+    config KNOB_WIFI_SSID
+        string "Wi-Fi network name"
+        default ""
+        help
+            Used until a network is saved on the device. Put real values in
+            sdkconfig.secrets, not in git.
+
+    config KNOB_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+
+    config KNOB_ENCODER_COUNTS_PER_DETENT
+        int "Encoder counts per click of the knob"
+        default 4
+        range 1 8
+        help
+            Quadrature counts per detent. If one click moves two steps, raise
+            this; if two clicks move one step, lower it.
+
+    config KNOB_ENCODER_REVERSE
+        bool "Reverse knob direction"
+        default n
+
+    config KNOB_HAPTICS
+        bool "Haptic feedback (default; Settings can change it)"
+        default y
+
+    config KNOB_HAPTIC_CLICK_EFFECT
+        int "DRV2605 effect for a click"
+        default 1
+        range 1 123
+
+    config KNOB_DIM_SECONDS
+        int "Dim the screen after this many idle seconds (0 = never)"
+        default 30
+
+    config KNOB_OFF_SECONDS
+        int "Turn the screen off after this many idle seconds (0 = never)"
+        default 120
+
+    config KNOB_LOCK
+        bool "Combination lock at boot (default; Settings can change it)"
+        default y
+
+    config KNOB_LOCK_DEFAULT_COMBO
+        string "Combination until one is set on the device (0-39 each)"
+        default "10-20-30"
+
+endmenu

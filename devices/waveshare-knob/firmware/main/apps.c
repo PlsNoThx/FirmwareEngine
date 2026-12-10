@@ -1,0 +1,23 @@
+/*
+ * apps.c - the apps on the knob, in ring order.
+ *
+ * To add an app: make components/app_<name>/ exporting `const knob_app_t app_<name>`,
+ * add it to REQUIRES in main/CMakeLists.txt, and add one line below.
+ */
+#include "knob_app.h"
+
+extern const knob_app_t app_sonos;
+extern const knob_app_t app_muninn;
+extern const knob_app_t app_meshtastic;
+extern const knob_app_t app_espresso;
+extern const knob_app_t app_settings;
+
+const knob_app_t *const knob_apps[] = {
+    &app_sonos,
+    &app_muninn,
+    &app_meshtastic,
+    &app_espresso,
+    &app_settings,
+};
+
+const size_t knob_app_count = sizeof knob_apps / sizeof knob_apps[0];
