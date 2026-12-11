@@ -158,9 +158,13 @@ board's screen setup and menu code, and nobody has published one.
 
 ## 8. Make the new image (Claude does this from the dump)
 
-Chord Box can't go on exactly as it is. See "Why the ROM needs repacking"
-below. From the dump, Claude builds `go-gamer-chordbox.bin`, a full 16 MB
-image: the original with Chord Box put in place of one game.
+The stock menu and all 300 games get wiped: the new image is **only Chord
+Box**, and the console boots straight into it. Chord Box can't go on exactly
+as it is (see "Why the ROM needs repacking"), and the dump is still needed
+for one thing: the few hundred bytes of start-up code that switch on the
+screen and set up the chip. Claude finds that code in the dump, copies it
+into Chord Box's own start-up, and builds `go-gamer-chordbox.bin`: Chord Box
+where the console looks for its first code, everything else blank (FF).
 
 ## 9. Write and verify
 
@@ -170,9 +174,9 @@ python3 flash.py verify go-gamer-chordbox.bin
 ```
 
 `write` compares the chip with the file in 8 KB pieces and only erases and
-writes the pieces that changed. Anything an erase wipes by accident gets
-written back from the file, so the rest of the chip stays as it was.
-Expect a few seconds to a minute.
+writes the pieces that changed. Since this image wipes the stock menu and
+games, nearly the whole chip changes: expect a few minutes of erasing, then
+a short write (Chord Box itself is only 40 KB).
 
 If anything goes wrong at any point: `python3 flash.py write original-1.bin`
 puts the console back exactly as it came.
@@ -205,10 +209,13 @@ registers: a write to $8000–$FFFF goes to the chip's own bank registers
    2 KB and keeps what you make only until power-off.
 3. **No battery anyway.** Even with RAM at $6000, the Go Gamer has no backup
    battery, so things made in the builders won't survive switching it off.
-4. **The menu has to find it.** The plan is to replace one game in the stock
-   300-game menu with Chord Box (same size slot), so the stock menu sets up the
-   screen and banking and launches it like any game. It shows under that game's
-   name. Changing the menu text comes later, once the dump is understood.
+4. **The console has to start it with no menu.** The stock menu gets
+   wiped, so Chord Box has to sit where the chip looks for its first code
+   after power-on and do the chip's own setup itself: the screen start-up,
+   the bank registers, and any opcode scrambling the stock code uses. Those
+   come from the dump (it's why the dump matters even though nothing else
+   from it is kept). Until that's done the screen may stay dark, and the
+   original backup puts it right.
 
 ## Protocol (for the next session)
 
