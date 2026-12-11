@@ -47,6 +47,11 @@ down that side, 23–44 back up the other side.
 3. **Pins 1 and 33**: do they beep to the rail or ground? Note it. On this
    carrier they are probably extra address lines (A20, A21), not RESET#/BYTE#.
 
+4. **Pin 44 (WE#, the flash's write pin)**: follow its trace on the main
+   board. If it runs to the epoxy chip, Chord Box can save your builds into
+   the flash itself and keep them with the power off. If it only goes to a
+   resistor or the rail, saving needs one bodge wire. Note which.
+
 Send Claude the results before wiring if any of it is a surprise.
 
 ## 3. Lift the carrier
