@@ -154,9 +154,9 @@ That uses 23 of 23, so it's tight but it fits. Every chain shift moves 40 bits (
 | Multimeter, soldering iron, flux, solder wick | if not already owned | — |
 | Hot-air station | optional; flux + wick + iron can lift the carrier's castellated pads | $40 |
 
-### Software (to write once you say go)
-- ESP32 firmware (Arduino or ESP-IDF): `id`, `dump`, `erase <sector>`, `write`, `verify` commands over serial.
-- A Mac Python script: `flash.py dump go-gamer.bin`, `flash.py write menu.bin --at 0x...`, with checksums and two-pass verify.
+### Software
+
+Built (Dec 10): `flash-programmer/` has the ESP32 sketch, the Mac script and the full step-by-step (measure, check pins, lift, wire, ID, dump twice, write, verify).
 
 ## Path B: keep the stock board as a carrier, add an ESP32-S3
 
