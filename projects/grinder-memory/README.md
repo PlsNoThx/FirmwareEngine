@@ -2,7 +2,7 @@
 
 Status: design + first firmware draft (compiles). Not built or bench-tested yet.
 
-Goal: store grind settings (per bean / per drink) and dial them in automatically on Ian's
+Goal: store grind settings and doses (per bean / per drink), dial them in and grind the dose automatically on Ian's
 **Lelit PL53/110 "Fred"** (150 W, 110 V, made 2009-03), while the knob still works by hand. Talks to the
 PL041 espresso controller (`esplelit.local`) over Wi-Fi.
 
@@ -65,6 +65,10 @@ talks UART. Tidier wiring, but no rear shaft and more cost. The firmware's motio
 | Optional: index hall sensor (DRV5032 / A3144) + small magnet on the moving motor carrier, if one is reachable | Lets the firmware re-find its reference without a manual zero. |
 | Optional: "grinder running" input | Clamp-on AC current sensor on the grinder's cord, or a USB/opto signal. **Don't splice mains.** |
 | 2 buttons (or a rotary encoder) | Local preset recall without the phone. |
+| Relay 10–16 A motor-rated (Omron G5LE-1 / G2R-1) or isolated relay module | NO contact parallel to the grind switch. |
+| 74HC123 (or 555) + 2× logic-level N-MOSFET (AO3400) + flyback diode | Keepalive watchdog for the relay coil. |
+| 6.3 mm faston piggyback splitters, X2 0.1 µF + 100 Ω snubber | No-cut mains connection. |
+| Optional: 500 g–1 kg bar load cell + HX711 (80 Hz) | Grind by weight, if Ian's scale isn't Bluetooth. |
 
 Default wiring (`firmware/src/config.h`):
 | ESP32 | To |
@@ -76,7 +80,43 @@ Default wiring (`firmware/src/config.h`):
 | GPIO 21 / 22 | AS5600 SDA / SCL |
 | GPIO 34 | Index hall sensor (optional, active low; needs a 10 kΩ pull-up to 3.3 V) |
 | GPIO 35 | Grinder-running input (optional, active high, 3.3 V max) |
-| GPIO 32 / 33 | Buttons: next preset / go (to GND) |
+| GPIO 32 / 33 | Buttons: recall preset 1 / 2, or stop (to GND) |
+| GPIO 4 | Grind relay enable (instant stop) |
+| GPIO 13 | Grind relay keepalive pulses (20 Hz) to the monostable |
+| GPIO 18 / 19 | HX711 DOUT / SCK (optional scale) |
+
+## Programmable dosing (grind switch relay)
+The PL53's grind button is a mains momentary switch that runs the motor directly (Lelit-type 1NO 250 V 16 A
+pushbuttons, e.g. [GEV 347979](https://www.gev-online.com/en/webshop/product/347979)). Confirm on yours.
+A relay's **normally-open** contact goes **in parallel** with that switch, so:
+- the button works exactly as before, by hand, with or without the ESP;
+- unpowered, crashed or missing ESP = relay open = stock grinder.
+
+**Fail-safe relay drive.** The coil needs two things at once: `GRIND_EN` (GPIO 4) high, for an instant stop,
+and a retriggerable monostable (74HC123 or a 555, ~150 ms) kept alive by software pulses on GPIO 13 at 20 Hz.
+Two low-side MOSFETs in series drive the coil. If the firmware hangs with GPIO 4 stuck high, the pulses stop
+and the relay drops within ~150 ms. This is the same idea as the PL041 controller's keepalive. Firmware also caps
+any ESP-started grind at `max_grind_s` (30 s default).
+
+**Mains side (unplug first).** Piggyback 6.3 mm faston splitters on the switch's two terminals, run to the relay's
+COM and NO. No cutting of stock wires. Use a relay rated for a motor load: 150 W at 110 V is ~1.4 A running with
+a few times that at start, so a 10–16 A relay (Omron G5LE-1 / G2R-1 class) or a ready-made isolated relay module
+with proper creepage. Add a small X2 RC snubber (0.1 µF + 100 Ω) across the contact to save it from the
+motor's arcing. A mechanical relay is preferred over an SSR here, because SSRs tend to fail shorted.
+
+**Dose modes**
+- **Time** (no scale needed): `dose_s` per preset. Weigh one timed dose, adjust seconds.
+- **Weight**: stops at the target minus a learned "still falling" amount (`weight_lead_g`, adapts after each dose).
+  Sources:
+  - **Load cell + HX711** under the cup holder (GPIO 18/19). Use a 500 g–1 kg bar cell and set the HX711 to
+    80 Hz (RATE pin high). Calibrate once with a known weight (`POST /api/scale/calibrate {"grams":100}` after a tare).
+  - **Bluetooth coffee scale** (Acaia, Felicita, Bookoo, Timemore, Decent, etc.): planned, once we know which
+    scale Ian has. It would replace the HX711 as the weight source; nothing else changes.
+- **Recipe flow:** `grind {preset}` moves to the preset's setting, waits for the move, then grinds its dose
+  (grams if a scale is present, otherwise seconds).
+- **Run while adjusting** (optional, `run_while_adjusting`): the ESP runs the grinder during finer moves of more
+  than a turn, as Lelit advises against clogging. Off by default because it dispenses grounds.
+- The local buttons also stop a dose in progress.
 
 ## Firmware (`firmware/`)
 PlatformIO, Arduino framework on ESP32.
@@ -101,21 +141,24 @@ PlatformIO, Arduino framework on ESP32.
 Envelope on the WebSocket `/ws`: `{"v":1,"dev":"grinder","type":"state|cmd|event","data":{...}}`
 | Call | Body / reply |
 |---|---|
-| `GET /api/state` | `{position, target, homed, busy, error, running, presets:[{id,name,position}]}` |
+| `GET /api/state` | `{position, target, homed, busy, error, running, presets:[{id,name,position,dose_s,dose_g}], dose:{grinding,waiting,mode,target,elapsed_s,scale,weight_g}}` |
 | `POST /api/grind/goto` | `{"position": 12.5}` or `{"preset": "house-espresso"}`; 409 if not homed |
 | `POST /api/grind/stop` | stop now |
 | `POST /api/grind/zero` | current position becomes 0 (burrs touching) |
 | `POST /api/grind/jog` | `{"turns": -0.25}` |
 | `GET /api/presets`, `POST /api/presets` | `{id, name, position}` (position omitted = current) |
 | `DELETE /api/presets/{id}` | |
-| `GET/POST /api/config` | `min_turns, max_turns, run_current_ma, speed_tps, finer_requires_running` |
-Events: `arrived`, `stalled`, `limit`, `hand_moved`, `not_running`, `homed`, `stopped`.
+| `POST /api/dose` | `{"preset":id}` or `{"seconds":8.5}` or `{"grams":18}`, optional `"position"` to move first |
+| `POST /api/dose/stop` | stop grinding now |
+| `POST /api/scale/tare`, `POST /api/scale/calibrate` | `{"grams":100}` with a known weight |
+| `GET/POST /api/config` | `min_turns, max_turns, run_current_ma, speed_tps, finer_requires_running, max_grind_s, run_while_adjusting` |
+Events: `arrived`, `stalled`, `limit`, `hand_moved`, `not_running`, `homed`, `stopped`, and for dosing `dose_done`, `dose_stopped`, `dose_aborted` (value = seconds) and `dose_weight` (value = final grams, after settling).
 
 WebSocket commands (same shape as the espresso controller, used by the Waveshare knob remote):
 `{"v":1,"type":"cmd","id":7,"data":{"cmd":"goto","args":{"position":12.5}}}` →
 `{"v":1,"dev":"grinder","type":"ack","data":{"id":7,"ok":true,"err":null}}`.
-Commands: `goto` {position | preset}, `nudge` {delta} (signed turns, coalesced and clamped, for live
-dialing with a knob), `jog` {turns}, `stop`, `zero`, `home`, `save_preset` {id, name, position?},
+Commands: `grind` {preset | seconds | grams, position?}, `grind_stop`, `tare`, `goto` {position | preset}, `nudge` {delta} (signed turns, coalesced and clamped, for live
+dialing with a knob), `jog` {turns}, `stop`, `zero`, `home`, `save_preset` {id, name, position?, dose_s?, dose_g?},
 `delete_preset` {id}, `state`.
 
 ## Calibration and use
@@ -134,3 +177,5 @@ dialing with a knob), `jog` {turns}, `stop`, `zero`, `home`, `save_preset` {id, 
 - [ ] Room beside the knob for a NEMA 17, and clearance to the cabinet above (the grinder sits under one).
 - [ ] Want the optional "grinder running" sensing (protects against clogging when going finer)?
 - [ ] Local buttons on the grinder, or phone / espresso controller / Waveshare knob only?
+- [ ] Confirm the grind button is a 2-terminal mains momentary switch (photo of its back with the grinder unplugged).
+- [ ] Which scale do you have (brand/model)? Decides Bluetooth scale vs load cell.

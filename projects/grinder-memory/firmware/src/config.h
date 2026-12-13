@@ -20,6 +20,17 @@
 #define PIN_BTN_A 32         // recall preset 1 (to GND)
 #define PIN_BTN_B 33         // recall preset 2 (to GND)
 
+// Grind switch relay (NO contact in parallel with the stock momentary switch).
+// The coil needs BOTH: GRIND_EN high (instant stop) AND the watchdog monostable kept
+// retriggered by GRIND_KEEPALIVE pulses. If the ESP hangs or dies, the relay drops.
+#define PIN_GRIND_EN 4
+#define PIN_GRIND_KEEPALIVE 13
+#define KEEPALIVE_HZ 20
+
+// Optional scale under the cup/portafilter (HX711, set to -1 if not fitted)
+#define PIN_HX711_DOUT 18
+#define PIN_HX711_SCK 19
+
 // Mechanics
 #define MOTOR_FULL_STEPS 200
 #define MICROSTEPS 16

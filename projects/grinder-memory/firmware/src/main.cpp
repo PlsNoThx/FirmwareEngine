@@ -2,6 +2,7 @@
 // See ../README.md for the hardware and calibration.
 #include <Arduino.h>
 #include "config.h"
+#include "dose.h"
 #include "grinder.h"
 #include "net.h"
 #include "settings.h"
@@ -23,7 +24,9 @@ void pollButtons() {
       b.changed = millis();
       b.last = v;
       if (!v) {  // pressed
-        if (grinder::state().busy) {
+        if (dose::state().grinding || dose::state().waiting) {
+          dose::stop();
+        } else if (grinder::state().busy) {
           grinder::stop();
         } else if (b.presetIndex < settings::presetCount()) {
           grinder::Result r = grinder::gotoPosition(settings::presets()[b.presetIndex].position);
@@ -34,6 +37,16 @@ void pollButtons() {
     }
   }
 }
+// Lelit: when changing by more than a turn, especially finer, run the grinder while adjusting.
+void runWhileAdjusting() {
+  static bool running = false;
+  grinder::State g = grinder::state();
+  bool want = settings::config().run_while_adjusting && g.busy && g.target < g.position - 1.0f;
+  if (want != running) {
+    running = want;
+    dose::runMotor(want);
+  }
+}
 }  // namespace
 
 void setup() {
@@ -42,11 +55,14 @@ void setup() {
     if (b.pin >= 0) pinMode(b.pin, INPUT_PULLUP);
   settings::begin();
   grinder::begin();
+  dose::begin();
   net::begin();
 }
 
 void loop() {
   pollButtons();
+  dose::loop();
+  runWhileAdjusting();
   net::loop();
-  delay(5);
+  delay(2);
 }

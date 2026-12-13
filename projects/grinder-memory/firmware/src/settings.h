@@ -10,12 +10,19 @@ struct Config {
   bool finer_requires_running = false;
   bool index_learned = false;
   float index_turns = 0.0f;      // position where the index hall sensor triggers
+  // Dosing
+  float max_grind_s = 30.0f;     // hard cap on any ESP-started grind
+  float weight_lead_g = 0.3f;    // learned: grams still falling after the motor stops
+  float scale_factor = 1000.0f;  // HX711 counts per gram (calibrate with a known weight)
+  bool run_while_adjusting = false;  // ESP runs the grinder during long finer moves (Lelit's advice)
 };
 
 struct Preset {
   char id[24];
   char name[32];
   float position;
+  float dose_s;   // timed dose, 0 = none
+  float dose_g;   // dose by weight (needs the scale), 0 = none
 };
 
 struct SavedPosition {
@@ -33,7 +40,7 @@ void saveConfig();
 int presetCount();
 const Preset *presets();
 const Preset *findPreset(const char *id);
-bool upsertPreset(const char *id, const char *name, float position);
+bool upsertPreset(const char *id, const char *name, float position, float dose_s = -1, float dose_g = -1);  // -1 = keep
 bool deletePreset(const char *id);
 
 SavedPosition loadPosition();

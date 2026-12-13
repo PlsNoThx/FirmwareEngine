@@ -373,7 +373,8 @@ Result gotoPosition(float turns) {
   if (!homed) return Result::NotHomed;
   const Config &c = settings::config();
   if (turns < c.min_turns || turns > c.max_turns) return Result::OutOfRange;
-  if (c.finer_requires_running && turns < positionNow() - ARRIVE_TOLERANCE_TURNS && !runningInput()) {
+  if (c.finer_requires_running && !c.run_while_adjusting && turns < positionNow() - ARRIVE_TOLERANCE_TURNS &&
+      !runningInput()) {
     emit("not_running");
     return Result::NotRunning;
   }

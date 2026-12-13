@@ -17,7 +17,8 @@ namespace settings {
 
 void begin() {
   prefs.begin("grinder", false);
-  if (prefs.getBytesLength("cfg") == sizeof(Config)) prefs.getBytes("cfg", &cfg, sizeof(Config));
+  size_t n = prefs.getBytesLength("cfg");
+  if (n > 0 && n <= sizeof(Config)) prefs.getBytes("cfg", &cfg, n);  // new fields keep defaults
   nPresets = prefs.getInt("np", 0);
   if (nPresets < 0 || nPresets > MAX_PRESETS ||
       prefs.getBytesLength("presets") != sizeof(Preset) * nPresets) {
@@ -39,7 +40,7 @@ const Preset *findPreset(const char *id) {
   return nullptr;
 }
 
-bool upsertPreset(const char *id, const char *name, float position) {
+bool upsertPreset(const char *id, const char *name, float position, float dose_s, float dose_g) {
   if (!id || !*id) return false;
   Preset *p = const_cast<Preset *>(findPreset(id));
   if (!p) {
@@ -50,6 +51,8 @@ bool upsertPreset(const char *id, const char *name, float position) {
   }
   strlcpy(p->name, (name && *name) ? name : id, sizeof(p->name));
   p->position = position;
+  if (dose_s >= 0) p->dose_s = dose_s;
+  if (dose_g >= 0) p->dose_g = dose_g;
   savePresets();
   return true;
 }

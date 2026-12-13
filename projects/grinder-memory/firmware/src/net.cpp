@@ -5,6 +5,7 @@
 #include <ESPmDNS.h>
 #include <WiFi.h>
 #include "config.h"
+#include "dose.h"
 #include "grinder.h"
 #include "settings.h"
 #include "webui.h"
@@ -30,7 +31,18 @@ void stateJson(JsonObject o) {
     j["id"] = p.id;
     j["name"] = p.name;
     j["position"] = p.position;
+    j["dose_s"] = p.dose_s;
+    j["dose_g"] = p.dose_g;
   }
+  dose::State d = dose::state();
+  JsonObject g = o["dose"].to<JsonObject>();
+  g["grinding"] = d.grinding;
+  g["waiting"] = d.waiting;
+  g["mode"] = d.mode;
+  g["target"] = d.target;
+  g["elapsed_s"] = roundf(d.elapsed_s * 10) / 10;
+  g["scale"] = d.scale;
+  if (d.scale) g["weight_g"] = roundf(d.weight_g * 10) / 10;
 }
 
 void configJson(JsonObject o) {
@@ -42,6 +54,9 @@ void configJson(JsonObject o) {
   o["finer_requires_running"] = c.finer_requires_running;
   o["index_learned"] = c.index_learned;
   o["index_turns"] = c.index_turns;
+  o["max_grind_s"] = c.max_grind_s;
+  o["weight_lead_g"] = c.weight_lead_g;
+  o["run_while_adjusting"] = c.run_while_adjusting;
 }
 
 String envelope(const char *type, std::function<void(JsonObject)> fill) {
@@ -86,7 +101,40 @@ bool doSavePreset(JsonVariantConst body) {
   const char *id = body["id"] | "";
   const char *name = body["name"] | id;
   float pos = body["position"].is<float>() ? body["position"].as<float>() : grinder::state().position;
-  return settings::upsertPreset(id, name, pos);
+  float ds = body["dose_s"].is<float>() ? body["dose_s"].as<float>() : -1;
+  float dg = body["dose_g"].is<float>() ? body["dose_g"].as<float>() : -1;
+  return settings::upsertPreset(id, name, pos, ds, dg);
+}
+
+// {"preset":id} | {"seconds":s} | {"grams":g}, optional "position" to move there first.
+// A preset uses its own position and its dose (grams if a scale is fitted, else seconds).
+const char *doDose(JsonVariantConst a) {
+  float pos = a["position"].is<float>() ? a["position"].as<float>() : -1;
+  dose::Result r;
+  if (a["preset"].is<const char *>()) {
+    const Preset *p = settings::findPreset(a["preset"]);
+    if (!p) return "no_preset";
+    pos = p->position;
+    if (p->dose_g > 0 && dose::state().scale) r = dose::grindGrams(p->dose_g, pos);
+    else if (p->dose_s > 0) r = dose::grindSeconds(p->dose_s, pos);
+    else return "no_dose";
+  } else if (a["grams"].is<float>()) {
+    r = dose::grindGrams(a["grams"].as<float>(), pos);
+  } else if (a["seconds"].is<float>()) {
+    r = dose::grindSeconds(a["seconds"].as<float>(), pos);
+  } else {
+    return "out_of_range";
+  }
+  return r == dose::Result::Ok ? nullptr : dose::resultText(r);
+}
+
+void sendErr(AsyncWebServerRequest *req, const char *err) {
+  JsonDocument doc;
+  doc["ok"] = err == nullptr;
+  doc["result"] = err ? err : "ok";
+  String out;
+  serializeJson(doc, out);
+  req->send(err ? 409 : 200, "application/json", out);
 }
 
 // {"v":1,"type":"cmd","id":N,"data":{"cmd":"goto","args":{...}}}
@@ -108,6 +156,9 @@ void handleWsMessage(AsyncWebSocketClient *client, const char *data, size_t len)
   else if (!strcmp(cmd, "home")) r = grinder::home();
   else if (!strcmp(cmd, "save_preset")) { if (!doSavePreset(a)) err = "bad_preset"; }
   else if (!strcmp(cmd, "delete_preset")) { if (!settings::deletePreset(a["id"] | "")) err = "no_preset"; }
+  else if (!strcmp(cmd, "grind")) err = doDose(a);
+  else if (!strcmp(cmd, "grind_stop")) dose::stop();
+  else if (!strcmp(cmd, "tare")) { if (dose::tare() != dose::Result::Ok) err = "no_scale"; }
   else if (!strcmp(cmd, "state")) {}
   else err = "unknown_cmd";
   if (!err && r != grinder::Result::Ok) err = grinder::resultText(r);
@@ -160,6 +211,20 @@ void routes() {
   server.on("/api/grind/home", HTTP_POST, [](AsyncWebServerRequest *r) {
     sendResult(r, grinder::home());
   });
+  server.on("/api/dose/stop", HTTP_POST, [](AsyncWebServerRequest *r) {
+    dose::stop();
+    sendErr(r, nullptr);
+  });
+  server.on("/api/scale/tare", HTTP_POST, [](AsyncWebServerRequest *r) {
+    sendErr(r, dose::tare() == dose::Result::Ok ? nullptr : "no_scale");
+  });
+  server.addHandler(new AsyncCallbackJsonWebHandler(
+      "/api/dose", [](AsyncWebServerRequest *r, JsonVariant &body) { sendErr(r, doDose(body)); }));
+  server.addHandler(new AsyncCallbackJsonWebHandler(
+      "/api/scale/calibrate", [](AsyncWebServerRequest *r, JsonVariant &body) {
+        dose::Result res = dose::calibrateScale(body["grams"] | 0.0f);
+        sendErr(r, res == dose::Result::Ok ? nullptr : dose::resultText(res));
+      }));
   server.on("/api/config", HTTP_GET, [](AsyncWebServerRequest *r) {
     JsonDocument doc;
     configJson(doc.to<JsonObject>());
@@ -196,6 +261,8 @@ void routes() {
         if (body["speed_tps"].is<float>()) c.speed_tps = constrain(body["speed_tps"].as<float>(), 0.1f, 4.0f);
         if (body["finer_requires_running"].is<bool>()) c.finer_requires_running = body["finer_requires_running"];
         if (body["forget_index"] | false) c.index_learned = false;
+        if (body["max_grind_s"].is<float>()) c.max_grind_s = constrain(body["max_grind_s"].as<float>(), 1.0f, 60.0f);
+        if (body["run_while_adjusting"].is<bool>()) c.run_while_adjusting = body["run_while_adjusting"];
         settings::saveConfig();
         sendResult(r, grinder::Result::Ok);
       }));
@@ -245,12 +312,26 @@ void begin() {
     String msg = envelope("event", [&](JsonObject o) { o["event"] = ev; });
     ws.textAll(msg);
   });
+  dose::onEvent([](const char *ev, float v) {
+    String msg = envelope("event", [&](JsonObject o) {
+      o["event"] = ev;
+      o["value"] = roundf(v * 10) / 10;
+    });
+    ws.textAll(msg);
+    stateDirty = true;
+  });
   routes();
   server.begin();
 }
 
 void loop() {
   static uint32_t lastPush = 0;
+  static uint32_t lastDosePush = 0;
+  dose::State d = dose::state();
+  if ((d.grinding || d.waiting) && millis() - lastDosePush > 250) {
+    lastDosePush = millis();
+    stateDirty = true;
+  }
   if (stateDirty && millis() - lastPush > 150) {
     stateDirty = false;
     lastPush = millis();
