@@ -23,6 +23,7 @@ State state();
 
 Result gotoPosition(float turns);
 Result jog(float turns);      // relative move; allowed when not homed (small, at your own risk)
+Result nudge(float turns);    // live dialing from a remote knob; coalesced, clamped to limits
 Result setZero();             // current position becomes 0
 Result home();                // find the index hall sensor (if learned)
 void stop();

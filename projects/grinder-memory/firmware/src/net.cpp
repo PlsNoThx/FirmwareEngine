@@ -89,25 +89,34 @@ bool doSavePreset(JsonVariantConst body) {
   return settings::upsertPreset(id, name, pos);
 }
 
+// {"v":1,"type":"cmd","id":N,"data":{"cmd":"goto","args":{...}}}
+// -> {"v":1,"dev":"grinder","type":"ack","data":{"id":N,"ok":bool,"err":"..."}}
+// For convenience args may also sit directly in data.
 void handleWsMessage(AsyncWebSocketClient *client, const char *data, size_t len) {
   JsonDocument doc;
   if (deserializeJson(doc, data, len)) return;
   JsonVariantConst d = doc["data"];
+  JsonVariantConst a = d["args"].is<JsonObjectConst>() ? d["args"] : d;
   const char *cmd = d["cmd"] | "";
   grinder::Result r = grinder::Result::Ok;
-  if (!strcmp(cmd, "goto")) r = doGoto(d);
-  else if (!strcmp(cmd, "jog")) r = grinder::jog(d["turns"] | 0.0f);
+  const char *err = nullptr;
+  if (!strcmp(cmd, "goto")) r = doGoto(a);
+  else if (!strcmp(cmd, "jog")) r = grinder::jog(a["turns"] | 0.0f);
+  else if (!strcmp(cmd, "nudge")) r = grinder::nudge(a["delta"] | 0.0f);
   else if (!strcmp(cmd, "stop")) grinder::stop();
   else if (!strcmp(cmd, "zero")) r = grinder::setZero();
   else if (!strcmp(cmd, "home")) r = grinder::home();
-  else if (!strcmp(cmd, "save_preset")) r = doSavePreset(d) ? r : grinder::Result::OutOfRange;
-  else if (!strcmp(cmd, "delete_preset")) settings::deletePreset(d["id"] | "");
+  else if (!strcmp(cmd, "save_preset")) { if (!doSavePreset(a)) err = "bad_preset"; }
+  else if (!strcmp(cmd, "delete_preset")) { if (!settings::deletePreset(a["id"] | "")) err = "no_preset"; }
   else if (!strcmp(cmd, "state")) {}
-  else r = grinder::Result::OutOfRange;
-  client->text(envelope("event", [&](JsonObject o) {
-    o["event"] = "result";
-    o["cmd"] = cmd;
-    o["result"] = grinder::resultText(r);
+  else err = "unknown_cmd";
+  if (!err && r != grinder::Result::Ok) err = grinder::resultText(r);
+  JsonVariantConst id = doc["id"];
+  client->text(envelope("ack", [&](JsonObject o) {
+    o["id"] = id;
+    o["ok"] = err == nullptr;
+    if (err) o["err"] = err;
+    else o["err"] = nullptr;
   }));
   stateDirty = true;
 }

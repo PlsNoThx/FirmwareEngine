@@ -109,8 +109,14 @@ Envelope on the WebSocket `/ws`: `{"v":1,"dev":"grinder","type":"state|cmd|event
 | `GET /api/presets`, `POST /api/presets` | `{id, name, position}` (position omitted = current) |
 | `DELETE /api/presets/{id}` | |
 | `GET/POST /api/config` | `min_turns, max_turns, run_current_ma, speed_tps, finer_requires_running` |
-Events: `arrived`, `stalled`, `limit`, `hand_moved`, `not_running`.
-WebSocket commands mirror REST: `{"type":"cmd","data":{"cmd":"goto","position":12.5}}`.
+Events: `arrived`, `stalled`, `limit`, `hand_moved`, `not_running`, `homed`, `stopped`.
+
+WebSocket commands (same shape as the espresso controller, used by the Waveshare knob remote):
+`{"v":1,"type":"cmd","id":7,"data":{"cmd":"goto","args":{"position":12.5}}}` →
+`{"v":1,"dev":"grinder","type":"ack","data":{"id":7,"ok":true,"err":null}}`.
+Commands: `goto` {position | preset}, `nudge` {delta} (signed turns, coalesced and clamped, for live
+dialing with a knob), `jog` {turns}, `stop`, `zero`, `home`, `save_preset` {id, name, position?},
+`delete_preset` {id}, `state`.
 
 ## Calibration and use
 1. Grinder **off and empty** (no beans). Turn the knob by hand toward fine until the burrs just touch

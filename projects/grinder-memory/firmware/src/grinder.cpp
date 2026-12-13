@@ -16,7 +16,7 @@ std::function<void(const char *)> eventCb;
 std::function<void()> stateCb;
 
 enum class Phase { Idle, Overshoot, Final, HomeClear, HomeSearch };
-enum class CmdType { None, Goto, Jog, Stop, Home };
+enum class CmdType { None, Goto, Jog, Nudge, Stop, Home };
 
 struct Pending {
   CmdType type = CmdType::None;
@@ -88,7 +88,8 @@ void startLeg(float legTarget, uint32_t speedDivisor = 1) {
     stepper->setSpeedInHz(sps);
   }
   stepper->enableOutputs();
-  stepper->move(steps);
+  // Absolute target from where the motor is now, so retargeting mid-move (nudges) doesn't double count.
+  stepper->moveTo(stepper->getCurrentPosition() + steps);
 }
 
 void finish(const char *event, const char *error = "") {
@@ -142,6 +143,21 @@ void handleCommand(const Pending &cmd) {
       startLeg(targetTurns);
       notifyState(true);
       break;
+    case CmdType::Nudge: {
+      float base = phase == Phase::Idle ? positionNow() : targetTurns;
+      float t = base + cmd.value;
+      if (homed) {
+        const Config &c = settings::config();
+        t = constrain(t, c.min_turns, c.max_turns);
+      }
+      targetTurns = t;
+      phase = Phase::Final;
+      corrections = 2;  // live dialing: no backlash pass, just follow the knob
+      errorText = "";
+      startLeg(t);
+      notifyState(true);
+      break;
+    }
     case CmdType::Home:
       errorText = "";
       if (indexActive()) {
@@ -272,8 +288,12 @@ void motionTask(void *) {
 
 grinder::Result queue(CmdType t, float v) {
   xSemaphoreTake(lock, portMAX_DELAY);
-  pending.type = t;
-  pending.value = v;
+  if (t == CmdType::Nudge && pending.type == CmdType::Nudge) {
+    pending.value += v;  // coalesce fast knob turns
+  } else {
+    pending.type = t;
+    pending.value = v;
+  }
   xSemaphoreGive(lock);
   return grinder::Result::Ok;
 }
@@ -373,6 +393,13 @@ Result jog(float turns) {
     return Result::NotRunning;
   }
   return queue(CmdType::Jog, turns);
+}
+
+Result nudge(float turns) {
+  if (!encoderOk) return Result::Fault;
+  if (!homed) return Result::NotHomed;
+  if (fabsf(turns) > 1.0f) return Result::OutOfRange;
+  return queue(CmdType::Nudge, turns);
 }
 
 Result setZero() {
