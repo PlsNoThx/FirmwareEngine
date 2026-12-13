@@ -4,7 +4,7 @@
 Usage: gen.py <font8x8_basic.h> <out_dir>
 
 Writes:
-  chr.bin  - 8 KB pattern data (background table 0 used, table 1 blank)
+  chr.bin  - 8 KB pattern data (both tables the same: font, big letters, keys, garden)
   gen.inc  - ca65 include: tile constants, big-font map, period tables
 """
 import re
@@ -69,16 +69,20 @@ tiles = []
 for c in range(0x20, 0x80):
     tiles.append(tile(bitmap(chr(c))))
 
-# big font: 2x scaled, colour 2, 4 tiles each (TL, TR, BL, BR)
+# big font: 2x scaled, colour 2, 4 tiles each (TL, TR, BL, BR). Repeated
+# quarters share one tile (that frees room for the garden's plants), so each
+# quarter has its own map.
 BIG_CHARS = " ABCDEFG#bmajdisu4+M7569"
 BIG_BASE = len(tiles)
-bigmap = [BIG_BASE] * 96  # default: big space
-for i, ch in enumerate(BIG_CHARS):
+big_maps = [[0] * 96 for _ in range(4)]   # TL, TR, BL, BR (default: blank)
+for ch in BIG_CHARS:
     bm = bitmap(ch)
     big = [[bm[y // 2][x // 2] * 2 for x in range(16)] for y in range(16)]
-    for ty, tx in ((0, 0), (0, 1), (1, 0), (1, 1)):
-        tiles.append(tile([row[tx * 8:tx * 8 + 8] for row in big[ty * 8:ty * 8 + 8]]))
-    bigmap[ord(ch) - 0x20] = BIG_BASE + i * 4
+    for q, (ty, tx) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
+        t = tile([row[tx * 8:tx * 8 + 8] for row in big[ty * 8:ty * 8 + 8]])
+        if t not in tiles[BIG_BASE:] and t != tiles[0]:
+            tiles.append(t)
+        big_maps[q][ord(ch) - 0x20] = 0 if t == tiles[0] else tiles.index(t, BIG_BASE)
 
 # keyboard tiles. colours: 0 gap, 1 white key, 2 lit, 3 black key
 
@@ -212,19 +216,15 @@ for n, m in (("TRUNK_L", "TRUNK_R"), ("CAN_L", "CAN_R"), ("CAN_TL", "CAN_TR"), (
              ("CAN_BL", "CAN_BR"), ("PINE_T", "PINE_TR"), ("PINE_L", "PINE_R"), ("PINE_W", "PINE_WR"),
              ("BUSH_L", "BUSH_R"), ("MCAP_L", "MCAP_R"), ("MSTEM_L", "MSTEM_R")):
     TOY_ART[m] = mirror(TOY_ART[n])
-# They live in the second pattern table (the garden switches to it) over
-# the big chord letters, which the garden never shows; the rest is a copy.
-TOY = BIG_BASE
-toy_tiles = []
+# They go after everything else, in both pattern tables.
+TOY = len(tiles)
 for name, art in TOY_ART.items():
     assert len(art) == 8 and all(len(r) == 8 for r in art), name
-    toy_tiles.append(tile([[".bgd".index(c) for c in r] for r in art]))
-assert TOY + len(toy_tiles) <= KB_TA, "toy tiles must fit over the big letters"
+    tiles.append(tile([[".bgd".index(c) for c in r] for r in art]))
 
 assert len(tiles) <= 256, len(tiles)
 table0 = list(tiles) + [bytes(16)] * (256 - len(tiles))
 table1 = list(table0)
-table1[TOY:TOY + len(toy_tiles)] = toy_tiles
 chr_data = b"".join(table0 + table1)
 assert len(chr_data) == 0x2000
 (out_dir / "chr.bin").write_bytes(chr_data)
@@ -267,8 +267,14 @@ BOX_BL   = ${BOX+4:02X}
 BOX_BR   = ${BOX+5:02X}
 
 .segment "RODATA"
-bigmap:
-{byterows(bigmap)}
+big_tl:
+{byterows(big_maps[0])}
+big_tr:
+{byterows(big_maps[1])}
+big_bl:
+{byterows(big_maps[2])}
+big_br:
+{byterows(big_maps[3])}
 ; pulse timer periods for MIDI 24..127 (index = note - 24)
 per_lo:
 {byterows(lo)}
@@ -333,9 +339,10 @@ inc += "shp_y_hi: .hibytes " + ",".join(f"shp_{i}_y" for i in range(n)) + "\n"
 inc += "shp_t_lo: .lobytes " + ",".join(f"shp_{i}_t" for i in range(n)) + "\n"
 inc += "shp_t_hi: .hibytes " + ",".join(f"shp_{i}_t" for i in range(n)) + "\n"
 inc += "shp_len:  .byte " + ",".join(str(len(c)) for k, w, c in SHAPES) + "\n"
+inc += "shp_h:    .byte " + ",".join(str(max(dy for c, dy, t in cl)) for k, w, cl in SHAPES) + "\n"
 inc += "shp_w:    .byte " + ",".join(str(w) for k, w, c in SHAPES) + "\n"
 inc += "toy_first: .byte " + ",".join(map(str, first)) + "\n"
 inc += "toy_nvar:  .byte " + ",".join(map(str, nvar)) + "\n"
 inc += "toy_pal:   .byte " + ",".join(f"{a},{b}" for a, b in TOY_PALS) + "\n"
 (out_dir / "gen.inc").write_text(inc)
-print(f"tiles used: {len(tiles)}  big@{BIG_BASE:#x} kb@{KB_TA:#x}")
+print(f"tiles used: {len(tiles)}  big@{BIG_BASE:#x} kb@{KB_TA:#x} toy@{TOY:#x}")

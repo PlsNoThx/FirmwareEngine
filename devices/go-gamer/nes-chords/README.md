@@ -30,8 +30,8 @@ The ROM boots into a menu. Every app has a settings page (Start) with
 - **Garden**: a silent toy. Each button grows something somewhere along the
   ground: Up a tree (round, big or pine), Down a bush, Left grass and ferns,
   Right mushrooms, A flowers, B a sunflower. When the ground is full the
-  oldest plant fades to make room. Settings: CLEAR, EXIT. Its tiles live in
-  the second pattern table (over the big chord letters it never shows).
+  oldest plant fades to make room. Settings: CLEAR, EXIT. The same plants
+  grow in Chord Box as you play (see "The garden").
 
 Each builder and the sound designer keeps **16** of what it makes, and each
 can be **named** (up to 10 letters). The tempo is shared by every app.
@@ -219,18 +219,24 @@ WAV:
 
 ## The garden
 
-Little plants grow out of the keyboard as you play. Every note adds growth
-above its key (give or take a column), so the garden follows what you play:
-higher notes grow taller plants, each plant gets its own random leaves and
-twigs, and it opens one of four flowers (tulip, daisy, blossom, berries)
-picked from the note. When a spot is full grown the next notes spread to
-an empty spot nearby, or give it a new flower. On every beat the flowers
-brighten. Flower colours follow the key, and stems are lighter in major and
-deeper in minor. Stop playing for a few seconds and the garden slowly dies
-back, ready to regrow. GARDEN in the settings turns it off (and clears it).
+The Garden app's plants grow along the ground above the keys as you play.
+Each new chord plants one, and the d-pad picks what, the same way as in the
+Garden app: Up a tree (round or pine), Down a bush, Left grass and ferns,
+Right a mushroom, Up-Right and Down-Left flowers, Down-Right and Up-Left a
+sunflower. Loops and songs plant too, as their chords change. When the
+ground is full the oldest plant fades to make room. Flowers and mushroom
+caps take the key's colour and brighten on every beat; stems are lighter in
+major and deeper in minor. Stop playing for 4 seconds and the garden fades
+away a plant at a time, ready to regrow. GARDEN in the settings turns it off
+(and clears it).
 
-It is all background tiles (13 plant tiles) and two palette colours, drawn a
-couple of tiles a frame, so it costs the music nothing.
+The garden is 7 rows high, so the Garden app's big tree is swapped for the
+round one. It uses the Garden app's own code (`gd_plant`, `gd_tick` in
+`apps.s`) on a lower ground line, with Chord Box's colours: palette 1 (white,
+stem green, key colour) for flowers and mushrooms, palettes 2 and 3 (bark,
+green, dark green or yellow) for trees, bushes, grass and sunflowers. The
+plant tiles are in both pattern tables now, in the room freed by sharing
+repeated quarters of the big chord letters.
 
 ## Credits and licence
 
