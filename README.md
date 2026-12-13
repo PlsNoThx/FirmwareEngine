@@ -20,6 +20,6 @@ Repurposing old electronics: new firmware, new jobs, and salvaged parts.
 
 Each device folder has a README with notes, open questions, wiring and code.
 
-Projects: [Archiver](projects/archiver/) (vinyl + VHS to digital), [Thrift Synth](projects/thrift-synth/), [Sonos Controller](projects/sonos-controller/).
+Projects: [Archiver](projects/archiver/) (vinyl + VHS to digital), [Thrift Synth](projects/thrift-synth/), [Sonos Controller](projects/sonos-controller/), [espLELIT](projects/esplelit/) (PID + Wi-Fi for the Lelit PL041) with its [knob remote](projects/knob/).
 
 Shopping for more? See the [Thrift Store Field Guide](THRIFTING.md).
