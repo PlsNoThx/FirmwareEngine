@@ -20,6 +20,6 @@ Repurposing old electronics: new firmware, new jobs, and salvaged parts.
 
 Each device folder has a README with notes, open questions, wiring and code.
 
-Projects: [Archiver](projects/archiver/) (vinyl + VHS to digital), [Thrift Synth](projects/thrift-synth/), [Sonos Controller](projects/sonos-controller/).
+Projects: [Archiver](projects/archiver/) (vinyl + VHS to digital), [Thrift Synth](projects/thrift-synth/), [Sonos Controller](projects/sonos-controller/), [Grinder memory](projects/grinder-memory/) (motorized grind presets for the Lelit PL53).
 
 Shopping for more? See the [Thrift Store Field Guide](THRIFTING.md).
