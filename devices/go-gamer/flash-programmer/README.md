@@ -54,6 +54,15 @@ down that side, 23–44 back up the other side.
 
 Send Claude the results before wiring if any of it is a surprise.
 
+**Ian's board (Dec 13):** U1 legs read 0 / 4.2 / 3.3 V, so the flash runs at
+3.3 V (no diode). Pin 23 beeps to U1's 3.3 V leg, so pin 1 is the top-left
+pad with the chip text upright and "057-128" at the bottom. Pins 13 and 14
+beep to ground (14 = OE#, tied low on the console). Pins 1, 32, 33 and 44
+beep to neither rail; pins 1 and 44 read about 480 ohms to ground, the usual
+signature of a line into the epoxy chip. So 32 and 33 are extra address
+lines, and WE# (44) is driven by the console's chip, so saving to flash
+should work. Pin 1 is RESET# or A20: `flash.py probe` decides.
+
 ## 3. Lift the carrier
 
 Plenty of flux along one edge, then drag a fat tip with solder wick along the
@@ -99,10 +108,10 @@ ESP **GPIO12**.
 | 7 | A4 | U1 QE | | 29 | Q14 | GPIO36 (VP) and U5 QG |
 | 8 | A3 | U1 QD | | 30 | Q7 | GPIO25 and U4 QH |
 | 9 | A2 | U1 QC | | 31 | Q15 | GPIO39 (VN) and U5 QH |
-| 10 | A1 | U1 QB | | 32 | GND (or A22) | GND if it beeped, else U3 QG |
+| 10 | A1 | U1 QB | | 32 | A22 (not ground, confirmed) | U3 QG |
 | 11 | A0 | U1 QA | | 33 | A21 (or BYTE#) | U3 QF |
 | 12 | CE# | GPIO4 + 10 kΩ to 3V3 | | 34 | A16 | U3 QA |
-| 13 | GND (or A22) | GND if it beeped, else U3 QG | | 35 | A15 | U2 QH |
+| 13 | GND | GND (confirmed Dec 13) | | 35 | A15 | U2 QH |
 | 14 | OE# | GPIO16 + 10 kΩ to 3V3 | | 36 | A14 | U2 QG |
 | 15 | Q0 | GPIO13 and U4 QA | | 37 | A13 | U2 QF |
 | 16 | Q8 | GPIO26 and U5 QA | | 38 | A12 | U2 QE |
