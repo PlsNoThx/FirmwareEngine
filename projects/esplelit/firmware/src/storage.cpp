@@ -36,6 +36,7 @@ void beanToJson(const Bean& b, JsonObject o) {
   o["brew_temp"] = b.brewTemp;
   o["dose_g"] = b.doseG;
   o["yield_g"] = b.yieldG;
+  o["dose_s"] = b.doseS;
   o["preinfuse_s"] = b.preinfuseS;
   JsonObject g = o["grind"].to<JsonObject>();
   if (isnan(b.grind.position)) g["position"] = nullptr; else g["position"] = b.grind.position;
@@ -49,6 +50,7 @@ bool beanFromJson(Bean& b, JsonObjectConst o) {
   b.brewTemp = constrain(o["brew_temp"] | 93.0f, 80.0f, 105.0f);
   b.doseG = o["dose_g"] | 18.0f;
   b.yieldG = o["yield_g"] | 36.0f;
+  b.doseS = o["dose_s"] | 0.0f;
   b.preinfuseS = o["preinfuse_s"] | 0.0f;
   JsonObjectConst g = o["grind"];
   b.grind.position = g["position"].is<float>() ? g["position"].as<float>() : NAN;

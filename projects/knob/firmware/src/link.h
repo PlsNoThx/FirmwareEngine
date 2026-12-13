@@ -20,6 +20,7 @@ struct BeanInfo {
   String name;
   float brewTemp = 93;
   float grind = NAN;  // knob turns
+  float doseS = 0, doseG = 0;
 };
 
 struct GrinderPreset { String id, name; float position; };
@@ -27,6 +28,9 @@ struct GrinderState {
   bool online = false, homed = false, busy = false;
   float position = NAN, target = NAN;
   String error;
+  bool dosing = false;
+  String doseMode;
+  float doseTarget = 0, doseElapsed = 0, doseWeight = NAN;
   std::vector<GrinderPreset> presets;
 };
 

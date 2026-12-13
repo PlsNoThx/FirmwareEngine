@@ -57,6 +57,12 @@ static void onGrinderMessage(const uint8_t* data, size_t len) {
   gGrinder.homed = d["homed"] | false;
   gGrinder.busy = d["busy"] | false;
   gGrinder.error = d["error"].isNull() ? "" : d["error"].as<String>();
+  JsonObjectConst dose = d["dose"];
+  gGrinder.dosing = dose["grinding"] | false;
+  gGrinder.doseMode = dose["mode"] | "";
+  gGrinder.doseTarget = dose["target"] | 0.0f;
+  gGrinder.doseElapsed = dose["elapsed_s"] | 0.0f;
+  gGrinder.doseWeight = dose["weight_g"].isNull() ? NAN : dose["weight_g"].as<float>();
   if (d["presets"].is<JsonArrayConst>()) {
     gGrinder.presets.clear();
     for (JsonObjectConst p : d["presets"].as<JsonArrayConst>())
@@ -93,7 +99,8 @@ static void fetchBeans() {
     if (!deserializeJson(doc, http.getString())) {
       gBeans.clear();
       for (JsonObjectConst b : doc.as<JsonArrayConst>())
-        gBeans.push_back({b["name"] | "", b["brew_temp"] | 93.0f, b["grind"]["position"] | NAN});
+        gBeans.push_back({b["name"] | "", b["brew_temp"] | 93.0f, b["grind"]["position"] | NAN,
+                          b["dose_s"] | 0.0f, b["dose_g"] | 0.0f});
       gModelSeq++;
     }
   }

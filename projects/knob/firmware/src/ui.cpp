@@ -19,7 +19,7 @@ static lv_obj_t *arc, *lTemp, *lSet, *lState, *lShot, *lPres, *btnReset;
 // Beans
 static lv_obj_t *roller, *lBeanHint;
 // Grinder
-static lv_obj_t *lPos, *lTarget, *lGState, *lGHint;
+static lv_obj_t *lPos, *lTarget, *lGState, *lGHint, *btnGrind, *lBtnGrind;
 
 static uint32_t lastSeq = 0xFFFFFFFF;
 static float pendingSetpoint = NAN;
@@ -72,6 +72,29 @@ static void onGrindClick(lv_event_t*) {
   grinderCmd("stop", a);
 }
 
+static const BeanInfo* activeBean() {
+  for (const auto& b : gBeans)
+    if (b.name == gLelit.bean) return &b;
+  return nullptr;
+}
+
+// Grind the active bean's dose (moving to its grind position first).
+static void onGrindDose(lv_event_t*) {
+  JsonDocument a;
+  if (gGrinder.dosing) {
+    grinderCmd("grind_stop", a);
+    return;
+  }
+  const BeanInfo* b = activeBean();
+  if (!b) return;
+  if (b->doseG > 0) a["grams"] = b->doseG;
+  else if (b->doseS > 0) a["seconds"] = b->doseS;
+  else return;
+  if (!isnan(b->grind)) a["position"] = b->grind;
+  grinderCmd("grind", a);
+  displayHaptic(10);
+}
+
 static void buildBrew() {
   arc = lv_arc_create(tBrew);
   lv_obj_set_size(arc, 330, 330);
@@ -118,7 +141,13 @@ static void buildGrind() {
   lGState = label(tGrind, &lv_font_montserrat_20, MUT, LV_ALIGN_CENTER, 0, -88);
   lPos = label(tGrind, &lv_font_montserrat_48, lv_color_white(), LV_ALIGN_CENTER, 0, -20);
   lTarget = label(tGrind, &lv_font_montserrat_20, ACC, LV_ALIGN_CENTER, 0, 34);
-  lGHint = label(tGrind, &lv_font_montserrat_14, MUT, LV_ALIGN_CENTER, 0, 90);
+  lGHint = label(tGrind, &lv_font_montserrat_14, MUT, LV_ALIGN_CENTER, 0, 120);
+  btnGrind = lv_btn_create(tGrind);
+  lv_obj_align(btnGrind, LV_ALIGN_CENTER, 0, 80);
+  lv_obj_set_style_bg_color(btnGrind, ACC, 0);
+  lBtnGrind = lv_label_create(btnGrind);
+  lv_label_set_text(lBtnGrind, "Grind dose");
+  lv_obj_add_event_cb(btnGrind, onGrindDose, LV_EVENT_CLICKED, nullptr);
   lv_obj_add_flag(tGrind, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(tGrind, onGrindLongPress, LV_EVENT_LONG_PRESSED, nullptr);
   lv_obj_add_event_cb(tGrind, onGrindClick, LV_EVENT_SHORT_CLICKED, nullptr);
@@ -243,6 +272,7 @@ static void refresh() {
   // Grinder
   if (!gGrinder.online) {
     lv_label_set_text(lGState, "grinder offline");
+    lv_obj_add_flag(btnGrind, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(lPos, "--");
     lv_label_set_text(lTarget, "");
   } else {
@@ -253,6 +283,22 @@ static void refresh() {
     lv_label_set_text_fmt(lPos, "%.2f", gGrinder.position);
     if (gGrinder.busy && !isnan(gGrinder.target)) lv_label_set_text_fmt(lTarget, "> %.2f", gGrinder.target);
     else lv_label_set_text(lTarget, "turns");
+    const BeanInfo* ab = activeBean();
+    const bool hasDose = ab && (ab->doseS > 0 || ab->doseG > 0);
+    if (gGrinder.dosing) {
+      lv_obj_clear_flag(btnGrind, LV_OBJ_FLAG_HIDDEN);
+      lv_label_set_text(lBtnGrind, "Stop");
+      if (gGrinder.doseMode == "weight" && !isnan(gGrinder.doseWeight))
+        lv_label_set_text_fmt(lTarget, "%.1f / %.1f g", gGrinder.doseWeight, gGrinder.doseTarget);
+      else
+        lv_label_set_text_fmt(lTarget, "%.1f / %.1f s", gGrinder.doseElapsed, gGrinder.doseTarget);
+    } else if (hasDose && gGrinder.homed) {
+      lv_obj_clear_flag(btnGrind, LV_OBJ_FLAG_HIDDEN);
+      if (ab->doseG > 0) lv_label_set_text_fmt(lBtnGrind, "Grind %.1f g", ab->doseG);
+      else lv_label_set_text_fmt(lBtnGrind, "Grind %.1f s", ab->doseS);
+    } else {
+      lv_obj_add_flag(btnGrind, LV_OBJ_FLAG_HIDDEN);
+    }
     if (!gLelit.bean.isEmpty() && strncmp(lv_label_get_text(lGHint), "Saved", 5) != 0)
       lv_label_set_text_fmt(lGHint, "hold to save to %s", gLelit.bean.c_str());
   }

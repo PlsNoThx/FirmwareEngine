@@ -21,6 +21,7 @@ struct Bean {
   float brewTemp = 93.0f;
   float doseG = 18.0f;
   float yieldG = 36.0f;
+  float doseS = 0;        // grinder dose by time (s); 0 = unset
   float preinfuseS = 0;   // used once pump control (phase 2) exists
   GrindRef grind;
 };

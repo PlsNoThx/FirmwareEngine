@@ -13,7 +13,7 @@ flat, off, or out of Wi-Fi range, nothing about making coffee changes.
 |---|---|---|---|
 | **Brew** | Boiler temp on an arc, setpoint, state, shot timer, pressure | ±0.5 °C setpoint (sent when you stop turning) | Hold: power on / standby. "Reset fault" button if faulted |
 | **Beans** | Recipe list from the controller | Scroll | Tap: use this bean (sets brew temp, controller moves the grinder) |
-| **Grinder** | Position in knob turns, target while moving | Nudge grind; slow = 0.02 turn per click, fast spin up to 0.5 per click | Tap: stop. Hold: save the current grind to the active bean |
+| **Grinder** | Position in knob turns, target while moving | Nudge grind; slow = 0.02 turn per click, fast spin up to 0.5 per click | Button: grind the active bean's dose (moves to its grind first; by weight if a scale is set up, else by time), tap again to stop. Tap: stop a move. Hold: save the current grind to the active bean |
 
 Haptic click on every detent. Backlight dims after 30 s, off after 2 min; any
 touch or turn wakes it.

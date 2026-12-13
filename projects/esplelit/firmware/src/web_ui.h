@@ -77,9 +77,9 @@ function renderBeans(){$('beans').innerHTML=beans.map((b,i)=>`<div class="bean $
 async function saveBeans(){await fetch('/api/beans',{method:'PUT',headers:H,body:JSON.stringify(beans)});loadBeans()}
 function editBean(i){const b=beans[i];const n=prompt('Name (empty to delete)',b.name);if(n===null)return;
  if(!n){beans.splice(i,1);return saveBeans()}b.name=n;b.brew_temp=+prompt('Brew temp °C',b.brew_temp);
- b.dose_g=+prompt('Dose g',b.dose_g);b.yield_g=+prompt('Yield g',b.yield_g);
+ b.dose_g=+prompt('Dose g',b.dose_g);b.dose_s=+prompt('Grind time s (0 = grind by weight)',b.dose_s||0);b.yield_g=+prompt('Yield g',b.yield_g);
  const g=prompt('Grind position (knob turns, empty = none)',b.grind.position??'');b.grind.position=g===''?null:+g;saveBeans()}
-function addBean(){beans.push({name:'New bean',brew_temp:93,dose_g:18,yield_g:36,preinfuse_s:0,grind:{position:null,preset:null}});editBean(beans.length-1)}
+function addBean(){beans.push({name:'New bean',brew_temp:93,dose_g:18,yield_g:36,preinfuse_s:0,dose_s:0,grind:{position:null,preset:null}});editBean(beans.length-1)}
 connect();loadSettings();loadBeans();
 </script></body></html>)HTML";
 

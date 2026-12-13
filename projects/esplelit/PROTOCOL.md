@@ -42,7 +42,7 @@ Other REST: `GET /api/state`, `GET/PUT /api/settings`, `GET/PUT /api/beans`.
 
 Bean recipe:
 ```json
-{"name":"house-blend","brew_temp":93.0,"dose_g":18.0,"yield_g":36.0,
+{"name":"house-blend","brew_temp":93.0,"dose_g":18.0,"yield_g":36.0,"dose_s":9.5,
  "preinfuse_s":0,"grind":{"position":1.25,"preset":"espresso-1"}}
 ```
 `grind.position` (knob turns) is what gets sent; `grind.preset` is a label.
@@ -63,6 +63,19 @@ espresso side relies on:
 
 The espresso recipe stores the **raw position** (authoritative) plus the preset
 id as a label, so a recipe still works if presets are renamed.
+
+### Grinder dosing (grinder project, PR 7)
+A relay across the PL53's grind switch (keepalive-held, stock switch still works).
+- `grind` args `{"preset":"id"}` | `{"seconds":9.5}` | `{"grams":18}`, optional
+  `{"position":1.25}` (moves first, then grinds). With a preset the grinder uses
+  its stored position and dose (`dose_g` if a scale is present, else `dose_s`).
+- `grind_stop`, `tare`. `save_preset` also takes `dose_s`, `dose_g`.
+- State adds `dose: {grinding, waiting, mode:"time"|"weight"|"", target,
+  elapsed_s, scale, weight_g}` (250 ms pushes while grinding).
+- Events: `dose_done`, `dose_stopped`, `dose_aborted` (value = seconds),
+  `dose_weight` (value = settled grams).
+Bean recipes store `grind.position`, `dose_s` and `dose_g`; the knob sends
+`grind` with explicit values from the active bean.
 
 ## Knob remote (`projects/knob/`)
 The Waveshare knob is a client only: it opens a WebSocket to each device and
