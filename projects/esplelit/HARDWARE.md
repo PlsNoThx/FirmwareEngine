@@ -166,7 +166,7 @@ offset" button, so no Scace or puck test is needed.
 |---|---|---|
 | **ESP32-S3 DevKitC-1** (N8R2 or N16R8) | Brain, Wi-Fi | Any S3 board works; pins below assume DevKitC-1 |
 | **MAX31855K breakout** + **K-type ring-lug thermocouple (M4)** | Boiler temperature | See mounting above. Add a 10 nF cap across T+/T-. If the reading drops while heating, swap the wires. |
-| **2nd MAX31855K** + **1.5 mm sheathed K-type probe with 1/8" compression gland** (~100–150 mm) + brass tee | Brew-water temperature in the central tube | See "Brew-water probe" above. |
+| **2nd MAX31855K** + **1.0 mm sheathed K-type probe** (~100–150 mm) + 1/8" BSP gland, tee and M6 adapter | Brew-water temperature in the central tube | See "Brew-water probe" above. |
 | **SSR-25DA** (or 40DA) + small heatsink | PID heater switch | 1050 W at 120 V is ~9 A. Zero-cross SSR, 3–32 V DC input. Mount on metal. |
 | **SPDT power relay, 16 A, 5 V coil** (e.g. Omron G2RL-1-E or a 16 A relay module) | Heater changeover: stock (NC) vs PID (NO) | Coil driven by a transistor + flyback diode from the keepalive circuit. |
 | **Keepalive:** 74HC123 monostable (or TPL5010) + NPN/MOSFET | Holds the relay only while the control loop runs | ~0.5 s timeout. |
