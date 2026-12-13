@@ -147,11 +147,26 @@ and the photos in the [Home-Barista teardown](https://www.home-barista.com/espre
 - The boiler-top fitting is most likely Lelit **MC075**, which Espresso Parts lists
   as an **M6 straight fitting for 5 mm tube** on top of the boiler
   ([listing](https://www.espressoparts.com/products/lelit-m6-straight-fitting)).
-  So: M6 x 1.0 port, 5 mm OD PTFE, small bore. Use a **1.0 mm probe** (a 1.5 mm
-  one would block too much of a ~3 mm bore). Parts chain: M6 male → 1/8" BSP female
-  adapter, 1/8" BSP brass tee, 1/8" BSP compression gland for a 1.0 mm sheath,
-  1/8" BSP fitting for 5 mm tube on the branch. Confirm with calipers when the lid
-  is off (6 mm thread OD, 1.0 mm pitch).
+- The [PL41QE copper tube thread](https://www.home-barista.com/repairs/lelit-pl41qe-copper-tube-replacement-t52901.html)
+  shows how it's built: the central copper tube (**MC027**) is threaded at both
+  ends. The bottom end screws into the lower boiler half; the top end pokes up
+  through the boiler top and the quick-connect **MC075 screws onto the tube** with
+  internal threads. So the M6 thread is a male thread **on the copper tube itself**,
+  and those threads are thin and fragile: one user's tube sheared off inside the
+  fitting. Lelit techs tighten MC075 only "as tight as one finger on the spanner",
+  with one wrap of thin PTFE tape. Replacing the tube means splitting the boiler
+  (start with the bottom nuts); coffeeco.com.au has a step-by-step article.
+- So: M6 x 1.0 male on the tube, 5 mm OD PTFE, ~3 mm bore. Use a **1.0 mm probe**.
+  Parts chain: **M6 female → 1/8" BSP male adapter** (replaces MC075 on the tube),
+  1/8" BSP brass tee, 1/8" BSP compression gland for a 1.0 mm sheath, and a 1/8" BSP
+  push-in or compression fitting for the 5 mm PTFE on the branch.
+- **Protect the copper tube threads:** assemble the tee, gland and PTFE fitting on
+  the bench first, then screw the whole assembly onto the tube with one finger of
+  torque. Afterwards, always hold the adapter with a second wrench when tightening
+  anything on the tee, and support the tee (a small bracket or cable tie) so its
+  weight and the PTFE line can't lever on the tube. Buy a spare MC027 and MC075 in
+  case the thread is already weak; check it with calipers when the lid is off
+  (6 mm OD, 1.0 mm pitch).
 - Read by a second MAX31855 (CS on GPIO11, sharing SCK/MISO). Optional: firmware
   runs fine without it.
 

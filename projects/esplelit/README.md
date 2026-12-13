@@ -37,6 +37,12 @@ The [GaggiMate community guide for the Lelit Anna PL41EM](https://docs.gaggimate
 covers the same IMAT-family single boiler (230 V, 2025 build). Ours is the older
 120 V version, so wire colours and parts may differ, but the approach carries over.
 
+Other references Ian collected:
+- [Lelit PL041TEM/110 wiring diagram](https://www.1st-line.com/wp-content/uploads/2023/02/Electrical-Diagram-PL41TEM.pdf) (1st-line)
+- [PL041 parts diagram](https://www.1st-line.com/technical-support/lelit-technical-support-page/parts-diagram-lelit-pl041-anna/) (1st-line)
+- [How does my Le'Lit PL041 work?](https://www.home-barista.com/espresso-machines/how-does-le-lit-pl041-work-t13593.html): water path, 2007 120 V teardown photos
+- [Lelit PL41QE copper tube replacement](https://www.home-barista.com/repairs/lelit-pl41qe-copper-tube-replacement-t52901.html): central brew tube MC027 and its MC075 fitting, boiler disassembly tips
+
 ## Open questions
 1. Does this 2007 machine have a 3-way solenoid valve? (Look for a valve with two
    Faston terminals on the group feed. Affects backflushing and puck dryness.)
