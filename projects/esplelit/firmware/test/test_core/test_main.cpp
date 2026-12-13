@@ -5,6 +5,7 @@
 #include "pulse_skip.h"
 #include "safety.h"
 #include "ssr_window.h"
+#include "takeover.h"
 
 using namespace core;
 
@@ -195,6 +196,26 @@ void test_autotune_produces_stable_gains() {
   TEST_ASSERT_LESS_THAN_FLOAT(95.0f, maxT);
 }
 
+void test_takeover_sequencing() {
+  Takeover t(200);
+  TEST_ASSERT_FALSE(t.relayOn());
+  t.update(0, true);
+  TEST_ASSERT_FALSE(t.relayOn());      // SSR-off settle first
+  TEST_ASSERT_FALSE(t.ssrAllowed());
+  t.update(200, true);
+  TEST_ASSERT_TRUE(t.relayOn());       // relay moved with SSR off
+  TEST_ASSERT_FALSE(t.ssrAllowed());
+  t.update(399, true);
+  TEST_ASSERT_FALSE(t.ssrAllowed());
+  t.update(400, true);
+  TEST_ASSERT_TRUE(t.ssrAllowed());    // settled: PID may heat
+  t.update(500, false);                // fault: give heater back to stock
+  TEST_ASSERT_FALSE(t.ssrAllowed());   // SSR off immediately
+  TEST_ASSERT_TRUE(t.relayOn());
+  t.update(700, false);
+  TEST_ASSERT_FALSE(t.relayOn());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_pid_reaches_setpoint_without_big_overshoot);
@@ -206,5 +227,6 @@ int main(int, char**) {
   RUN_TEST(test_machine_states_and_shot_timer);
   RUN_TEST(test_machine_idle_timeout_and_brew_wakes);
   RUN_TEST(test_autotune_produces_stable_gains);
+  RUN_TEST(test_takeover_sequencing);
   return UNITY_END();
 }

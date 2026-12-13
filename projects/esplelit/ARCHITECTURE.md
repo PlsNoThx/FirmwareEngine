@@ -35,6 +35,12 @@ firmware/
    `SsrWindow`, which is polled every tick to set the SSR pin.
 5. Publish a status snapshot to the network task (lock-free double buffer).
 
+## Heater path
+`core/takeover.h` drives the changeover relay through a keepalive pulse train
+(GPIO9, 5 Hz). The PID only heats while the relay is on and settled; any fault,
+missing sensor, or stopped control loop returns the heater to the stock
+thermostats. See HARDWARE.md for the circuit.
+
 ## States
 ```
             power on (UI)               temp within ±1 °C
@@ -45,6 +51,7 @@ firmware/
    │  └───────────────────────┴──── brew sw ──▶ BREWING (timer runs,
    │                                               heater feed-forward)
  FAULT (latched: over-temp, TC fault, runaway) ── user reset ──▶ STANDBY
+       heater handed back to the stock thermostats while faulted
 ```
 - **Brew feed-forward**: while brewing, cold water enters the boiler. We add a
   configurable boost (default +35 % duty) on top of the PID so the temperature

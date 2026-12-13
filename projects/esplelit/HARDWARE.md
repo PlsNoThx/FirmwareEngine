@@ -32,11 +32,10 @@ EV solenoid valve, PM pump with PP thermal protector, EC electronic card + NTC +
 solid-state relay (the TEM's factory PID).
 What it tells us for our build:
 - **T3 safety is on the phase line right after the power switch**, so a trip cuts
-  the whole machine. Fine to keep as-is; moving it to sit only in the heater leg
-  (as the Anna guide suggests) is optional.
-- On the TEM the brew thermostat is replaced by EC + NTC + SSR, in the same place
-  our SSR goes. **Our 2007 non-TEM machine should have a coffee thermostat in that
-  spot instead**; that is the one we remove. T2 (steam) is switched in by INT.3.
+  the whole machine. We leave it exactly there.
+- On the TEM the brew thermostat is replaced by EC + NTC + SSR. **Our 2007 non-TEM
+  machine has a coffee thermostat in that spot instead, and we keep it** as the
+  fail-safe regulator. T2 (steam) is switched in by INT.3, also kept.
 - The pump has an inline thermal protector (PP). Keep it, also in phase 2 when
   the dimmer drives the pump.
 - This 110 V TEM has a solenoid valve (EV). Whether the 2007 unit does is still to
@@ -62,86 +61,108 @@ Consequences for the build:
 - The central brew tube through the boiler means boiler temp tracks brew temp more
   closely than on an offset-group machine, but the offset still needs measuring.
 
+## Ground rules (Ian)
+1. **No front-panel changes.** Power switch, coffee and steam buttons, lights all
+   stay as they are and keep their original jobs. The knob is the new interface.
+2. **Fail-safe to stock.** If the ESP32 is dead, unpowered, crashed or faulted, the
+   machine must behave exactly like an unmodified PL041: switch it on and the stock
+   thermostats heat the boiler, the buttons run the pump and steam.
+3. The knob and phone are optional; nothing needs them to make coffee.
+
+## How the fail-safe works: a changeover relay on the heater
+The stock thermostats **stay wired in**. We add one SPDT relay that picks which path
+feeds the heater:
+```
+                          ┌─ NC ── stock thermostat path (coffee 95 °C / steam 125 °C,
+ L ─[power sw]─[T3 165 °C]┤          selected by the steam button, untouched) ──┐
+                          │                                                    ├─ COM ─ heater ─ N
+                          └──────────── SSR (PID) ─────────────────── NO ──────┘
+                 (the SSR input side is tapped upstream of the thermostats)
+```
+- **Relay off (default, no power, ESP dead):** heater runs on the stock thermostats.
+  That is literally the original circuit.
+- **Relay on:** the SSR feeds the heater and the PID is in charge. In this mode the
+  thermostats are bypassed for heating, but the 165 °C T3 safety stays in series on
+  the phase line for both paths, always.
+- **The relay is held on by a keepalive, not a plain GPIO.** The control loop
+  toggles GPIO9 at 5 Hz into a retriggerable monostable (74HC123, or a TPL5010-style
+  watchdog / simple charge-pump) that drives the relay coil through a transistor.
+  If the loop stops for ~0.5 s (crash, hang, brown-out, firmware stuck with a pin
+  high), the pulses stop, the relay drops, and the stock thermostats take over.
+- **Firmware faults also hand back to stock** instead of just turning the heat off:
+  thermocouple open/short, over-temperature, heating runaway. The UI and knob show
+  "STOCK THERMOSTATS"; reset from the app/knob (or power-cycle) to go back to PID.
+- **Break-before-make in software:** the firmware turns the SSR off, waits 200 ms,
+  moves the relay, waits 200 ms, then lets the SSR heat (`core/takeover.h`). Relay
+  contacts never switch under PID load. (On a sudden ESP death the relay can open
+  under load once; a 16 A relay on a 9 A resistive load handles that.)
+- On power-up the stock thermostats heat for the first ~3 s until the ESP has a
+  good temperature reading, then the PID takes over. Not noticeable in practice.
+
+Phase 2 (ESP drives the pump/valve for pre-infusion) uses the **same idea**: a DPDT
+changeover relay whose NC contacts are the stock wiring (coffee button → pump and
+solenoid). The ESP senses the button through an opto on the existing wire and,
+only while its keepalive is running, drives the pump through the TRIAC instead.
+Same keepalive line can hold both relays.
+
+## Where the thermocouple goes (thermostats stay)
+Both thermostat holes stay occupied, so the thermocouple can't use the Anna
+guide's spot. Options, best first:
+1. **Ring-lug (washer) K-type thermocouple, M4,** under one of the thermostat or
+   boiler-flange mounting screws, with a dab of thermal paste. Cheap, reversible.
+2. A thin-tip probe clamped against the boiler wall under the insulation.
+3. If the boiler has a spare threaded port (check when the lid is off), an M4 or
+   1/8" probe there.
+The PID autotune absorbs the slower response of a surface probe; the brew offset
+gets measured either way.
+
 ## What we add
 | Part | Job | Notes |
 |---|---|---|
-| **ESP32-S3 DevKitC-1** (N8R2 or N16R8) | Brain, Wi-Fi, BLE | Any S3 board works; pins below assume DevKitC-1 |
-| **MAX31855K breakout** + **M4 K-type thermocouple** | Boiler temperature | Screws into the steam thermostat's hole (away from the cold-water inlet). Add a 10 nF cap across T+/T-. If the reading drops while heating, swap the wires. |
-| **SSR-25DA** (or 40DA) + small heatsink | Switches the heater | 1050 W at 120 V is ~9 A. Zero-cross SSR, 3–32 V DC input. Mount on metal, it gets warm. |
-| **HLK-PM05** (5 V 3 W) | Logic power from mains | Fused input (500 mA slow-blow). Keep it away from the boiler. |
-| **120 V AC-detect opto modules** ×2 | Sense coffee and steam buttons (phase 1) | Isolated "switch is on" signals. Not needed if you take the Phase 1b route below. |
-| **Pressure transducer** 0–1.2 or 0–1.6 MPa, 5 V, 0.5–4.5 V out, 1/8" NPT | Brew pressure | Tee on the pump outlet (see the Anna guide: rotate the pump's rubber mounts 180° to make room). Divider 10k/20k into ADC. Reads pump-side pressure, slightly ahead of the puck. |
-| *Phase 2:* **zero-cross TRIAC dimmer** (RobotDyn-style) | Pump power control | Vibratory pumps need half-cycle skipping, not phase angle. Rated for the pump's inductive load. |
-| *Optional:* SSD1306/SH1106 OLED + rotary encoder | Local display | Phone UI covers it; nice to have on the machine. |
+| **ESP32-S3 DevKitC-1** (N8R2 or N16R8) | Brain, Wi-Fi | Any S3 board works; pins below assume DevKitC-1 |
+| **MAX31855K breakout** + **K-type ring-lug thermocouple (M4)** | Boiler temperature | See mounting above. Add a 10 nF cap across T+/T-. If the reading drops while heating, swap the wires. |
+| **SSR-25DA** (or 40DA) + small heatsink | PID heater switch | 1050 W at 120 V is ~9 A. Zero-cross SSR, 3–32 V DC input. Mount on metal. |
+| **SPDT power relay, 16 A, 5 V coil** (e.g. Omron G2RL-1-E or a 16 A relay module) | Heater changeover: stock (NC) vs PID (NO) | Coil driven by a transistor + flyback diode from the keepalive circuit. |
+| **Keepalive:** 74HC123 monostable (or TPL5010) + NPN/MOSFET | Holds the relay only while the control loop runs | ~0.5 s timeout. |
+| **HLK-PM05** (5 V 3 W) | Logic power from mains | Fused input (500 mA slow-blow), fed from the switched side of the power switch. |
+| **120 V AC-detect opto modules** ×2 | Sense the shot (solenoid coil) and the steam button | Tap the existing wires inside; nothing changes on the panel. |
+| **Pressure transducer** 0–1.2 or 0–1.6 MPa, 5 V, 0.5–4.5 V out, 1/8" NPT | Brew pressure | Tee on the pump outlet (Anna guide: rotate the pump's rubber mounts 180° for room). Divider 10k/20k into ADC. |
+| *Phase 2:* zero-cross TRIAC dimmer + DPDT 10 A changeover relay | Pump/valve control with stock fallback | Half-cycle skipping for the vibratory pump. Keep the pump's thermal protector. |
 | *Optional:* HX711 + 500 g load cell | Drip-tray scale for brew-by-weight | Later. |
 
-Approximate cost without the optional bits: US$35–55.
+Approximate cost: US$45–70.
 
-## Wiring concept
+## Low-voltage wiring
 ```
- Mains L ──[power switch]──[SSR load]──[165 °C safety]──[heater]── N
-                               ^
-         ESP32 GPIO4 ──[NPN/logic MOSFET]──┘  (SSR control side, 5 V)
-
- Remove the 95 °C coffee thermostat and the 125 °C steam thermostat; the SSR is
- the only regulator. KEEP the 165 °C safety thermostat, ideally on the phase
- side between SSR and heater, so a trip cuts only the heater (the pump still
- works to cool the boiler). The Anna guide notes the factory position also cuts
- the pump/valve neutral.
- Re-wire the ready light across the heater: it then blinks with the PID duty.
- HLK-PM05 input from the switched side of the power switch.
-
- Solenoid coil ──> opto #1 ──> GPIO5  (= shot running; pump still on the original switch)
- Steam switch ──> opto #2 ──> GPIO6
+ GPIO4  ──> SSR control + (via NPN/logic MOSFET, 5 V)
+ GPIO9  ──> keepalive monostable ──> relay driver ──> changeover relay coil
+ Solenoid coil ──> opto #1 ──> GPIO5  (= shot running)
+ Steam button wire ──> opto #2 ──> GPIO6
  Pressure sensor (5 V) ──> 10k/20k divider ──> GPIO1 (ADC1)
  MAX31855: SCK GPIO12, MISO(SO) GPIO13, CS GPIO10, 3.3 V, GND
- Phase 2 dimmer: Z-C GPIO7, PWM/gate GPIO8
+ Phase 2: dimmer Z-C GPIO7, gate GPIO8 (pump relay shares the keepalive)
 ```
 Pin numbers are defined in one place: [`firmware/src/pins.h`](firmware/src/pins.h).
+The ready light stays where it is; it keeps showing whatever the heater path does.
 
 ## Safety layers (in order)
-1. **Factory safety thermostat** in series with the heater. Never removed.
-2. **Ready light across the heater**: a visible check that heat follows the PID.
-3. **Firmware hard limits**: heater off above 160 °C, on any thermocouple fault,
-   or if temperature has not risen after 60 s of full heat (runaway / dry boiler).
-4. **Watchdog**: ESP task watchdog resets the chip; the SSR pin defaults LOW at
-   boot, so a crash means heater off.
-5. **Idle shutoff**: back to standby after a configurable time (default 30 min).
-
-## Phase 1 vs 1b: who switches the pump?
-- **Phase 1 (least rewiring, what the firmware does now):** pump and valve stay on
-  the original buttons. Opto modules tell the ESP32 when a shot or steam is on,
-  so it can time shots and boost heat.
-- **Phase 1b (GaggiMate style):** buttons become low-voltage inputs to the ESP32
-  (no opto needed), and the ESP32 switches the pump (TRIAC dimmer) and the 3-way
-  valve (small SSR). Needed for pre-infusion and pressure profiling. The firmware
-  already has the pump power logic (`pulse_skip.h`); the outputs get wired up in
-  phase 2. Note: the original Steam+Coffee hot-water combo goes away unless we add it.
-
-## Rule: the machine always works without the knob or phone
-Ian's requirement. How each phase meets it:
-- **Phase 1:** the coffee and steam buttons stay wired exactly as stock; the
-  ESP32 only listens. The controller turns on with the machine's power switch
-  (`powerOnAtBoot`, default on), holds temperature on its own, and pressing the
-  coffee or steam button wakes it from auto-standby. The knob and phone are
-  optional remotes: if they're off or out of range, nothing changes.
-- **Phase 2 (ESP drives pump and valve):** the buttons stay the primary control.
-  The ESP reads them and runs the pump/valve itself (needed for pre-infusion), but
-  the pump and solenoid are fed through a **DPDT relay whose normally-closed
-  contacts restore the stock wiring** (button → pump/solenoid). The ESP only
-  energises the relay to take over once it has booted and passed its self-check.
-  ESP dead, unpowered, crashed or faulted = relay drops = machine works like stock
-  (minus PID; the heater SSR fails off, so in that state you'd want the stock
-  thermostats or a manual bypass switch for heat; to decide before phase 2).
-- Nothing on the knob is required to pull a shot; it can only adjust and monitor.
+1. **165 °C safety thermostat (T3)** on the phase line, in series with both heater
+   paths. Never removed or moved.
+2. **Stock thermostats** remain the fallback regulator.
+3. **Keepalive relay**: no healthy control loop = stock heating within ~0.5 s.
+4. **Firmware limits**: above 160 °C, thermocouple fault, or no temperature rise
+   after 60 s at full heat → fault → hand back to stock.
+5. **Task watchdog** resets a hung ESP (and the keepalive has already dropped).
 
 ## Install steps
-1. Bench test: ESP32 + MAX31855 + SSR switching a lamp. Confirm the web UI works.
+1. Bench test on a lamp: ESP32 + MAX31855 + SSR + changeover relay + keepalive.
+   Check that pulling the ESP's USB or holding it in reset flips the lamp to the
+   "stock" side within a second.
 2. Photograph and label all machine wiring.
-3. Fit thermocouple, pressure T-fitting (PTFE tape), opto sense wires.
-4. Wire the SSR, move the safety thermostat, remove the two regulating thermostats.
-   Test with the lid off, watching the temperature curve in the UI.
-5. First heat to a low target (80 °C) and watch it climb.
-6. Run the PID autotune, save. Then measure the real basket temperature (Scace or a
-   thermocouple in a puck of grounds) and set `brewOffset`: the probe on top of the
-   boiler reads hotter than the puck, so expect a non-zero offset.
+3. Fit the thermocouple, pressure tee, and opto taps (no panel changes).
+4. Insert the changeover relay and SSR into the heater feed as drawn; leave the
+   thermostats, T3 and all switch wiring as they are.
+5. Power on with the ESP unplugged: the machine must heat and brew exactly like
+   stock. Then with the ESP: watch it switch to PID after a few seconds.
+6. Run the PID autotune, save. Measure the real basket temperature (Scace or a
+   thermocouple in a puck of grounds) and set `brewOffset`.

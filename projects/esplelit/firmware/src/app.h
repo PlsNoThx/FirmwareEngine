@@ -30,6 +30,7 @@ struct Status {
   core::Fault fault = core::Fault::None;
   float temp = 0, setpoint = 0, heat = 0, pressure = 0;
   bool tempOk = false, steam = false, autotuning = false;
+  bool pidInControl = false;  // false = stock thermostats run the heater (boot, fault, ESP trouble)
   uint32_t shotMs = 0;
   uint32_t seq = 0;  // bumps on every control tick
 };

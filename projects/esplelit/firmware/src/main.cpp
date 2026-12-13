@@ -11,6 +11,7 @@
 #include "pins.h"
 #include "sensors.h"
 #include "ssr_window.h"
+#include "takeover.h"
 #include "storage.h"
 
 SemaphoreHandle_t gLock;
@@ -26,6 +27,8 @@ static core::Safety safety(gSettings);
 static core::Pid pid(0, 0, 0);
 static core::SsrWindow ssr;
 static core::Autotune autotune;
+static core::Takeover takeover;
+static bool keepaliveLevel = false;
 static float lastDuty = 0;
 
 void controlPower(bool on) {
@@ -93,7 +96,18 @@ static void controlTask(void*) {
       ssr.setDuty(duty);
       lastDuty = duty;
     }
-    const bool heat = out.heaterEnabled && !in.faulted && ssr.output(now);
+    // Hand the heater to the PID only while everything is healthy. Any fault (or a
+    // dead ESP, via the keepalive) gives it back to the stock thermostats, so the
+    // machine keeps working like an unmodified one.
+    const bool wantPid = !in.faulted && r.tempOk && now > 3000;
+    takeover.update(now, wantPid);
+    if (takeover.relayOn()) {
+      keepaliveLevel = !keepaliveLevel;
+      digitalWrite(pins::TAKEOVER_KEEPALIVE, keepaliveLevel);
+    } else {
+      digitalWrite(pins::TAKEOVER_KEEPALIVE, LOW);
+    }
+    const bool heat = out.heaterEnabled && !in.faulted && takeover.ssrAllowed() && ssr.output(now);
     heaterWrite(heat);
     if (!out.heaterEnabled || in.faulted) lastDuty = 0;
 
@@ -107,6 +121,7 @@ static void controlTask(void*) {
     gStatus.steam = r.steamSwitch;
     gStatus.shotMs = out.shotMs;
     gStatus.autotuning = autotune.running();
+    gStatus.pidInControl = takeover.ssrAllowed();
     gStatus.seq++;
     xSemaphoreGive(gLock);
 
@@ -121,6 +136,8 @@ void setup() {
   // Heater off before anything else can go wrong.
   pinMode(pins::SSR_HEATER, OUTPUT);
   heaterWrite(false);
+  pinMode(pins::TAKEOVER_KEEPALIVE, OUTPUT);
+  digitalWrite(pins::TAKEOVER_KEEPALIVE, LOW);  // stock thermostats in charge until we're ready
   Serial.begin(115200);
 
   gLock = xSemaphoreCreateMutex();
@@ -131,7 +148,8 @@ void setup() {
   if (gSettings.powerOnAtBoot) controlPower(true);  // works with no app/knob at all
   sensorsBegin();
 
-  // 2 s task watchdog that resets the chip; SSR pin boots LOW so reset = heater off.
+  // 2 s task watchdog resets the chip; keepalive stops, so the relay hands the
+  // heater back to the stock thermostats within ~0.5 s.
   esp_task_wdt_init(2, true);
   xTaskCreatePinnedToCore(controlTask, "control", 4096, nullptr, 5, nullptr, 1);
   netBegin();

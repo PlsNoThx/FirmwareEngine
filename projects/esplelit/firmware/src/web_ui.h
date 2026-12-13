@@ -31,7 +31,7 @@ canvas{width:100%;height:120px}
  <div class="row"><button id="power">Power</button><span class="mut" id="bean"></span></div>
 </div>
 <div class="card" id="fault"><div class="row"><b>Fault: <span id="fname"></span></b><button onclick="cmd('reset_fault')">Reset</button></div>
- <p class="mut">Heater is off. Check the thermocouple and boiler before resetting.</p></div>
+ <p class="mut">The stock thermostats are running the heater, so the machine works as original. Check the thermocouple, then reset to go back to PID.</p></div>
 <div class="card"><div class="row"><b>Brew temperature</b><span class="mut">°C</span></div>
  <div class="row" style="margin-top:8px"><button class="sec" onclick="nudge(-0.5)">−</button>
  <div class="big" style="font-size:40px" id="brewsp">--</div><button class="sec" onclick="nudge(0.5)">+</button></div></div>
@@ -49,7 +49,7 @@ function connect(){ws=new WebSocket(`ws://${location.host}/ws`);
   if(e.type=='event'&&e.data.event=='autotune_done')loadSettings();}}
 function cmd(c,args={}){ws&&ws.readyState==1&&ws.send(JSON.stringify({v:1,type:'cmd',id:++cid,pin,data:{cmd:c,args}}))}
 function toast(t){$('bean').textContent=t;setTimeout(()=>$('bean').textContent=st.bean||'',4000)}
-function render(d){st=d;$('state').textContent=d.autotuning?'AUTOTUNE':d.state;$('state').className='pill '+d.state;
+function render(d){st=d;$('state').textContent=d.autotuning?'AUTOTUNE':(d.heater=='stock'&&d.state!='FAULT'?'STOCK':d.state);$('state').className='pill '+d.state;
  $('temp').textContent=d.temp_ok?(+d.temp).toFixed(1):'ERR';$('sp').textContent=(+d.setpoint).toFixed(1);
  $('heat').textContent=Math.round(d.heat*100);$('pres').textContent=(+d.pressure).toFixed(1);
  $('shot').textContent=(d.shot_ms/1000).toFixed(1);$('fault').style.display=d.fault?'block':'none';$('fname').textContent=d.fault;

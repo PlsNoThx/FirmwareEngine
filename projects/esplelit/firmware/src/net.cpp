@@ -46,6 +46,7 @@ static void statusToJson(JsonObject d) {
   d["shot_ms"] = gStatus.shotMs;
   d["steam"] = gStatus.steam;
   d["autotuning"] = gStatus.autotuning;
+  d["heater"] = gStatus.pidInControl ? "pid" : "stock";
   if (gStatus.fault == core::Fault::None) d["fault"] = nullptr;
   else d["fault"] = core::faultName(gStatus.fault);
   d["bean"] = gActiveBean;

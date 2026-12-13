@@ -12,6 +12,7 @@ struct LelitState {
   uint32_t shotMs = 0;
   String fault, bean;
   bool autotuning = false;
+  bool stockHeater = true;  // controller handed the heater back to the stock thermostats
 };
 
 struct BeanInfo {

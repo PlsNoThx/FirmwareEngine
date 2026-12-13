@@ -39,6 +39,7 @@ static void onLelitMessage(const uint8_t* data, size_t len) {
     if (bean != gLelit.bean) needBeans = true;
     gLelit.bean = bean;
     gLelit.autotuning = d["autotuning"] | false;
+    gLelit.stockHeater = strcmp(d["heater"] | "stock", "pid") != 0;
     gModelSeq++;
   } else if (!strcmp(type, "event")) {
     gModelSeq++;

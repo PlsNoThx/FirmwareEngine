@@ -192,7 +192,10 @@ static void refresh() {
     lv_label_set_text(lState, "searching");
     lv_label_set_text(lTemp, "--.-");
   } else {
-    lv_label_set_text(lState, gLelit.autotuning ? "AUTOTUNE" : gLelit.state.c_str());
+    lv_label_set_text(lState, gLelit.autotuning               ? "AUTOTUNE"
+                              : gLelit.fault.length()         ? "STOCK THERMOSTATS"
+                              : gLelit.stockHeater            ? "STOCK"
+                                                              : gLelit.state.c_str());
     lv_obj_set_style_text_color(lState, gLelit.fault.length() ? BAD : gLelit.state == "READY" ? GOOD : MUT, 0);
     if (isnan(gLelit.temp)) lv_label_set_text(lTemp, "ERR");
     else lv_label_set_text_fmt(lTemp, "%.1f°", gLelit.temp);

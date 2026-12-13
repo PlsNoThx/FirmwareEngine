@@ -25,6 +25,7 @@ inspiration; no code is copied from it.
 - [x] Machine identified: **PL041/110**, 1050 W, 120 V 60 Hz, built 06/2007, 2 L tank
 - [ ] Open it up: confirm thermostat ratings and whether it has a 3-way solenoid
 - [x] Works with no app or knob: heats when switched on, buttons wake it
+- [x] Fail-safe: stock thermostats stay wired; a keepalive-held relay gives them the heater back whenever the ESP is down or faulted
 - [x] Wireless knob remote firmware (builds, untested on hardware)
 - [ ] Bench test with SSR driving a lamp before touching the machine
 - [ ] Install, then autotune PID on the real boiler
