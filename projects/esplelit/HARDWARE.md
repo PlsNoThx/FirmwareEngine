@@ -129,7 +129,7 @@ and the photos in the [Home-Barista teardown](https://www.home-barista.com/espre
 
 **Plan:** replace that push-fit with a small brass tee:
 ```
-         compression gland + 1.5 mm sheathed K-type probe
+         compression gland + 1.0 mm sheathed K-type probe
                        │  (probe runs straight down inside the central tube)
      PTFE from  ──── [ tee ] ──── (branch)
      solenoid          │
@@ -140,14 +140,18 @@ and the photos in the [Home-Barista teardown](https://www.home-barista.com/espre
   ~1 s lag. Between shots that water sits inside the boiler, so it reads close to
   boiler temperature (no misleading cold readings, unlike a probe in the PTFE line).
 - Choose the probe length so the tip ends a few cm above the dispersion block.
-  Measure the tube depth with a stiff wire first. A 1.5 mm probe in a ~4 mm bore
-  costs little flow; 1.0 mm if the bore turns out smaller.
+  Measure the tube depth with a stiff wire first.
 - It sees full brew pressure (9–12 bar) and the 3-way valve's backflush, so
   brass/stainless only, no plastic push-fits on the probe side. Backflushing
   keeps it clean.
-- To measure when the lid is off: the port thread (likely 1/8" BSP) and the PTFE
-  tube's outside diameter (likely 4 or 6 mm). Those decide the tee and the push-in
-  fitting for the PTFE.
+- The boiler-top fitting is most likely Lelit **MC075**, which Espresso Parts lists
+  as an **M6 straight fitting for 5 mm tube** on top of the boiler
+  ([listing](https://www.espressoparts.com/products/lelit-m6-straight-fitting)).
+  So: M6 x 1.0 port, 5 mm OD PTFE, small bore. Use a **1.0 mm probe** (a 1.5 mm
+  one would block too much of a ~3 mm bore). Parts chain: M6 male → 1/8" BSP female
+  adapter, 1/8" BSP brass tee, 1/8" BSP compression gland for a 1.0 mm sheath,
+  1/8" BSP fitting for 5 mm tube on the branch. Confirm with calipers when the lid
+  is off (6 mm thread OD, 1.0 mm pitch).
 - Read by a second MAX31855 (CS on GPIO11, sharing SCK/MISO). Optional: firmware
   runs fine without it.
 
