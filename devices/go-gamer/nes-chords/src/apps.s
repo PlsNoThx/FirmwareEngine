@@ -122,6 +122,9 @@ gd_cnt:     .res 1
 gd_clock:   .res 1
 gd_col:     .res 1
 gd_tile:    .res 1
+gd_ground:  .res 1      ; the row plants stand on (Garden app 24, Chord Box 17)
+cb_gd:      .res 1      ; 1: the plants are Chord Box's (its colours, its screen)
+cb_attr:    .res 24     ; Chord Box: colours of the garden rows (attribute rows 2..4)
 
 AB_ROWS   = 6
 GRID_ROW  = 8           ; top grid row on screen
@@ -721,8 +724,8 @@ vis_tick:
 GD_GROUND = 24              ; the ground line's row; plants stand on it
 
 garden_toy:
-    lda #$10                    ; tiles from the second table
-    sta ppu_bg
+    lda #GD_GROUND
+    sta gd_ground
     lda #0
     sta pg_on
     sta gd_pend
@@ -843,8 +846,14 @@ gd_plant:
     jmp :-
 :   clc
     adc toy_first,x
-    sta gd_kv
     tay
+    lda cb_gd                   ; Chord Box's garden is 7 rows high:
+    beq :+                      ; a tall one becomes its kind's first
+    lda shp_h,y
+    cmp #8
+    bcc :+
+    ldy toy_first,x
+:   sty gd_kv
     lda shp_w,y
     sta gd_w
     jsr g_rand                  ; where: from a random spot, the first that fits
@@ -910,7 +919,10 @@ gd_plant:
     ora gd_tmp
     tax
     lda toy_pal,x
-    sta gd_pl
+    ldy cb_gd
+    beq :+
+    lda cb_kpal,x               ; (Chord Box has its own colours)
+:   sta gd_pl
     ldx gd_p
     jsr gd_setpal
     lda gd_w
@@ -948,6 +960,10 @@ gd_fade_oldest:
 
 ; X = pair of columns, gd_pl = palette: set its colours (rows 4..23)
 gd_setpal:
+    lda cb_gd
+    beq :+
+    jmp cb_setpal
+:
     lda gd_pl
     ldy #%11001100              ; keep the other half
     cpx #0
@@ -1075,6 +1091,13 @@ gd_tick:
 ; X = plant, Y = its cell, A = tile ($FF: the shape's own): queue it
 gd_put:
     sta gd_tile
+    lda cb_gd               ; Chord Box: only on its play screen
+    beq :+
+    lda menu_on
+    ora drum_scr
+    beq :+
+    rts
+:
     sty gd_i2
     ldy gd_kvs,x
     lda gd_x,x
@@ -1103,7 +1126,7 @@ gd_put:
     clc
     adc gd_col
     sta gd_col
-    lda #GD_GROUND
+    lda gd_ground
     sec
     sbc (ptr2),y
     tax
