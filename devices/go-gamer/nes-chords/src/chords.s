@@ -433,6 +433,8 @@ reset:
 
     jsr sram_check
     jsr load_shared         ; sounds and tempo from the save RAM
+    lda #$FF                ; a button still held from EXIT (or power-on)
+    sta pad                 ; isn't a new press: no bounce back into an app
     jmp launcher            ; the boot menu (apps.s)
 
 ; Chord Box starts here (from the boot menu, rendering off)
