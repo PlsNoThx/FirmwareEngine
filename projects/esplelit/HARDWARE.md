@@ -42,6 +42,26 @@ What it tells us for our build:
 - This 110 V TEM has a solenoid valve (EV). Whether the 2007 unit does is still to
   confirm.
 
+### Water path (from the Home-Barista thread Ian sent, a 2010-era PL041)
+[How does my Le'Lit PL041 work?](https://www.home-barista.com/espresso-machines/how-does-le-lit-pl041-work-t13593.html)
+- Tank → Ulka vibratory pump → non-adjustable OPV at the boiler inlet (bypass hose
+  back to the tank) → boiler, which sits directly on top of the group.
+- Brew water leaves the **top** of the boiler, goes to the **3-way solenoid**, then
+  down a PTFE pipe and a central copper tube *through* the boiler to the shower
+  screen. When the solenoid closes, the puck vents back up that tube to the drip
+  tray. So these machines do have a 3-way solenoid; 2007 should too (confirm).
+- With the hot water switch on, the pump runs but the solenoid stays closed; water
+  goes out the steam wand (valve open) or back to the tank via the OPV (valve closed).
+
+Consequences for the build:
+- **Sense the shot from the solenoid coil, not the pump.** Put the "brew" opto
+  across the solenoid terminals: it is only energised for a real shot, so hot-water
+  draws won't start the shot timer. A second opto on the pump (optional) tells the
+  firmware when any water is flowing.
+- The pressure tee goes on the pump outlet, before the OPV, as in the Anna guide.
+- The central brew tube through the boiler means boiler temp tracks brew temp more
+  closely than on an offset-group machine, but the offset still needs measuring.
+
 ## What we add
 | Part | Job | Notes |
 |---|---|---|
@@ -71,7 +91,7 @@ Approximate cost without the optional bits: US$35–55.
  Re-wire the ready light across the heater: it then blinks with the PID duty.
  HLK-PM05 input from the switched side of the power switch.
 
- Brew switch  ──> opto #1 ──> GPIO5   (pump still switched by the original switch)
+ Solenoid coil ──> opto #1 ──> GPIO5  (= shot running; pump still on the original switch)
  Steam switch ──> opto #2 ──> GPIO6
  Pressure sensor (5 V) ──> 10k/20k divider ──> GPIO1 (ADC1)
  MAX31855: SCK GPIO12, MISO(SO) GPIO13, CS GPIO10, 3.3 V, GND
