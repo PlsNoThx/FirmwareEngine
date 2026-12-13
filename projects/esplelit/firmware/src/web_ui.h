@@ -26,7 +26,7 @@ canvas{width:100%;height:120px}
 <div class="card">
  <div class="row"><span id="state" class="pill">…</span><span class="mut" id="conn">connecting</span></div>
  <div class="row"><div><div class="big" id="temp">--.-</div><div class="mut">target <span id="sp">--</span> °C · heat <span id="heat">0</span>%</div></div>
- <div style="text-align:right"><div class="big" id="shot">0.0</div><div class="mut">shot s · <span id="pres">0.0</span> bar</div></div></div>
+ <div style="text-align:right"><div class="big" id="shot">0.0</div><div class="mut">shot s · <span id="pres">0.0</span> bar</div><div class="mut">brew water <span id="bt">--</span> °C</div></div></div>
  <canvas id="chart" width="480" height="120"></canvas>
  <div class="row"><button id="power">Power</button><span class="mut" id="bean"></span></div>
 </div>
@@ -35,6 +35,9 @@ canvas{width:100%;height:120px}
 <div class="card"><div class="row"><b>Brew temperature</b><span class="mut">°C</span></div>
  <div class="row" style="margin-top:8px"><button class="sec" onclick="nudge(-0.5)">−</button>
  <div class="big" style="font-size:40px" id="brewsp">--</div><button class="sec" onclick="nudge(0.5)">+</button></div></div>
+<div class="card" id="offcard" style="display:none"><div class="row"><b>Brew offset</b><span class="mut">now <span id="offnow"></span> °C</span></div>
+ <p class="mut">Learned from <span id="offn"></span> shot(s): boiler reads <b id="offsug"></b> °C above the brew water.</p>
+ <button onclick="cmd('apply_offset')">Use learned offset</button></div>
 <div class="card"><div class="row"><b>Beans</b><button class="sec" onclick="addBean()">Add</button></div><div id="beans"></div></div>
 <div class="card"><details><summary><b>Settings</b></summary><div class="grid" id="settings" style="margin-top:10px"></div>
  <div class="row" style="margin-top:10px"><button onclick="saveSettings()">Save</button><button class="sec" onclick="if(confirm('Run PID autotune? Takes ~15 min.'))cmd('autotune',{start:true})">Autotune</button></div></details></div>
@@ -52,7 +55,8 @@ function toast(t){$('bean').textContent=t;setTimeout(()=>$('bean').textContent=s
 function render(d){st=d;$('state').textContent=d.autotuning?'AUTOTUNE':(d.heater=='stock'&&d.state!='FAULT'?'STOCK':d.state);$('state').className='pill '+d.state;
  $('temp').textContent=d.temp_ok?(+d.temp).toFixed(1):'ERR';$('sp').textContent=(+d.setpoint).toFixed(1);
  $('heat').textContent=Math.round(d.heat*100);$('pres').textContent=(+d.pressure).toFixed(1);
- $('shot').textContent=(d.shot_ms/1000).toFixed(1);$('fault').style.display=d.fault?'block':'none';$('fname').textContent=d.fault;
+ $('shot').textContent=(d.shot_ms/1000).toFixed(1);$('bt').textContent=d.brew_temp==null?'--':(+d.brew_temp).toFixed(1);
+ $('offcard').style.display=d.offset_suggested==null?'none':'block';$('offn').textContent=d.offset_shots;$('offsug').textContent=d.offset_suggested;$('offnow').textContent=d.offset;$('fault').style.display=d.fault?'block':'none';$('fname').textContent=d.fault;
  $('power').textContent=d.state=='STANDBY'?'Turn on':'Standby';if(!$('bean').dataset.t)$('bean').textContent=d.bean;
  hist.push([+d.temp,+d.setpoint]);if(hist.length>240)hist.shift();draw();renderBeans()}
 function draw(){const c=$('chart'),x=c.getContext('2d'),w=c.width,h=c.height;x.clearRect(0,0,w,h);if(hist.length<2)return;

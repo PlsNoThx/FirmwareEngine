@@ -207,8 +207,11 @@ static void refresh() {
   const bool brewing = gLelit.state == "BREWING";
   if (brewing || gLelit.shotMs) lv_label_set_text_fmt(lShot, "%.1f s", gLelit.shotMs / 1000.0f);
   else lv_label_set_text(lShot, "");
-  lv_label_set_text_fmt(lPres, "%.1f bar  •  hold to %s", gLelit.pressure,
-                        gLelit.state == "STANDBY" ? "turn on" : "standby");
+  if (brewing && !isnan(gLelit.brewTemp))
+    lv_label_set_text_fmt(lPres, "water %.1f°  •  %.1f bar", gLelit.brewTemp, gLelit.pressure);
+  else
+    lv_label_set_text_fmt(lPres, "%.1f bar  •  hold to %s", gLelit.pressure,
+                          gLelit.state == "STANDBY" ? "turn on" : "standby");
   if (gLelit.fault.length()) {
     lv_obj_clear_flag(btnReset, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(lShot, "");

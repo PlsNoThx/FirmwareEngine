@@ -47,6 +47,11 @@ static void statusToJson(JsonObject d) {
   d["steam"] = gStatus.steam;
   d["autotuning"] = gStatus.autotuning;
   d["heater"] = gStatus.pidInControl ? "pid" : "stock";
+  if (isnan(gStatus.brewTemp)) d["brew_temp"] = nullptr; else d["brew_temp"] = serialized(String(gStatus.brewTemp, 1));
+  if (isnan(gStatus.offsetSuggested)) d["offset_suggested"] = nullptr;
+  else d["offset_suggested"] = serialized(String(gStatus.offsetSuggested, 1));
+  d["offset_shots"] = gStatus.offsetShots;
+  d["offset"] = serialized(String(gSettings.brewOffset, 1));
   if (gStatus.fault == core::Fault::None) d["fault"] = nullptr;
   else d["fault"] = core::faultName(gStatus.fault);
   d["bean"] = gActiveBean;
@@ -88,6 +93,8 @@ static String runCommand(const String& cmd, JsonObjectConst data) {
     controlResetFault();
   } else if (cmd == "autotune") {
     controlAutotune(data["start"] | true);
+  } else if (cmd == "apply_offset") {
+    if (!controlApplyLearnedOffset()) err = "no shots measured yet";
   } else if (cmd == "select_bean") {
     const int i = findBean(data["name"] | "");
     if (i < 0) {
@@ -214,6 +221,7 @@ static void setupRoutes() {
   addCommandRoute("/api/beans/select", "select_bean");
   addCommandRoute("/api/fault/reset", "reset_fault");
   addCommandRoute("/api/autotune", "autotune");
+  addCommandRoute("/api/offset/apply", "apply_offset");
 
   // Wi-Fi setup (works in AP mode and normal mode).
   server.on("/api/wifi", HTTP_POST, [](AsyncWebServerRequest* req) {

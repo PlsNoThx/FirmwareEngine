@@ -12,6 +12,7 @@
 #include "sensors.h"
 #include "ssr_window.h"
 #include "takeover.h"
+#include "offset_learner.h"
 #include "storage.h"
 
 SemaphoreHandle_t gLock;
@@ -28,6 +29,7 @@ static core::Pid pid(0, 0, 0);
 static core::SsrWindow ssr;
 static core::Autotune autotune;
 static core::Takeover takeover;
+static core::OffsetLearner offsetLearner;
 static bool keepaliveLevel = false;
 static float lastDuty = 0;
 
@@ -38,6 +40,12 @@ void controlResetFault() { safety.clear(); pid.reset(); }
 void controlAutotune(bool start) {
   if (start) autotune.start(gSettings.brewSetpoint + gSettings.brewOffset);
   else autotune.cancel();
+}
+bool controlApplyLearnedOffset() {
+  if (!offsetLearner.hasEstimate()) return false;
+  gSettings.brewOffset = offsetLearner.estimate();
+  storageSaveSettings();
+  return true;
 }
 void controlSettingsChanged() {
   pid.setTunings(gSettings.kp, gSettings.ki, gSettings.kd);
@@ -122,6 +130,10 @@ static void controlTask(void*) {
     gStatus.shotMs = out.shotMs;
     gStatus.autotuning = autotune.running();
     gStatus.pidInControl = takeover.ssrAllowed();
+    offsetLearner.update(now, r.brewSwitch, r.temp, r.brewTemp, r.brewTempOk && r.tempOk);
+    gStatus.brewTemp = r.brewTempOk ? r.brewTemp : NAN;
+    gStatus.offsetSuggested = offsetLearner.hasEstimate() ? offsetLearner.estimate() : NAN;
+    gStatus.offsetShots = offsetLearner.shots();
     gStatus.seq++;
     xSemaphoreGive(gLock);
 

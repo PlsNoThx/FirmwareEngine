@@ -6,6 +6,7 @@
 #include "safety.h"
 #include "ssr_window.h"
 #include "takeover.h"
+#include "offset_learner.h"
 
 using namespace core;
 
@@ -216,6 +217,23 @@ void test_takeover_sequencing() {
   TEST_ASSERT_FALSE(t.relayOn());
 }
 
+void test_offset_learner() {
+  OffsetLearner L(8000, 6000);
+  // Shot 1: 28 s, boiler 96, brew water 92 after settling -> offset 4.
+  for (uint32_t t = 0; t <= 28000; t += 100) L.update(t, true, 96.0f, t < 5000 ? 80.0f : 92.0f, true);
+  L.update(28100, false, 96, 92, true);
+  TEST_ASSERT_TRUE(L.hasEstimate());
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 4.0f, L.estimate());
+  // Too-short shot (flush) is ignored.
+  for (uint32_t t = 30000; t <= 40000; t += 100) L.update(t, true, 96.0f, 90.0f, true);
+  L.update(40100, false, 96, 90, true);
+  TEST_ASSERT_EQUAL_UINT32(1, L.shots());
+  // Shot 2 with offset 2 averages in.
+  for (uint32_t t = 50000; t <= 80000; t += 100) L.update(t, true, 95.0f, 93.0f, true);
+  L.update(80100, false, 95, 93, true);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 3.0f, L.estimate());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_pid_reaches_setpoint_without_big_overshoot);
@@ -228,5 +246,6 @@ int main(int, char**) {
   RUN_TEST(test_machine_idle_timeout_and_brew_wakes);
   RUN_TEST(test_autotune_produces_stable_gains);
   RUN_TEST(test_takeover_sequencing);
+  RUN_TEST(test_offset_learner);
   return UNITY_END();
 }

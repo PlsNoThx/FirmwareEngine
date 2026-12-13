@@ -116,11 +116,53 @@ guide's spot. Options, best first:
 The PID autotune absorbs the slower response of a surface probe; the brew offset
 gets measured either way.
 
+## Brew-water probe (permanent "shot" sensor)
+Where the brew water goes after the solenoid, from the
+[1st-line PL041 parts diagram](https://www.1st-line.com/technical-support/lelit-technical-support-page/parts-diagram-lelit-pl041-anna/)
+and the photos in the [Home-Barista teardown](https://www.home-barista.com/espresso-machines/how-does-le-lit-pl041-work-t13593.html)
+(a 120 V PL041 with a 03/2007 Ulka EP5, so the same era as Ian's):
+- Solenoid (MC010) → grey PTFE tube with a red band → **push-in fitting with a
+  green collet on the brass boiler top** → central copper tube straight down
+  through the boiler → dispersion block (MC062) → shower screen.
+- The group is bolted directly under the boiler, so there is no way to get a wire
+  into the group itself. The boiler-top push-fit is the last reachable point.
+
+**Plan:** replace that push-fit with a small brass tee:
+```
+         compression gland + 1.5 mm sheathed K-type probe
+                       │  (probe runs straight down inside the central tube)
+     PTFE from  ──── [ tee ] ──── (branch)
+     solenoid          │
+                 boiler-top port (same thread as the old push-fit)
+```
+- The probe tip sits **inside the central brew tube**, in the water that is about
+  to hit the shower screen. During a shot it reads real brew-water temperature with
+  ~1 s lag. Between shots that water sits inside the boiler, so it reads close to
+  boiler temperature (no misleading cold readings, unlike a probe in the PTFE line).
+- Choose the probe length so the tip ends a few cm above the dispersion block.
+  Measure the tube depth with a stiff wire first. A 1.5 mm probe in a ~4 mm bore
+  costs little flow; 1.0 mm if the bore turns out smaller.
+- It sees full brew pressure (9–12 bar) and the 3-way valve's backflush, so
+  brass/stainless only, no plastic push-fits on the probe side. Backflushing
+  keeps it clean.
+- To measure when the lid is off: the port thread (likely 1/8" BSP) and the PTFE
+  tube's outside diameter (likely 4 or 6 mm). Those decide the tee and the push-in
+  fitting for the PTFE.
+- Read by a second MAX31855 (CS on GPIO11, sharing SCK/MISO). Optional: firmware
+  runs fine without it.
+
+**What the firmware does with it:** shows brew-water temperature on the knob and
+app during shots, and **learns the brew offset** automatically: the average
+boiler-minus-water difference over the stable part of each shot (8 s in onward,
+shots of at least ~14 s). The app shows the learned value and a "Use learned
+offset" button, so no Scace or puck test is needed.
+
 ## What we add
 | Part | Job | Notes |
 |---|---|---|
 | **ESP32-S3 DevKitC-1** (N8R2 or N16R8) | Brain, Wi-Fi | Any S3 board works; pins below assume DevKitC-1 |
 | **MAX31855K breakout** + **K-type ring-lug thermocouple (M4)** | Boiler temperature | See mounting above. Add a 10 nF cap across T+/T-. If the reading drops while heating, swap the wires. |
+| **2nd MAX31855K** + **1.5 mm sheathed K-type probe with 1/8" compression gland** (~100–150 mm) + brass tee | Brew-water temperature in the central tube | See "Brew-water probe" above. |
 | **SSR-25DA** (or 40DA) + small heatsink | PID heater switch | 1050 W at 120 V is ~9 A. Zero-cross SSR, 3–32 V DC input. Mount on metal. |
 | **SPDT power relay, 16 A, 5 V coil** (e.g. Omron G2RL-1-E or a 16 A relay module) | Heater changeover: stock (NC) vs PID (NO) | Coil driven by a transistor + flyback diode from the keepalive circuit. |
 | **Keepalive:** 74HC123 monostable (or TPL5010) + NPN/MOSFET | Holds the relay only while the control loop runs | ~0.5 s timeout. |
@@ -139,7 +181,8 @@ Approximate cost: US$45–70.
  Solenoid coil ──> opto #1 ──> GPIO5  (= shot running)
  Steam button wire ──> opto #2 ──> GPIO6
  Pressure sensor (5 V) ──> 10k/20k divider ──> GPIO1 (ADC1)
- MAX31855: SCK GPIO12, MISO(SO) GPIO13, CS GPIO10, 3.3 V, GND
+ MAX31855 (boiler): SCK GPIO12, MISO(SO) GPIO13, CS GPIO10, 3.3 V, GND
+ MAX31855 (brew water): same SCK/MISO, CS GPIO11
  Phase 2: dimmer Z-C GPIO7, gate GPIO8 (pump relay shares the keepalive)
 ```
 Pin numbers are defined in one place: [`firmware/src/pins.h`](firmware/src/pins.h).

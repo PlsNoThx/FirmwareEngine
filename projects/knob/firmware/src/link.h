@@ -9,6 +9,7 @@ struct LelitState {
   bool online = false;
   String state = "--";
   float temp = NAN, setpoint = NAN, pressure = 0;
+  float brewTemp = NAN;  // water in the brew tube; NAN if that probe isn't fitted
   uint32_t shotMs = 0;
   String fault, bean;
   bool autotuning = false;

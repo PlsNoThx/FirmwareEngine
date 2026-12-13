@@ -6,6 +6,10 @@
 #include "pins.h"
 
 static Adafruit_MAX31855 tc(pins::TC_SCK, pins::TC_CS, pins::TC_MISO);
+static Adafruit_MAX31855 tc2(pins::TC_SCK, pins::TC2_CS, pins::TC_MISO);  // optional
+static float brewEma = 0;
+static bool brewInit = false;
+static int brewBad = 0;
 
 // Median of the last 3 raw readings, then a light EMA. The MAX31855 updates
 // about every 100 ms; mains noise produces occasional single-sample spikes.
@@ -39,6 +43,7 @@ void sensorsBegin() {
   analogReadResolution(12);
   analogSetPinAttenuation(pins::PRESSURE_ADC, ADC_11db);
   tc.begin();
+  tc2.begin();
 }
 
 SensorReading sensorsRead() {
@@ -55,6 +60,19 @@ SensorReading sensorsRead() {
   }
   r.temp = ema;
   r.tempOk = emaInit && badReads < 5;  // tolerate a few glitches (~0.5 s)
+
+  // Brew-water probe: fast response wanted, so only a light EMA. Optional: if no
+  // chip/probe is fitted it just reads as not OK and nothing depends on it.
+  const double raw2 = tc2.readCelsius();
+  if (isnan(raw2) || tc2.readError() || raw2 < 1 || raw2 > 200) {
+    brewBad++;
+  } else {
+    brewBad = 0;
+    brewEma = brewInit ? brewEma + 0.6f * ((float)raw2 - brewEma) : (float)raw2;
+    brewInit = true;
+  }
+  r.brewTemp = brewEma;
+  r.brewTempOk = brewInit && brewBad < 5;
 
   // 0.5 V = 0 bar, 4.5 V = 12 bar; divider 20k/(10k+20k) => x2/3 at the pin.
   const float mv = analogReadMilliVolts(pins::PRESSURE_ADC) * 1.5f;

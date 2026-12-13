@@ -32,6 +32,9 @@ struct Status {
   bool tempOk = false, steam = false, autotuning = false;
   bool pidInControl = false;  // false = stock thermostats run the heater (boot, fault, ESP trouble)
   uint32_t shotMs = 0;
+  float brewTemp = NAN;          // brew-water probe, NAN if not fitted
+  float offsetSuggested = NAN;   // learned boiler-minus-brew offset
+  uint32_t offsetShots = 0;
   uint32_t seq = 0;  // bumps on every control tick
 };
 
@@ -51,3 +54,4 @@ void controlPower(bool on);
 void controlResetFault();
 void controlAutotune(bool start);
 void controlSettingsChanged();  // re-apply PID gains etc.
+bool controlApplyLearnedOffset();  // copy the learned offset into settings

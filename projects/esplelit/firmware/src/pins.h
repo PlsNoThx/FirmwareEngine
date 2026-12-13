@@ -8,6 +8,7 @@ constexpr int SW_STEAM = 6;       // opto output, active LOW when steam switch o
 constexpr int PUMP_ZC = 7;        // phase 2: dimmer zero-cross
 constexpr int PUMP_GATE = 8;      // phase 2: dimmer gate
 constexpr int TC_CS = 10;         // MAX31855
+constexpr int TC2_CS = 11;        // second MAX31855: brew-water probe in the central brew tube
 constexpr int TC_SCK = 12;
 constexpr int TC_MISO = 13;
 constexpr int PRESSURE_ADC = 1;   // ADC1_CH0, via 10k/20k divider from 0.5-4.5 V sensor

@@ -27,6 +27,7 @@ inspiration; no code is copied from it.
 - [x] Works with no app or knob: heats when switched on, buttons wake it
 - [x] Fail-safe: stock thermostats stay wired; a keepalive-held relay gives them the heater back whenever the ESP is down or faulted
 - [x] Wireless knob remote firmware (builds, untested on hardware)
+- [x] Brew-water probe in the central brew tube + automatic brew-offset learning
 - [ ] Bench test with SSR driving a lamp before touching the machine
 - [ ] Install, then autotune PID on the real boiler
 - [ ] Phase 2: pump control (pressure profiling), scale integration

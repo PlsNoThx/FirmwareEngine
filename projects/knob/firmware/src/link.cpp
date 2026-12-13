@@ -33,6 +33,7 @@ static void onLelitMessage(const uint8_t* data, size_t len) {
     gLelit.temp = d["temp_ok"] | false ? d["temp"].as<float>() : NAN;
     gLelit.setpoint = d["setpoint"] | NAN;
     gLelit.pressure = d["pressure"] | 0.0f;
+    gLelit.brewTemp = d["brew_temp"].isNull() ? NAN : d["brew_temp"].as<float>();
     gLelit.shotMs = d["shot_ms"] | 0;
     gLelit.fault = d["fault"].isNull() ? "" : d["fault"].as<String>();
     const String bean = d["bean"] | "";

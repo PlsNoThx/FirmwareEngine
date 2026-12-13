@@ -26,7 +26,8 @@ Commands carry an `id` chosen by the client so acks can be matched.
 State `data`:
 ```json
 {"state":"READY","temp":93.1,"setpoint":93.0,"heat":0.18,"pressure":0.0,
- "shot_ms":0,"steam":false,"fault":null,"bean":"house-blend","uptime":1234}
+ "shot_ms":0,"steam":false,"fault":null,"bean":"house-blend","uptime":1234,
+ "heater":"pid|stock","brew_temp":92.4,"offset":3.0,"offset_suggested":3.2,"offset_shots":4}
 ```
 Commands (WebSocket `cmd` or REST):
 | cmd | REST | data |
@@ -36,6 +37,7 @@ Commands (WebSocket `cmd` or REST):
 | `select_bean` | `POST /api/beans/select` | `{"name":"house-blend"}` |
 | `reset_fault` | `POST /api/fault/reset` | `{}` |
 | `autotune` | `POST /api/autotune` | `{"start":true}` |
+| `apply_offset` | `POST /api/offset/apply` | `{}` (use the learned brew offset) |
 Other REST: `GET /api/state`, `GET/PUT /api/settings`, `GET/PUT /api/beans`.
 
 Bean recipe:
