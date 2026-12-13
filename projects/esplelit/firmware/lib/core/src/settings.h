@@ -24,6 +24,7 @@ struct Settings {
   float maxTemp = 160.0f;         // hard cut-off, latches FAULT
   uint32_t runawayWindowMs = 60000; // full heat for this long must raise temp...
   float runawayMinRise = 2.0f;      // ...by at least this many degC
+  bool powerOnAtBoot = true;      // machine's own power switch is the on/off; no app needed
   uint32_t idleTimeoutMs = 30UL * 60UL * 1000UL; // auto standby, 0 = never
 };
 

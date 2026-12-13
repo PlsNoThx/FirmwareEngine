@@ -15,6 +15,7 @@ inspiration; no code is copied from it.
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Firmware modules, state machine, control loops |
 | [PROTOCOL.md](PROTOCOL.md) | Wi-Fi API shared with the grinder |
 | [firmware/](firmware/) | PlatformIO project (ESP32-S3) |
+| [../knob/](../knob/) | Wireless Waveshare knob display (optional remote) |
 
 ## Status
 - [x] Hardware plan and firmware architecture
@@ -23,6 +24,8 @@ inspiration; no code is copied from it.
 - [x] Host unit tests for the control logic (`firmware/test`)
 - [x] Machine identified: **PL041/110**, 1050 W, 120 V 60 Hz, built 06/2007, 2 L tank
 - [ ] Open it up: confirm thermostat ratings and whether it has a 3-way solenoid
+- [x] Works with no app or knob: heats when switched on, buttons wake it
+- [x] Wireless knob remote firmware (builds, untested on hardware)
 - [ ] Bench test with SSR driving a lamp before touching the machine
 - [ ] Install, then autotune PID on the real boiler
 - [ ] Phase 2: pump control (pressure profiling), scale integration

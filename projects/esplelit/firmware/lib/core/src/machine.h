@@ -41,6 +41,7 @@ class Machine {
   State state_ = State::Standby;
   bool power_ = false;
   bool brewing_ = false;
+  bool steamPrev_ = false;
   uint32_t shotStart_ = 0;
   uint32_t lastShotMs_ = 0;
   uint32_t lastActivity_ = 0;

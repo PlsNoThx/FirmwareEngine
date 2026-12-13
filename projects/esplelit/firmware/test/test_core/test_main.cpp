@@ -161,6 +161,12 @@ void test_machine_idle_timeout_and_brew_wakes() {
   TEST_ASSERT_EQUAL(State::Standby, m.update(in).state);
   in.brewSwitch = true; in.nowMs = 62000;
   TEST_ASSERT_EQUAL(State::Brewing, m.update(in).state);
+
+  // Steam switch also wakes it from auto-standby.
+  in.brewSwitch = false; in.nowMs = 200000;
+  TEST_ASSERT_EQUAL(State::Standby, m.update(in).state);
+  in.steamSwitch = true; in.nowMs = 201000;
+  TEST_ASSERT_EQUAL(State::Steam, m.update(in).state);
 }
 
 void test_autotune_produces_stable_gains() {

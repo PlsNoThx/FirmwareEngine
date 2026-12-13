@@ -128,6 +128,7 @@ void setup() {
   storageBegin();
   storageLoad();
   controlSettingsChanged();
+  if (gSettings.powerOnAtBoot) controlPower(true);  // works with no app/knob at all
   sensorsBegin();
 
   // 2 s task watchdog that resets the chip; SSR pin boots LOW so reset = heater off.

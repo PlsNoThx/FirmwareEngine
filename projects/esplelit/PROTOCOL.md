@@ -62,6 +62,17 @@ espresso side relies on:
 The espresso recipe stores the **raw position** (authoritative) plus the preset
 id as a label, so a recipe still works if presets are renamed.
 
+## Knob remote (`projects/knob/`)
+The Waveshare knob is a client only: it opens a WebSocket to each device and
+sends `cmd` messages, with `data: {"cmd": "...", "args": {...}}` on both devices.
+- Espresso: `setpoint`, `power`, `select_bean`, `reset_fault`; reads beans with
+  `GET /api/beans`, saves a grind to a recipe with `PUT /api/beans`.
+- Grinder (confirmed by the grinder project): `nudge {"delta":0.02}` (signed turns,
+  coalesced and clamped by the grinder, needs homed), `goto {position|preset}`,
+  `save_preset {id,name}`, `delete_preset`, `stop`, `jog`, `zero`, `home`, `state`.
+  Acks: `{"type":"ack","data":{"id":N,"ok":bool,"err":null|"not_homed"|...}}`.
+  Events include `arrived`, `stalled`, `limit`, `hand_moved`, `homed`, `stopped`.
+
 ## Security
 Local network only. Optional shared PIN in settings; when set, every request must
 carry header `X-Pin` (WebSocket: `?pin=` on connect). No cloud.

@@ -15,6 +15,7 @@ void settingsToJson(const core::Settings& s, JsonObject o) {
   S_FIELDS(X)
 #undef X
   o["idleTimeoutMin"] = s.idleTimeoutMs / 60000UL;
+  o["powerOnAtBoot"] = s.powerOnAtBoot;
 }
 
 void settingsFromJson(core::Settings& s, JsonObjectConst o) {
@@ -22,6 +23,7 @@ void settingsFromJson(core::Settings& s, JsonObjectConst o) {
   S_FIELDS(X)
 #undef X
   if (o["idleTimeoutMin"].is<uint32_t>()) s.idleTimeoutMs = o["idleTimeoutMin"].as<uint32_t>() * 60000UL;
+  if (o["powerOnAtBoot"].is<bool>()) s.powerOnAtBoot = o["powerOnAtBoot"].as<bool>();
   // Sanity limits: the UI must not be able to configure something dangerous.
   s.brewSetpoint = constrain(s.brewSetpoint, 80.0f, 105.0f);
   s.steamSetpoint = constrain(s.steamSetpoint, 110.0f, 150.0f);

@@ -33,6 +33,10 @@ Outputs Machine::update(const Inputs& in) {
     out.shotJustEnded = true;
   }
   out.shotMs = brewing_ ? in.nowMs - shotStart_ : lastShotMs_;
+  // Steam switch also wakes from auto-standby, so the machine never needs the
+  // app or the knob to be usable.
+  if (in.steamSwitch && !steamPrev_ && !power_) power_ = true;
+  steamPrev_ = in.steamSwitch;
   if (brewing_ || in.steamSwitch) lastActivity_ = in.nowMs;
 
   if (power_ && s_.idleTimeoutMs && in.nowMs - lastActivity_ >= s_.idleTimeoutMs) {

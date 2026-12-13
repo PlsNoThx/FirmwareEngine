@@ -118,6 +118,23 @@ Pin numbers are defined in one place: [`firmware/src/pins.h`](firmware/src/pins.
   already has the pump power logic (`pulse_skip.h`); the outputs get wired up in
   phase 2. Note: the original Steam+Coffee hot-water combo goes away unless we add it.
 
+## Rule: the machine always works without the knob or phone
+Ian's requirement. How each phase meets it:
+- **Phase 1:** the coffee and steam buttons stay wired exactly as stock; the
+  ESP32 only listens. The controller turns on with the machine's power switch
+  (`powerOnAtBoot`, default on), holds temperature on its own, and pressing the
+  coffee or steam button wakes it from auto-standby. The knob and phone are
+  optional remotes: if they're off or out of range, nothing changes.
+- **Phase 2 (ESP drives pump and valve):** the buttons stay the primary control.
+  The ESP reads them and runs the pump/valve itself (needed for pre-infusion), but
+  the pump and solenoid are fed through a **DPDT relay whose normally-closed
+  contacts restore the stock wiring** (button → pump/solenoid). The ESP only
+  energises the relay to take over once it has booted and passed its self-check.
+  ESP dead, unpowered, crashed or faulted = relay drops = machine works like stock
+  (minus PID; the heater SSR fails off, so in that state you'd want the stock
+  thermostats or a manual bypass switch for heat; to decide before phase 2).
+- Nothing on the knob is required to pull a shot; it can only adjust and monitor.
+
 ## Install steps
 1. Bench test: ESP32 + MAX31855 + SSR switching a lamp. Confirm the web UI works.
 2. Photograph and label all machine wiring.
