@@ -1,0 +1,10 @@
+menu "Muninn app"
+
+config MUNINN_URL
+    string "Muninn server"
+    default "https://muninn.ianquimby.com"
+    help
+        Where the knob pairs, fetches its pins and holds the live link to the phone.
+        No trailing slash.
+
+endmenu
