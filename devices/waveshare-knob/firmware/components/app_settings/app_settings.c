@@ -483,16 +483,14 @@ static void build_update(void)
 /* ---------------- About ---------------- */
 static void about_update(void)
 {
-    char buf[200];
-    int pct = knob_battery_percent();
+    char buf[200], bat[48];
     const char *ip = knob_wifi_ip();
-    snprintf(buf, sizeof buf, "Knob OS %s\n\nWi-Fi  %s\nBattery  %.2f V",
-             esp_app_get_description()->version, ip[0] ? ip : "off", knob_battery_volts());
-    if (pct >= 0) {
-        char p[16];
-        snprintf(p, sizeof p, ", %d%%", pct);
-        strlcat(buf, p, sizeof buf);
-    }
+    int pct = knob_battery_percent();
+    if (knob_on_usb()) snprintf(bat, sizeof bat, LV_SYMBOL_CHARGE " plugged in (%.2f V)", knob_battery_volts());
+    else if (pct >= 0) snprintf(bat, sizeof bat, "%.2f V, %d%%", knob_battery_volts(), pct);
+    else snprintf(bat, sizeof bat, "%.2f V", knob_battery_volts());
+    snprintf(buf, sizeof buf, "Knob OS %s\n\nWi-Fi  %s\nBattery  %s",
+             esp_app_get_description()->version, ip[0] ? ip : "off", bat);
     lv_label_set_text(S.hint, buf);
 }
 

@@ -133,15 +133,20 @@ static void update_selection(bool animate)
 
 static void update_status(void)
 {
-    char buf[48];
-    int pct = knob_battery_percent();
-    const char *bat = pct < 0 ? "" : pct > 80 ? LV_SYMBOL_BATTERY_FULL : pct > 55 ? LV_SYMBOL_BATTERY_3
-                    : pct > 30 ? LV_SYMBOL_BATTERY_2 : pct > 10 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
-    (void)bat;
-    if (pct >= 0) snprintf(buf, sizeof buf, "%s%s%d%%", knob_wifi_is_connected() ? LV_SYMBOL_WIFI : "", knob_wifi_is_connected() ? "  " : "", pct);
-    else snprintf(buf, sizeof buf, "%s", knob_wifi_is_connected() ? LV_SYMBOL_WIFI : "");
-    if (knob_update_unconfirmed()) snprintf(buf, sizeof buf, "open an app to keep update");
-    lv_label_set_text(s_status, buf);
+    char buf[64];
+    const char *wifi = knob_wifi_is_connected() ? LV_SYMBOL_WIFI "  " : "";
+    if (knob_update_unconfirmed()) {
+        snprintf(buf, sizeof buf, "open an app to keep update");
+    } else if (knob_on_usb()) {
+        snprintf(buf, sizeof buf, "%s" LV_SYMBOL_CHARGE " plugged in", wifi);
+    } else {
+        int pct = knob_battery_percent();
+        const char *bat = pct > 80 ? LV_SYMBOL_BATTERY_FULL : pct > 55 ? LV_SYMBOL_BATTERY_3
+                        : pct > 30 ? LV_SYMBOL_BATTERY_2 : pct > 10 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
+        if (pct >= 0) snprintf(buf, sizeof buf, "%s%s %d%%", wifi, bat, pct);
+        else snprintf(buf, sizeof buf, "%s", wifi);
+    }
+    if (strcmp(lv_label_get_text(s_status), buf)) lv_label_set_text(s_status, buf);
 }
 
 static void build_home(lv_obj_t *scr)
@@ -364,7 +369,7 @@ void knob_os_start(const knob_app_t *const *apps, size_t count)
     if (s_count) build_home(scr);
     knob_lock_boot();
     lv_timer_create(tick_cb, 15, NULL);
-    lv_timer_create(status_cb, 10000, NULL);
+    lv_timer_create(status_cb, 1000, NULL);
     lvgl_port_unlock();
 
     knob_activity();

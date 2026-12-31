@@ -108,6 +108,9 @@ void knob_lock_change_combination(void);
 
 /* ---- Battery ---- */
 float knob_battery_volts(void);
+/* True while USB power is connected (charging, or already full: the board
+ * can't tell which). knob_battery_percent() is -1 then. */
+bool knob_on_usb(void);
 
 #ifdef __cplusplus
 }

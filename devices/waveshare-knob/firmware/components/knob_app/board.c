@@ -406,6 +406,8 @@ void knob_haptic_buzz(void)  { knob_haptic_effect(47); }   /* "buzz 1, 100%" */
 
 /* ------------------------------------------------------------------ */
 /* Battery (GPIO1 = ADC1 ch0, x2 divider)                               */
+/* The divider is on the board's "5V" rail: the battery when unplugged, */
+/* USB power when plugged in. No charger status reaches the S3.         */
 /* ------------------------------------------------------------------ */
 static void battery_init(void)
 {
@@ -434,11 +436,23 @@ float knob_battery_volts(void)
     return 2.0f * sum_mv / n / 1000.0f;
 }
 
+bool knob_on_usb(void)
+{
+    /* A full LiPo is 4.2 V; USB holds the rail well above that. Two
+     * thresholds so it doesn't flicker. */
+    static bool usb;
+    float volts = knob_battery_volts();
+    if (volts > 4.35f) usb = true;
+    else if (volts < 4.25f) usb = false;
+    return usb;
+}
+
 int knob_battery_percent(void)
 {
     /* Rough LiPo resting curve; under load or charging it reads off a bit. */
     static const float v[] = {3.30f, 3.60f, 3.70f, 3.75f, 3.80f, 3.85f, 3.95f, 4.05f, 4.15f};
     static const int   p[] = {0,     10,    25,    40,    50,    60,    75,    90,    100};
+    if (knob_on_usb()) return -1;    /* can't see the battery while USB powers the rail */
     float volts = knob_battery_volts();
     if (volts < 2.5f) return -1;     /* no battery / not wired */
     if (volts <= v[0]) return 0;
