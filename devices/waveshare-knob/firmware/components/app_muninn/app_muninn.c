@@ -673,13 +673,14 @@ static void enter(lv_obj_t *root)
         s_job_go = xSemaphoreCreateBinary();
         s_job_done = xSemaphoreCreateBinary();
         TaskHandle_t helper = NULL;
-        if (s_job_go && s_job_done && xTaskCreatePinnedToCore(helper_task, "muninn_draw2", 6144, NULL, 4, &helper, 0) == pdPASS) {
+        if (s_job_go && s_job_done && xTaskCreatePinnedToCore(helper_task, "muninn_draw2", 8192, NULL, 4, &helper, 0) == pdPASS) {
             globe_set_runner(two_cores);
         }
-        xTaskCreatePinnedToCore(render_task, "muninn_draw", 6144, NULL, 4, &s_render_task, 1);
+        xTaskCreatePinnedToCore(render_task, "muninn_draw", 8192, NULL, 4, &s_render_task, 1);
     }
-    if (!s_net_task) xTaskCreate(net_task, "muninn_net", 8192, NULL, 5, &s_net_task);
-    if (!s_send_task) xTaskCreate(send_task, "muninn_send", 6144, NULL, 5, &s_send_task);
+    /* HTTPS needs room: the net task also fetches pins from inside the open stream. */
+    if (!s_net_task) xTaskCreate(net_task, "muninn_net", 16384, NULL, 5, &s_net_task);
+    if (!s_send_task) xTaskCreate(send_task, "muninn_send", 12288, NULL, 5, &s_send_task);
     ui_update();
     xTaskNotifyGive(s_net_task);
     kick_render();
