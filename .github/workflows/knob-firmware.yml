@@ -1,0 +1,52 @@
+# Builds Knob OS and publishes it as the "knob-latest" release, which is what
+# Settings > Update on the knob downloads.
+name: Knob firmware
+on:
+  push:
+    branches: [claude/laughing-lovelace-ujz6bj, claude/project-thread-y21xfq]
+    paths: [devices/waveshare-knob/firmware/**, .github/workflows/knob-firmware.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: knob-firmware
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.4.2
+    defaults:
+      run:
+        shell: bash
+        working-directory: devices/waveshare-knob/firmware
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          echo "$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}" > version.txt
+          . "$IDF_PATH/export.sh"
+          idf.py build
+          # One file with everything, for the first install over USB (address 0x0)
+          idf.py merge-bin -o knob_os_full.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knob-firmware
+          path: |
+            devices/waveshare-knob/firmware/build/knob_os.bin
+            devices/waveshare-knob/firmware/build/knob_os_full.bin
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: knob-firmware
+      - name: Publish the knob-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view knob-latest >/dev/null 2>&1 ||
+            gh release create knob-latest --target "$GITHUB_SHA" --title "Knob OS (latest build)" --notes "" --latest=false
+          gh release upload knob-latest knob_os.bin knob_os_full.bin --clobber
+          gh release edit knob-latest --notes "Built from ${GITHUB_SHA::7}. knob_os_full.bin: first install over USB at address 0x0. knob_os.bin: update over Wi-Fi."

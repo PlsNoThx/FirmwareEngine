@@ -4,7 +4,8 @@
  * Turn to move, tap to choose, swipe down (or hold) to go back a page.
  * Pages: Brightness, Wi-Fi (scan, join with the knob keyboard, forget),
  * Bluetooth (remembered devices, find and remember new ones), Screen
- * (dim/off timers), Haptics, Lock (on/off, change code), About.
+ * (dim/off timers), Haptics, Lock (on/off, change code), Update (from GitHub,
+ * or from a phone or iPad at http://knob.local), About.
  */
 #include <stdio.h>
 #include <string.h>
@@ -17,11 +18,11 @@
 
 typedef enum {
     P_MENU, P_BRIGHT, P_WIFI, P_KEYS, P_JOIN, P_BT, P_BT_FIND, P_BT_DEV,
-    P_SCREEN, P_HAPTICS, P_LOCK, P_ABOUT,
+    P_SCREEN, P_HAPTICS, P_LOCK, P_UPDATE, P_ABOUT,
 } page_t;
 
-static const char *MENU_ITEMS = "Brightness\nWi-Fi\nBluetooth\nScreen\nHaptics\nLock\nAbout";
-static const page_t MENU_PAGES[] = {P_BRIGHT, P_WIFI, P_BT, P_SCREEN, P_HAPTICS, P_LOCK, P_ABOUT};
+static const char *MENU_ITEMS = "Brightness\nWi-Fi\nBluetooth\nScreen\nHaptics\nLock\nUpdate\nAbout";
+static const page_t MENU_PAGES[] = {P_BRIGHT, P_WIFI, P_BT, P_SCREEN, P_HAPTICS, P_LOCK, P_UPDATE, P_ABOUT};
 
 #define NOTHING_FOUND "Nothing found. Tap to look again."
 
@@ -414,6 +415,71 @@ static void build_lock(int sel)
     set_menu(knob_lock_enabled() ? "At start: on\nChange code" : "At start: off\nChange code", sel);
 }
 
+/* ---------------- Update ---------------- */
+static bool s_serving;
+
+static void update_stop(void)
+{
+    if (s_serving) knob_update_server_stop();
+    s_serving = false;
+}
+
+static bool update_busy(void)
+{
+    knob_update_state_t st = knob_update_state();
+    return st == KNOB_UPDATE_CHECKING || st == KNOB_UPDATE_INSTALLING || st == KNOB_UPDATE_DONE;
+}
+
+static void update_refresh(void)
+{
+    if (!s_serving && knob_wifi_is_connected()) s_serving = knob_update_server_start() == ESP_OK;
+
+    char hint[128];
+    const char *big = "";
+    knob_update_state_t st = knob_update_state();
+    hint[0] = 0;
+    switch (st) {
+    case KNOB_UPDATE_CHECKING: big = "Checking"; break;
+    case KNOB_UPDATE_INSTALLING: {
+        int pct = knob_update_percent();
+        big = "Installing";
+        snprintf(hint, sizeof hint, "%d%%\nkeep the knob on", pct);
+        knob_ui_dial_light(S.dial, 0, pct * 40 / 100 - 1);
+        break;
+    }
+    case KNOB_UPDATE_DONE: big = "Restarting"; break;
+    case KNOB_UPDATE_CURRENT:
+        big = "Up to date";
+        break;
+    case KNOB_UPDATE_FAILED:
+        big = "Failed";
+        snprintf(hint, sizeof hint, "%s\ntap to try again", knob_update_error());
+        break;
+    default:
+        if (!knob_wifi_is_connected()) {
+            big = "No Wi-Fi";
+            snprintf(hint, sizeof hint, "join a network in\nSettings > Wi-Fi");
+        } else {
+            big = "Tap to update";
+            snprintf(hint, sizeof hint, "or open on your iPad\nknob.local\n%s", knob_wifi_ip());
+        }
+        break;
+    }
+    if (update_busy()) knob_activity();   /* keep the screen on */
+    /* Only touch the labels when the text changes, to avoid redraws. */
+    if (strcmp(lv_label_get_text(S.big), big)) lv_label_set_text(S.big, big);
+    if (strcmp(lv_label_get_text(S.hint), hint)) lv_label_set_text(S.hint, hint);
+}
+
+static void build_update(void)
+{
+    new_page("Update");
+    S.big = knob_ui_text(S.page, "", false, -44);
+    S.hint = knob_ui_hint(S.page, "", 30);
+    knob_wifi_wait_connected(0);
+    update_refresh();
+}
+
 /* ---------------- About ---------------- */
 static void about_update(void)
 {
@@ -456,6 +522,7 @@ static void show(page_t p)
     case P_SCREEN: build_screen(0); break;
     case P_HAPTICS: build_haptics(); break;
     case P_LOCK: build_lock(0); break;
+    case P_UPDATE: build_update(); break;
     case P_ABOUT: build_about(); break;
     }
 }
@@ -482,6 +549,7 @@ static void tick(lv_timer_t *t)
         }
         break;
     case P_JOIN: join_update(); break;
+    case P_UPDATE: update_refresh(); break;
     case P_ABOUT: about_update(); break;
     default: break;
     }
@@ -500,6 +568,10 @@ static bool input(const knob_input_t *in)
     /* Back */
     if (in->kind == KNOB_IN_SWIPE_DOWN || in->kind == KNOB_IN_LONG_PRESS) {
         if (S.cur == P_MENU) return false;   /* launcher goes home */
+        if (S.cur == P_UPDATE) {
+            if (update_busy()) return true;  /* finish installing first */
+            update_stop();
+        }
         knob_haptic_click();
         show(parent_of(S.cur));
         return true;
@@ -593,6 +665,9 @@ static bool input(const knob_input_t *in)
             knob_lock_change_combination();
         }
         break;
+    case P_UPDATE:
+        if (knob_wifi_is_connected()) knob_update_from_github();
+        break;
     default:
         break;
     }
@@ -601,6 +676,7 @@ static bool input(const knob_input_t *in)
 
 static void leave(void)
 {
+    update_stop();
     lv_timer_delete(S.timer);
     S.timer = NULL;
     S.page = NULL;   /* the launcher deletes root and everything in it */

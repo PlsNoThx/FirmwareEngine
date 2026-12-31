@@ -55,6 +55,30 @@ esp_err_t knob_ble_remember(const knob_ble_dev_t *dev);
 esp_err_t knob_ble_forget(const uint8_t addr[6]);
 #define KNOB_BLE_MAX_SAVED 6
 
+/* ---- Updates over Wi-Fi ---- */
+typedef enum {
+    KNOB_UPDATE_IDLE,         /* ready */
+    KNOB_UPDATE_CHECKING,     /* asking GitHub */
+    KNOB_UPDATE_INSTALLING,   /* writing; don't leave the screen */
+    KNOB_UPDATE_CURRENT,      /* GitHub has the build that is already running */
+    KNOB_UPDATE_DONE,         /* installed; restarting */
+    KNOB_UPDATE_FAILED,       /* see knob_update_error() */
+} knob_update_state_t;
+/* Serve the update page at http://knob.local (and the knob's IP). It runs only
+ * between start and stop, so nothing can push firmware unless someone at the
+ * knob has opened the Update screen. Needs Wi-Fi connected. */
+esp_err_t knob_update_server_start(void);
+void knob_update_server_stop(void);
+/* Download the newest build from GitHub and install it (returns at once). */
+void knob_update_from_github(void);
+knob_update_state_t knob_update_state(void);
+int knob_update_percent(void);
+const char *knob_update_error(void);
+/* True after an update until the new build is confirmed; if the knob restarts
+ * before then, it goes back to the previous build. */
+bool knob_update_unconfirmed(void);
+void knob_update_confirm(void);
+
 /* ---- Haptics (DRV2605) ---- */
 void knob_haptic_click(void);               /* light tick, e.g. one detent or a tap */
 void knob_haptic_buzz(void);                /* stronger, e.g. confirm/save */

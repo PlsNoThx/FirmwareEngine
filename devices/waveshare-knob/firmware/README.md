@@ -6,11 +6,11 @@ to come back.
 
 | App | Status | Needs |
 |---|---|---|
-| Sonos | Works: volume, play/pause, next/prev, rooms, album art (see components/app_sonos/README.md, in PR 2) | Wi-Fi |
+| Sonos | Works: volume, play/pause, next/prev, rooms, album art (see components/app_sonos/README.md) | Wi-Fi |
 | Muninn | Built, not yet tried on the knob: Muninn's globe drawn on the knob (zoom on the encoder, drag to move, tap a coin), linked live to the phone. See `components/app_muninn/README.md` | Wi-Fi |
 | Mesh (Meshtastic) | Placeholder; [plan](plans/mesh.md): Heltec V4 or RAK over BLE | BLE |
 | Espresso | Placeholder; [plan](plans/espresso.md): screen for a GaggiMate PID mod in the Lelit PL041 | Wi-Fi |
-| Settings | Works: brightness, Wi-Fi (scan, join with a knob keyboard, forget), Bluetooth devices (find, remember, forget), screen timers, haptics, lock on/off and code, about | - |
+| Settings | Works: updates over Wi-Fi, brightness, Wi-Fi (scan, join with a knob keyboard, forget), Bluetooth devices (find, remember, forget), screen timers, haptics, lock on/off and code, about | - |
 
 ## Lock
 
@@ -22,21 +22,36 @@ The default combination is 10-20-30 (menuconfig > Knob OS); change it in Setting
 entering the new one twice. Five wrong tries pause the dial for 30 seconds. It only locks at
 power-on, and it keeps casual hands out, not a determined person with a USB cable.
 
-## Build and flash
+## Install and update
 
-ESP-IDF 5.4 (tested with v5.4.2). Dependencies (LVGL 9.2, esp_lvgl_port, ST77916 driver) download
-on the first build.
+**First time (USB, once, from a Mac or PC with Chrome or Edge)**
+
+1. Download [knob_os_full.bin](https://github.com/PlsNoThx/FirmwareEngine/releases/download/knob-latest/knob_os_full.bin).
+2. Plug the knob in with USB-C. One way round reaches the S3, the other the second ESP32, so flip the plug if the port says it's the wrong chip.
+3. Open [esptool-js](https://espressif.github.io/esptool-js/), press **Connect**, pick the knob's port and check it says **ESP32-S3**.
+4. Set the flash address to `0x0`, choose the file and press **Program**. Unplug and plug back in.
+
+If it won't connect, hold BOOT while plugging in. This replaces the factory firmware on the S3; Waveshare's demo download has the factory images if you want them back.
+
+**After that (no cable)**
+
+Join Wi-Fi in Settings > Wi-Fi, then open **Settings > Update** and either tap the knob to install the newest build, or open `http://knob.local` on an iPad or phone on the same network (there you can also upload a `knob_os.bin`). The page only works while the Update screen is open.
+
+After an update, open any app once to keep it. If the knob restarts before you do, it goes back to the previous build.
+
+GitHub builds and publishes every firmware change on the default branch (`.github/workflows/knob-firmware.yml`).
+
+## Build it yourself
+
+ESP-IDF 5.4 (tested with v5.4.2). Dependencies download on the first build.
 
 ```sh
 . ~/esp/esp-idf/export.sh
-cp sdkconfig.secrets.example sdkconfig.secrets   # put your Wi-Fi name and password in it
+cp sdkconfig.secrets.example sdkconfig.secrets   # optional: built-in Wi-Fi name and password
 idf.py set-target esp32s3
 idf.py build
 idf.py -p /dev/cu.usbmodem* flash monitor
 ```
-
-Plug the USB-C in the "S3" way round (one orientation reaches the S3's own USB, the other the
-second ESP32's serial chip). If flashing doesn't start, hold BOOT while plugging in.
 
 Changing `sdkconfig.secrets` or `sdkconfig.defaults` only takes effect after `rm sdkconfig`.
 

@@ -48,4 +48,8 @@ menu "Knob OS"
         string "Combination until one is set on the device (0-39 each)"
         default "10-20-30"
 
+    config KNOB_UPDATE_URL
+        string "Where Settings > Update downloads from"
+        default "https://github.com/PlsNoThx/FirmwareEngine/releases/download/knob-latest/knob_os.bin"
+
 endmenu

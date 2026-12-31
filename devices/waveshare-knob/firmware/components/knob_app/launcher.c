@@ -140,6 +140,7 @@ static void update_status(void)
     (void)bat;
     if (pct >= 0) snprintf(buf, sizeof buf, "%s%s%d%%", knob_wifi_is_connected() ? LV_SYMBOL_WIFI : "", knob_wifi_is_connected() ? "  " : "", pct);
     else snprintf(buf, sizeof buf, "%s", knob_wifi_is_connected() ? LV_SYMBOL_WIFI : "");
+    if (knob_update_unconfirmed()) snprintf(buf, sizeof buf, "open an app to keep update");
     lv_label_set_text(s_status, buf);
 }
 
@@ -190,6 +191,8 @@ static void open_app(const knob_app_t *app)
     lv_obj_set_style_bg_opa(s_app_root, LV_OPA_COVER, 0);
     s_current = app;
     app->enter(s_app_root);
+    /* Getting here proves screen, input and lock work: keep this build. */
+    knob_update_confirm();
 
     nvs_handle_t h;
     if (nvs_open("knob", NVS_READWRITE, &h) == ESP_OK) {

@@ -3,3 +3,4 @@ dependencies:
   lvgl/lvgl: "~9.2.0"
   espressif/esp_lvgl_port: "^2.4.0"
   espressif/esp_lcd_st77916: "^1.0.0"
+  espressif/mdns: "^1.4.0"
