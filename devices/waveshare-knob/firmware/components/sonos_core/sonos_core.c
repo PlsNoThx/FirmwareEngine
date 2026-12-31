@@ -30,7 +30,7 @@ static const char *TAG = "sonos";
 #define VOL_QUIET_MS       1500   // ignore speaker volume this long after a knob turn
 #define REDISCOVER_MS      10000
 #define RESP_LEN           (64 * 1024)
-#define ART_MAX_BYTES      (600 * 1024)
+#define ART_MAX_BYTES      (2 * 1024 * 1024)
 
 typedef enum {
     CMD_WAKE, CMD_PLAY_PAUSE, CMD_NEXT, CMD_PREV, CMD_VOLUME, CMD_MUTE, CMD_SELECT, CMD_REDISCOVER,
@@ -60,6 +60,7 @@ static struct {
     char art_uri[600];        // absolute URL of the art we want
     uint16_t *art_ready;      // decoded, waiting for the UI
     bool art_changed;
+    char art_note[96];        // why there is no art, or ""
     char track_uri[192];
     char station[96];
 
@@ -483,12 +484,18 @@ static void art_task(void *arg)
         xSemaphoreGive(S.mu);
 
         uint16_t *px = NULL;
+        char note[96] = "";
         if (url[0]) {
             uint8_t *jpg;
             size_t len;
-            if (sonos_http_get(url, &jpg, &len, ART_MAX_BYTES) == 200) {
-                px = sonos_art_decode(jpg, len, SONOS_ART_SIZE);
+            int status = sonos_http_get(url, &jpg, &len, ART_MAX_BYTES);
+            if (status == 200) {
+                const char *why = "";
+                px = sonos_art_decode(jpg, len, SONOS_ART_SIZE, &why);
+                if (!px) snprintf(note, sizeof(note), "album art (%u bytes): %s", (unsigned)len, why);
                 heap_caps_free(jpg);
+            } else {
+                snprintf(note, sizeof(note), "album art download failed (%d)", status);
             }
         }
         xSemaphoreTake(S.mu, portMAX_DELAY);
@@ -497,6 +504,7 @@ static void art_task(void *arg)
             heap_caps_free(S.art_ready);
             S.art_ready = px;
             S.art_changed = true;
+            strcpy(S.art_note, note);
             px = NULL;
         }
         xSemaphoreGive(S.mu);
@@ -575,6 +583,15 @@ void sonos_core_volume_step(int delta)
 {
     atomic_fetch_add(&S.pending_volume, delta);
     send_cmd(CMD_VOLUME);  // if the queue is full the task still sees pending_volume
+}
+
+void sonos_core_art_note(char *out, size_t len)
+{
+    out[0] = '\0';
+    if (!S.mu) return;
+    xSemaphoreTake(S.mu, portMAX_DELAY);
+    snprintf(out, len, "%s", S.art_note);
+    xSemaphoreGive(S.mu);
 }
 
 bool sonos_core_take_art(uint16_t **px)

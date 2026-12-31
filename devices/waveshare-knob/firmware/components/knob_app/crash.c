@@ -97,3 +97,8 @@ void knob_crash_init(void)
 }
 
 const char *knob_crash_last(void) { return s_last; }
+
+static char s_note[96];
+
+void knob_note_set(const char *note) { strlcpy(s_note, note ? note : "", sizeof s_note); }
+const char *knob_note(void) { return s_note; }

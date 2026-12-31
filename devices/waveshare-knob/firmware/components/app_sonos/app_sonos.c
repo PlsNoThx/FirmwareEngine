@@ -104,6 +104,9 @@ static void take_new_art(void)
 {
     uint16_t *px;
     if (!sonos_core_take_art(&px)) return;
+    char note[96];
+    sonos_core_art_note(note, sizeof note);
+    knob_note_set(note);   /* readable on the knob.local page */
     int slot = A.art_cur == 0 ? 1 : 0;
     if (A.art_px[slot]) {
         lv_image_cache_drop(&A.art_dsc[slot]);

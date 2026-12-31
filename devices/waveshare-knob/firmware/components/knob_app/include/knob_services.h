@@ -82,6 +82,9 @@ void knob_update_confirm(void);
 /* ---- Crashes ---- */
 /* What happened the last time the knob crashed, or "". */
 const char *knob_crash_last(void);
+/* A short diagnostic from an app, shown on the knob.local page ("" clears). */
+void knob_note_set(const char *note);
+const char *knob_note(void);
 
 /* ---- Haptics (DRV2605) ---- */
 void knob_haptic_click(void);               /* light tick, e.g. one detent or a tap */

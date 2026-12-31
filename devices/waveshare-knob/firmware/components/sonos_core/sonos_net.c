@@ -144,6 +144,9 @@ int sonos_http_get(const char *url, uint8_t **out, size_t *out_len, size_t max_l
         .crt_bundle_attach = esp_crt_bundle_attach,
         .max_redirection_count = 3,
         .buffer_size = 2048,
+        /* /getaa addresses carry a long encoded track address; the default 512
+         * bytes can't hold the request line. */
+        .buffer_size_tx = 2048,
     };
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (!c) return -1;

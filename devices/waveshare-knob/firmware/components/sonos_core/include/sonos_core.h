@@ -6,6 +6,7 @@
 // the Sonos task: keep it tiny (set a flag), don't touch LVGL from it.
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -95,6 +96,8 @@ void sonos_core_toggle_mute(void);
 // track", clear what you show.
 #define SONOS_ART_SIZE 160
 bool sonos_core_take_art(uint16_t **px);
+// Why the last cover couldn't be shown, or "".
+void sonos_core_art_note(char *out, size_t len);
 
 #ifdef __cplusplus
 }

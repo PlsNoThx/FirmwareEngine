@@ -217,7 +217,7 @@ static const char PAGE[] =
     "let sending=false;"
     "async function poll(){if(!sending)try{const s=await(await fetch('/status')).json();"
     "$('ver').textContent='Running '+s.version;$('bar').value=s.percent;"
-    "$('crash').textContent=s.crash?'Last crash: '+s.crash:'';"
+    "$('crash').textContent=(s.note?s.note+' | ':'')+(s.crash?'Last crash: '+s.crash:'');"
     "if(s.state)say(N[s.state]+(s.state==5?s.error:''))}catch(e){}setTimeout(poll,1000)}"
     "$('gh').onclick=()=>fetch('/github',{method:'POST',headers:{'X-Knob':'1'}});"
     "$('up').onclick=()=>{const f=$('file').files[0];if(!f)return say('Choose a file first');"
@@ -233,16 +233,23 @@ static esp_err_t get_page(httpd_req_t *req)
     return httpd_resp_send(req, PAGE, HTTPD_RESP_USE_STRLEN);
 }
 
-static esp_err_t get_status(httpd_req_t *req)
+/* Keep only what's safe inside a JSON string. */
+static void json_safe(char *out, size_t len, const char *in)
 {
-    /* The crash text comes from a panic: keep only what's safe inside JSON. */
-    static char crash[440], json[640];
-    strlcpy(crash, knob_crash_last(), sizeof crash);
-    for (char *p = crash; *p; p++) {
+    strlcpy(out, in, len);
+    for (char *p = out; *p; p++) {
         if (*p < 0x20 || *p > 0x7e || *p == '"' || *p == '\\') *p = ' ';
     }
-    snprintf(json, sizeof json, "{\"version\":\"%.31s\",\"state\":%d,\"percent\":%d,\"error\":\"%s\",\"crash\":\"%s\"}",
-             esp_app_get_description()->version, (int)s_state, (int)s_percent, s_error, crash);
+}
+
+static esp_err_t get_status(httpd_req_t *req)
+{
+    static char crash[440], note[96], json[768];
+    json_safe(crash, sizeof crash, knob_crash_last());
+    json_safe(note, sizeof note, knob_note());
+    snprintf(json, sizeof json,
+             "{\"version\":\"%.31s\",\"state\":%d,\"percent\":%d,\"error\":\"%s\",\"crash\":\"%s\",\"note\":\"%s\"}",
+             esp_app_get_description()->version, (int)s_state, (int)s_percent, s_error, crash, note);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, json);
 }

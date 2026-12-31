@@ -5,7 +5,6 @@
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "jpeg_decoder.h"
 
 static const char *TAG = "sonos_art";
 
@@ -14,52 +13,38 @@ static inline uint16_t rgb565(uint32_t r, uint32_t g, uint32_t b)
     return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
 }
 
-uint16_t *sonos_art_decode(const uint8_t *jpg, size_t len, int size)
-{
-    if (len < 4 || jpg[0] != 0xFF || jpg[1] != 0xD8) {
-        ESP_LOGW(TAG, "not a JPEG (%02x %02x), skipping", len ? jpg[0] : 0, len > 1 ? jpg[1] : 0);
-        return NULL;
-    }
+/* stb_image rather than the ROM's decoder: music services send progressive
+ * JPEG and PNG covers, which the ROM can't read. Everything goes in PSRAM. */
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#define STBI_NO_STDIO
+#define STBI_NO_LINEAR
+#define STBI_NO_HDR
+#define STBI_NO_THREAD_LOCALS
+#define STBI_MAX_DIMENSIONS 1600
+#define STBI_MALLOC(n) heap_caps_malloc((n), MALLOC_CAP_SPIRAM)
+#define STBI_REALLOC(p, n) heap_caps_realloc((p), (n), MALLOC_CAP_SPIRAM)
+#define STBI_FREE(p) heap_caps_free(p)
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "stb_image.h"
+#pragma GCC diagnostic pop
 
-    esp_jpeg_image_cfg_t cfg = {
-        .indata = (uint8_t *)jpg,
-        .indata_size = (uint32_t)len,
-        .out_format = JPEG_IMAGE_FORMAT_RGB888,
-        .out_scale = JPEG_IMAGE_SCALE_0,
-    };
-    esp_jpeg_image_output_t info;
-    if (esp_jpeg_get_image_info(&cfg, &info) != ESP_OK || info.width == 0 || info.height == 0) {
-        ESP_LOGW(TAG, "can't read JPEG header (progressive?)");
+uint16_t *sonos_art_decode(const uint8_t *img, size_t len, int size, const char **why)
+{
+    int w = 0, h = 0, comp = 0;
+    uint8_t *rgb = stbi_load_from_memory(img, (int)len, &w, &h, &comp, 3);
+    if (!rgb) {
+        *why = stbi_failure_reason();
+        ESP_LOGW(TAG, "can't decode %u bytes (%02x %02x): %s", (unsigned)len, len ? img[0] : 0,
+                 len > 1 ? img[1] : 0, *why);
         return NULL;
     }
-    // Decode at the smallest JPEG scale that's still >= size on the short
-    // side: 1/2, 1/4, 1/8 are nearly free in the decoder and save PSRAM.
-    int short_side = info.width < info.height ? info.width : info.height;
-    static const esp_jpeg_image_scale_t scales[] = {JPEG_IMAGE_SCALE_1_8, JPEG_IMAGE_SCALE_1_4,
-                                                    JPEG_IMAGE_SCALE_1_2, JPEG_IMAGE_SCALE_0};
-    static const int divs[] = {8, 4, 2, 1};
-    int div = 1;
-    for (int i = 0; i < 4; i++) {
-        if (short_side / divs[i] >= size) { cfg.out_scale = scales[i]; div = divs[i]; break; }
-    }
-    int w = info.width / div, h = info.height / div;
-    // tjpgd works in 8x8 (or 16x16) blocks; leave room for the padding
-    size_t cap = (size_t)((w + 16) * (h + 16) * 3);
-    uint8_t *rgb = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
-    if (!rgb) { ESP_LOGW(TAG, "no PSRAM for %dx%d", w, h); return NULL; }
-    cfg.outbuf = rgb;
-    cfg.outbuf_size = (uint32_t)cap;
-    esp_jpeg_image_output_t out;
-    if (esp_jpeg_decode(&cfg, &out) != ESP_OK) {
-        ESP_LOGW(TAG, "decode failed");
-        heap_caps_free(rgb);
-        return NULL;
-    }
-    w = out.width;
-    h = out.height;
 
     uint16_t *dst = heap_caps_malloc((size_t)size * size * 2, MALLOC_CAP_SPIRAM);
-    if (!dst) { heap_caps_free(rgb); return NULL; }
+    if (!dst) { heap_caps_free(rgb); *why = "out of memory"; return NULL; }
 
     // centre crop to a square, then bilinear sample (16.16 fixed point)
     int sq = w < h ? w : h;
