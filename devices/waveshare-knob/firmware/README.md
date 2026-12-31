@@ -65,7 +65,7 @@ components/knob_app/        Knob OS itself
   include/knob_ui.h           shared look: title, placeholder
   launcher.c                  ring, app switching, input dispatch, dim/off when idle
   lock.c                      combination-lock dial at boot
-  board.c                     display (ST77916 QSPI), touch (CST816), knob (PCNT), DRV2605, battery ADC
+  board.c                     display (ST77916 QSPI), touch (CST816), knob (pulse lines), DRV2605, battery ADC
   wifi.c                      station mode (started when needed), scan, forget
   ble.c                       Bluetooth LE scan + remembered devices (NimBLE)
   prefs.c                     saved preferences: haptics, screen timers, lock on/off
@@ -102,6 +102,5 @@ The code builds but has not run on the knob yet. First flash, check:
 - [ ] Screen shows the ring the right way up and colours are right (if red and blue are swapped,
       flip `rgb_ele_order` in `board.c`; if colours are noise, flip `swap_bytes`).
 - [ ] Touch lands where the finger is (if mirrored, swap/invert x/y in `touch_read_raw`).
-- [ ] One knob click moves one app (else change *Encoder counts per click* in menuconfig > Knob OS),
-      clockwise moves forward (else *Reverse knob direction*).
+- [ ] One knob click moves one app, clockwise moves forward (else *Reverse knob direction* in menuconfig > Knob OS).
 - [ ] Haptic click is felt. Battery voltage in Settings looks right (about 3.7-4.2 V).

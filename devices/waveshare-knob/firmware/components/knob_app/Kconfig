@@ -11,14 +11,6 @@ menu "Knob OS"
         string "Wi-Fi password"
         default ""
 
-    config KNOB_ENCODER_COUNTS_PER_DETENT
-        int "Encoder counts per click of the knob"
-        default 4
-        range 1 8
-        help
-            Quadrature counts per detent. If one click moves two steps, raise
-            this; if two clicks move one step, lower it.
-
     config KNOB_ENCODER_REVERSE
         bool "Reverse knob direction"
         default n

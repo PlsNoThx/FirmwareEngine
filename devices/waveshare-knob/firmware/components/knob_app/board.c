@@ -2,13 +2,14 @@
  * board.c - Waveshare ESP32-S3-Knob-Touch-LCD-1.8 hardware: display, touch,
  * encoder, backlight, haptics, battery. Pins come from Waveshare's demo code.
  */
+#include <stdatomic.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "driver/ledc.h"
-#include "driver/pulse_cnt.h"
+#include "knob_decode.h"
 #include "driver/spi_master.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
@@ -49,7 +50,6 @@ static const char *TAG = "knob_board";
 static i2c_master_bus_handle_t s_i2c;
 static i2c_master_dev_handle_t s_touch;
 static i2c_master_dev_handle_t s_haptic;
-static pcnt_unit_handle_t s_pcnt;
 static adc_oneshot_unit_handle_t s_adc;
 static adc_cali_handle_t s_adc_cali;
 static uint8_t s_brightness = 80;
@@ -333,54 +333,40 @@ static void touch_init(lv_display_t *disp)
 }
 
 /* ------------------------------------------------------------------ */
-/* Encoder (quadrature via PCNT)                                        */
+/* Knob (one pulse line per direction, see knob_decode.h)               */
 /* ------------------------------------------------------------------ */
-#define PCNT_LIMIT 1000
-static int s_enc_consumed;
+#define KNOB_SAMPLE_US 3000      /* as Waveshare's driver */
+
+static atomic_int s_clicks;
+static knob_decode_t s_decode;
+
+static void knob_sample(void *arg)
+{
+    int step = knob_decode_sample(&s_decode, gpio_get_level(PIN_ENC_A), gpio_get_level(PIN_ENC_B));
+    if (step) atomic_fetch_add(&s_clicks, step);
+}
 
 static void encoder_init(void)
 {
-    pcnt_unit_config_t ucfg = {
-        .high_limit = PCNT_LIMIT,
-        .low_limit = -PCNT_LIMIT,
-        .flags.accum_count = 1,
+    gpio_config_t io = {
+        .pin_bit_mask = (1ULL << PIN_ENC_A) | (1ULL << PIN_ENC_B),
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
     };
-    ESP_ERROR_CHECK(pcnt_new_unit(&ucfg, &s_pcnt));
-    pcnt_glitch_filter_config_t f = {.max_glitch_ns = 1000};
-    ESP_ERROR_CHECK(pcnt_unit_set_glitch_filter(s_pcnt, &f));
-
-    pcnt_channel_handle_t ca, cb;
-    pcnt_chan_config_t a = {.edge_gpio_num = PIN_ENC_A, .level_gpio_num = PIN_ENC_B};
-    pcnt_chan_config_t b = {.edge_gpio_num = PIN_ENC_B, .level_gpio_num = PIN_ENC_A};
-    ESP_ERROR_CHECK(pcnt_new_channel(s_pcnt, &a, &ca));
-    ESP_ERROR_CHECK(pcnt_new_channel(s_pcnt, &b, &cb));
-    pcnt_channel_set_edge_action(ca, PCNT_CHANNEL_EDGE_ACTION_DECREASE, PCNT_CHANNEL_EDGE_ACTION_INCREASE);
-    pcnt_channel_set_level_action(ca, PCNT_CHANNEL_LEVEL_ACTION_KEEP, PCNT_CHANNEL_LEVEL_ACTION_INVERSE);
-    pcnt_channel_set_edge_action(cb, PCNT_CHANNEL_EDGE_ACTION_INCREASE, PCNT_CHANNEL_EDGE_ACTION_DECREASE);
-    pcnt_channel_set_level_action(cb, PCNT_CHANNEL_LEVEL_ACTION_KEEP, PCNT_CHANNEL_LEVEL_ACTION_INVERSE);
-    gpio_pullup_en(PIN_ENC_A);
-    gpio_pullup_en(PIN_ENC_B);
-
-    /* accum_count needs watch points at the limits to carry overflows */
-    pcnt_unit_add_watch_point(s_pcnt, PCNT_LIMIT);
-    pcnt_unit_add_watch_point(s_pcnt, -PCNT_LIMIT);
-    ESP_ERROR_CHECK(pcnt_unit_enable(s_pcnt));
-    ESP_ERROR_CHECK(pcnt_unit_clear_count(s_pcnt));
-    ESP_ERROR_CHECK(pcnt_unit_start(s_pcnt));
+    ESP_ERROR_CHECK(gpio_config(&io));
+    const esp_timer_create_args_t args = {.callback = knob_sample, .name = "knob"};
+    esp_timer_handle_t timer;
+    ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(timer, KNOB_SAMPLE_US));
 }
 
 int knob_board_encoder_take_detents(void)
 {
-    int count = 0;
-    if (pcnt_unit_get_count(s_pcnt, &count) != ESP_OK) return 0;
-    const int per = CONFIG_KNOB_ENCODER_COUNTS_PER_DETENT;
-    int pending = count - s_enc_consumed;
-    int detents = pending / per;     /* truncates toward zero: partial turns wait */
-    s_enc_consumed += detents * per;
+    int clicks = atomic_exchange(&s_clicks, 0);
 #if CONFIG_KNOB_ENCODER_REVERSE
-    detents = -detents;
+    clicks = -clicks;
 #endif
-    return detents;
+    return clicks;
 }
 
 /* ------------------------------------------------------------------ */

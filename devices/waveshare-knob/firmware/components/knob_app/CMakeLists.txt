@@ -2,7 +2,7 @@ idf_component_register(
     SRCS "launcher.c" "ui.c" "board.c" "wifi.c" "lock.c" "wallpaper_img.c" "prefs.c" "ble.c" "update.c"
     INCLUDE_DIRS "include"
     REQUIRES lvgl esp_lvgl_port esp_wifi esp_netif esp_event nvs_flash
-    PRIV_REQUIRES bt esp_lcd esp_lcd_st77916 esp_driver_i2c esp_driver_ledc esp_driver_pcnt
+    PRIV_REQUIRES bt esp_lcd esp_lcd_st77916 esp_driver_i2c esp_driver_ledc
                   esp_driver_spi esp_driver_gpio esp_adc esp_timer
                   app_update esp_app_format esp_http_server esp_http_client
                   esp_https_ota mbedtls mdns
