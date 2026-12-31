@@ -11,6 +11,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_app_desc.h"
@@ -91,25 +92,80 @@ static void finish(void)
 }
 
 /* ---------------- from GitHub ---------------- */
-static void github_task(void *arg)
+#define URL_MAX 2048
+#define HTTP_BUF 4096   /* GitHub's headers and signed URLs are long */
+
+static char s_location[URL_MAX];
+static char s_why[64];
+
+static esp_err_t on_http(esp_http_client_event_t *e)
 {
-    esp_http_client_config_t http = {
-        .url = CONFIG_KNOB_UPDATE_URL,
+    if (e->event_id == HTTP_EVENT_ON_HEADER && !strcasecmp(e->header_key, "Location")) {
+        strlcpy(s_location, e->header_value, sizeof s_location);
+    }
+    return ESP_OK;
+}
+
+static void http_config(esp_http_client_config_t *c, const char *url)
+{
+    *c = (esp_http_client_config_t){
+        .url = url,
         .crt_bundle_attach = esp_crt_bundle_attach,
         .timeout_ms = 15000,
-        /* GitHub redirects to a long signed URL. */
-        .buffer_size = 4096,
-        .buffer_size_tx = 4096,
+        .buffer_size = HTTP_BUF,
+        .buffer_size_tx = HTTP_BUF,
         .keep_alive_enable = true,
     };
-    esp_https_ota_config_t cfg = {.http_config = &http};
+}
+
+/* GitHub answers with a redirect to another host. Follow it here, one fresh
+ * client per hop, so the download starts on a connection with no leftovers
+ * from the redirect. url holds URL_MAX bytes and ends up as the final one. */
+static bool resolve(char *url)
+{
+    for (int hop = 0; hop < 5; hop++) {
+        esp_http_client_config_t cfg;
+        http_config(&cfg, url);
+        cfg.event_handler = on_http;
+        cfg.disable_auto_redirect = true;
+        s_location[0] = 0;
+        esp_http_client_handle_t c = esp_http_client_init(&cfg);
+        if (!c) return false;
+        int status = -1;
+        if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0) {
+            status = esp_http_client_get_status_code(c);
+        }
+        esp_http_client_cleanup(c);
+        if (status == 200) return true;
+        if (status < 300 || status > 399 || !s_location[0]) {
+            snprintf(s_why, sizeof s_why, status < 0 ? "Couldn't reach GitHub" : "GitHub answered %d", status);
+            return false;
+        }
+        strlcpy(url, s_location, URL_MAX);
+    }
+    strlcpy(s_why, "Too many redirects", sizeof s_why);
+    return false;
+}
+
+static void github_task(void *arg)
+{
+    static char url[URL_MAX];
     esp_https_ota_handle_t ota = NULL;
     esp_app_desc_t desc;
     esp_wifi_set_ps(WIFI_PS_NONE);
 
-    if (esp_https_ota_begin(&cfg, &ota) != ESP_OK) {
-        fail("Couldn't reach the download");
-    } else if (esp_https_ota_get_img_desc(ota, &desc) != ESP_OK || !is_knob_os(&desc)) {
+    strlcpy(url, CONFIG_KNOB_UPDATE_URL, sizeof url);
+    esp_http_client_config_t http;
+    http_config(&http, url);
+    esp_https_ota_config_t cfg = {.http_config = &http};
+
+    if (!resolve(url)) {
+        fail(s_why);
+    } else if (esp_https_ota_begin(&cfg, &ota) != ESP_OK) {
+        fail("The download didn't start");
+    } else if (esp_https_ota_get_img_desc(ota, &desc) != ESP_OK) {
+        fail("Couldn't read the download");
+    } else if (!is_knob_os(&desc)) {
         fail("That isn't a Knob OS build");
     } else if (!memcmp(desc.app_elf_sha256, esp_app_get_description()->app_elf_sha256,
                        sizeof desc.app_elf_sha256)) {
@@ -138,7 +194,7 @@ static void github_task(void *arg)
 void knob_update_from_github(void)
 {
     if (!claim(KNOB_UPDATE_CHECKING)) return;
-    if (xTaskCreate(github_task, "ota_github", 8192, NULL, 5, NULL) != pdPASS) fail("Out of memory");
+    if (xTaskCreate(github_task, "ota_github", 12288, NULL, 5, NULL) != pdPASS) fail("Out of memory");
 }
 
 /* ---------------- from a browser ---------------- */
