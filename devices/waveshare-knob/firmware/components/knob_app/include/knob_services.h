@@ -79,6 +79,10 @@ const char *knob_update_error(void);
 bool knob_update_unconfirmed(void);
 void knob_update_confirm(void);
 
+/* ---- Crashes ---- */
+/* What happened the last time the knob crashed, or "". */
+const char *knob_crash_last(void);
+
 /* ---- Haptics (DRV2605) ---- */
 void knob_haptic_click(void);               /* light tick, e.g. one detent or a tap */
 void knob_haptic_buzz(void);                /* stronger, e.g. confirm/save */

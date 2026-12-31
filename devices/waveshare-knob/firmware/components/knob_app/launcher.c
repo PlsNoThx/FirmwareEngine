@@ -331,6 +331,8 @@ void knob_os_start(const knob_app_t *const *apps, size_t count)
     }
     ESP_ERROR_CHECK(err);
 
+    knob_crash_init();
+
     s_apps = apps;
     s_count = count > MAX_APPS ? MAX_APPS : count;
 

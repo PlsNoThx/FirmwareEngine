@@ -22,3 +22,6 @@ void knob_lock_boot(void);
 bool knob_lock_active(void);
 void knob_lock_input(const knob_input_t *in);
 void knob_lock_tick(void);
+
+/* crash.c: call once NVS is up */
+void knob_crash_init(void);

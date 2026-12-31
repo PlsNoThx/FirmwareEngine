@@ -34,6 +34,7 @@ jobs:
           path: |
             devices/waveshare-knob/firmware/build/knob_os.bin
             devices/waveshare-knob/firmware/build/knob_os_full.bin
+            devices/waveshare-knob/firmware/build/knob_os.elf
   publish:
     needs: build
     runs-on: ubuntu-latest
@@ -48,5 +49,5 @@ jobs:
         run: |
           gh release view knob-latest >/dev/null 2>&1 ||
             gh release create knob-latest --target "$GITHUB_SHA" --title "Knob OS (latest build)" --notes "" --latest=false
-          gh release upload knob-latest knob_os.bin knob_os_full.bin --clobber
+          gh release upload knob-latest knob_os.bin knob_os_full.bin knob_os.elf --clobber
           gh release edit knob-latest --notes "Built from ${GITHUB_SHA::7}. knob_os_full.bin: first install over USB at address 0x0. knob_os.bin: update over Wi-Fi."

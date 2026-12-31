@@ -193,7 +193,7 @@ static lv_display_t *display_init(void)
     esp_lcd_panel_disp_on_off(panel, true);
 
     lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
-    port_cfg.task_stack = 8192;      /* apps build their UI on this stack */
+    port_cfg.task_stack = 12288;      /* apps build their UI on this stack */
     port_cfg.task_affinity = 1;      /* keep Wi-Fi/BT on core 0 */
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
 

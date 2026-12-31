@@ -517,10 +517,10 @@ void sonos_core_start(sonos_cb_t cb, void *ctx)
     S.q = xQueueCreate(16, sizeof(cmd_t));
     S.resp = heap_caps_malloc(RESP_LEN, MALLOC_CAP_SPIRAM);
     if (!S.resp) S.resp = malloc(RESP_LEN);
-    // 6 KB stacks: SOAP buffers are on the heap, but esp_http_client and
-    // the TLS handshake for https art URLs want headroom.
-    xTaskCreate(sonos_task, "sonos", 6144, NULL, 4, &S.task);
-    xTaskCreate(art_task, "sonos_art", 8192, NULL, 2, &S.art_task);
+    // Generous stacks: esp_http_client, logging and (for https art) the TLS
+    // handshake all run on these.
+    xTaskCreate(sonos_task, "sonos", 12288, NULL, 4, &S.task);
+    xTaskCreate(art_task, "sonos_art", 16384, NULL, 2, &S.art_task);
 }
 
 void sonos_core_set_active(bool active)

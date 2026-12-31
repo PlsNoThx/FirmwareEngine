@@ -39,6 +39,8 @@ If it won't connect, hold BOOT while plugging in. This replaces the factory firm
 
 Join Wi-Fi in Settings > Wi-Fi, then open **Settings > Update** and either tap the knob to install the newest build, or open `http://knob.local` on an iPad or phone on the same network (there you can also upload a `knob_os.bin`). The page only works while the Update screen is open.
 
+If the knob ever crashes, the `knob.local` page shows the reason and a backtrace from the last one.
+
 After an update, open any app once to keep it. If the knob restarts before you do, it goes back to the previous build.
 
 GitHub builds and publishes every firmware change on the default branch (`.github/workflows/knob-firmware.yml`).
