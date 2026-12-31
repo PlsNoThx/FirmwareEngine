@@ -461,7 +461,8 @@ static void update_refresh(void)
             snprintf(hint, sizeof hint, "join a network in\nSettings > Wi-Fi");
         } else {
             big = "Tap to update";
-            snprintf(hint, sizeof hint, "or open on your iPad\nknob.local\n%s", knob_wifi_ip());
+            snprintf(hint, sizeof hint, "or open on your iPad\nknob.local\n%s\n\nbuild %s", knob_wifi_ip(),
+                     esp_app_get_description()->version);
         }
         break;
     }
@@ -489,8 +490,8 @@ static void about_update(void)
     if (knob_on_usb()) snprintf(bat, sizeof bat, LV_SYMBOL_CHARGE " plugged in (%.2f V)", knob_battery_volts());
     else if (pct >= 0) snprintf(bat, sizeof bat, "%.2f V, %d%%", knob_battery_volts(), pct);
     else snprintf(bat, sizeof bat, "%.2f V", knob_battery_volts());
-    snprintf(buf, sizeof buf, "Knob OS %s\n\nWi-Fi  %s\nBattery  %s",
-             esp_app_get_description()->version, ip[0] ? ip : "off", bat);
+    snprintf(buf, sizeof buf, "Knob OS\nbuild %s\n\nIP  %s\nBattery  %s",
+             esp_app_get_description()->version, ip[0] ? ip : "connecting...", bat);
     lv_label_set_text(S.hint, buf);
 }
 
@@ -498,6 +499,7 @@ static void build_about(void)
 {
     new_page("About");
     S.hint = knob_ui_hint(S.page, "", 0);
+    knob_wifi_wait_connected(0);   /* so there is an IP to show */
     about_update();
 }
 

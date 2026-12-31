@@ -54,3 +54,10 @@ CONFIG_LV_USE_OBSERVER=y
 
 # If a freshly updated build never gets confirmed, boot the previous one
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Hunting a heap corruption: check blocks on every alloc/free and trap the
+# first write past the end of a stack, so "Last crash" names the culprit
+CONFIG_HEAP_POISONING_COMPREHENSIVE=y
+CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
+CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=4096
