@@ -14,7 +14,9 @@ to come back.
 
 ## Lock
 
-At boot the knob shows a minimal combination dial (0-39, ticks only) around the favicon from
+Off by default; turn it on in Settings > Lock.
+
+When it is on, at boot the knob shows a minimal combination dial (0-39, ticks only) around the favicon from
 ianquimby.com; the number under the marker shows at the top, three dots fill as numbers go in. Turn to the first number, reverse
 direction to enter it, turn to the second, reverse again, turn to the third and stop for a moment
 (a tap also enters the number under the marker). Turning clockwise counts down, like a padlock.

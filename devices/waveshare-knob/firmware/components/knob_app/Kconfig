@@ -34,7 +34,7 @@ menu "Knob OS"
 
     config KNOB_LOCK
         bool "Combination lock at boot (default; Settings can change it)"
-        default y
+        default n
 
     config KNOB_LOCK_DEFAULT_COMBO
         string "Combination until one is set on the device (0-39 each)"
