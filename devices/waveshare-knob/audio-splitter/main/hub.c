@@ -96,6 +96,7 @@ static inline uint64_t time_us_64(void) { return (uint64_t)esp_timer_get_time();
 #define FRAME_UNITS (128ull * 1000000ull * 1000000ull) // samples x 1e12 per SBC frame
 #define TLV_TAG_AUX_DELAY ((uint32_t)'A' << 24 | 'U' << 16 | 'X' << 8 | 'D')
 #define TLV_TAG_AUX_GAIN ((uint32_t)'A' << 24 | 'U' << 16 | 'X' << 8 | 'G')
+#define TLV_TAG_RADIO_OFF ((uint32_t)'R' << 24 | 'O' << 16 | 'F' << 8 | 'F')
 #define TLV_TAG_SPEAKER(i) ((uint32_t)'S' << 24 | 'P' << 16 | 'K' << 8 | ('1' + (i)))
 
 // One fixed SBC configuration for every link, so frames can be forwarded.
@@ -185,6 +186,12 @@ static bool shared_drop_mode = false; // drop for all speakers when one is full
 static bool auto_resync_mode = true;  // resync in quiet gaps
 static bool stall_resync_mode = false; // a stall makes a resync due at once
 static bool scanning;
+// This chip shares one antenna band with the screen chip's Wi-Fi, and searching
+// (or calling a speaker that isn't there) drowns weak Wi-Fi. So it only
+// searches for a while after the knob asks, and the radio can be switched off.
+#define FIND_MS 60000
+static uint32_t find_until_ms; // 0: not asked to find speakers
+static bool radio_off;         // saved in flash; Bluetooth is never powered
 static bool updating; // receiving new firmware; ends in a restart
 // The HCI packet log prints every packet at 115200 baud: while audio streams
 // that stalls BTstack and starves the speakers, so it's switched off on play.
@@ -234,7 +241,7 @@ static void forget_all(void) {
         memset(&spks[i], 0, sizeof spks[i]);
     }
     memset(rejected_addr, 0, sizeof rejected_addr);
-    printf("Forgot the speakers; put a speaker in pairing mode to add it.\n");
+    printf("Forgot the speakers; use Find speakers on the knob to add one.\n");
 }
 
 static int spk_for_cid(uint16_t cid) {
@@ -673,6 +680,19 @@ static void resync(void) {
 }
 
 // --- connection manager ------------------------------------------------------
+static bool finding(void) {
+    if (find_until_ms && (int32_t)(btstack_run_loop_get_time_ms() - find_until_ms) >= 0) find_until_ms = 0;
+    return find_until_ms != 0;
+}
+
+static void find_speakers(void) {
+    if (radio_off) return;
+    printf("Looking for speakers for %d s.\n", FIND_MS / 1000);
+    find_until_ms = btstack_run_loop_get_time_ms() + FIND_MS;
+    memset(rejected_addr, 0, sizeof rejected_addr);
+    last_attempt_ms = 0;
+}
+
 static void start_scan(void) {
     if (scanning) return;
     printf("Scanning for a new speaker (put it in pairing mode)...\n");
@@ -772,10 +792,13 @@ static void manager(btstack_timer_source_t *t) {
     bool playing = phone.streaming;
     for (int i = 0; i < MAX_SPEAKERS; i++)
         if (spks[i].state == B_CONNECTING) return;
+    // Only call or search for speakers when someone could use them.
+    bool asked = finding();
+    if (!asked && !phone.connected) return;
     if (now - last_attempt_ms < (playing ? RETRY_WHILE_PLAYING_MS : RETRY_MS)) return;
     for (int i = 0; i < MAX_SPEAKERS; i++)
         if (spks[i].state == B_IDLE) { last_attempt_ms = now; connect_spk(i); return; }
-    if (known_spks() < MAX_SPEAKERS && !playing) { last_attempt_ms = now; start_scan(); }
+    if (asked && known_spks() < MAX_SPEAKERS && !playing) { last_attempt_ms = now; start_scan(); }
 }
 
 // Case-insensitive "does name contain part".
@@ -819,8 +842,6 @@ static void hci_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
         // control still turns it down on strong links.
         esp_bredr_tx_power_set(ESP_PWR_LVL_N0, ESP_PWR_LVL_P9);
         tx_level = 3;
-        load_spks();
-        load_aux_settings();
         blink(1); // "ready"
         btstack_run_loop_set_timer_handler(&manager_timer, manager);
         btstack_run_loop_set_timer(&manager_timer, 100);
@@ -1092,8 +1113,9 @@ static void sink_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet,
 // --- knob screen link -------------------------------------------------------
 // Knob OS on the ESP32-S3 controls this chip over the wires between them
 // (their RX 48 / TX 38). One text line per command: "?", "resync", "forget",
-// "delay+", "delay-", "vol+", "vol-". Every command is answered with one line:
-// S <phone 0..2> <scanning> <delay ms> <volume %> <state 1> <name 1> <state 2> <name 2>
+// "delay+", "delay-", "vol+", "vol-", "find" (search for speakers for a minute),
+// "radio off", "radio on" (saved, then the chip restarts). Each is answered with:
+// S <phone 0..2> <scanning: 0 no, 1 yes, 2 Bluetooth off> <delay ms> <volume %> <state 1> <name 1> <state 2> <name 2>
 // separated by tabs; state is spk_state_t. A last field holds our version.
 // "ota <bytes>" starts a firmware update instead (chip_ota.h).
 #define LINK_UART UART_NUM_1
@@ -1101,7 +1123,12 @@ static void sink_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet,
 #define LINK_TX_PIN 23
 #define LINK_POLL_MS 50
 
-static btstack_timer_source_t link_timer;
+static btstack_timer_source_t link_timer, restart_timer;
+
+static void restart(btstack_timer_source_t *t) {
+    (void)t;
+    esp_restart();
+}
 
 // The screen font is ASCII only.
 static void set_name(spk_t *b, const char *name) {
@@ -1130,7 +1157,7 @@ static void request_names(void) {
 static void link_reply(void) {
     char line[200];
     int n = snprintf(line, sizeof line, "S\t%d\t%d\t%lu\t%u",
-                     phone.streaming ? 2 : phone.connected ? 1 : 0, scanning,
+                     phone.streaming ? 2 : phone.connected ? 1 : 0, radio_off ? 2 : finding() || scanning,
                      (unsigned long)aux_delay_ms, dac_audio_get_gain());
     for (int i = 0; i < MAX_SPEAKERS; i++)
         n += snprintf(line + n, sizeof line - n, "\t%d\t%s", spks[i].state, spks[i].name);
@@ -1206,12 +1233,27 @@ static void start_update(const char *bytes) {
 // (so it could be replaced again); until then a restart brings the old one back.
 static void confirm_version(void) {
     static bool done;
-    if (done || hci_get_state() != HCI_STATE_WORKING) return;
+    if (done || (!radio_off && hci_get_state() != HCI_STATE_WORKING)) return;
     done = true;
     esp_ota_img_states_t st;
     if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
         st == ESP_OTA_IMG_PENDING_VERIFY)
         esp_ota_mark_app_valid_cancel_rollback();
+}
+
+// Saved, then applied by restarting: Bluetooth comes up (or not) from scratch.
+static void set_radio(bool on) {
+    if (on == !radio_off) return;
+    radio_off = !on;
+    save_setting(TLV_TAG_RADIO_OFF, radio_off);
+    printf("Bluetooth %s; restarting.\n", on ? "on" : "off");
+    link_reply();
+    uart_wait_tx_done(LINK_UART, pdMS_TO_TICKS(200));
+    if (!radio_off) esp_restart();
+    hci_power_control(HCI_POWER_OFF); // say goodbye to the phone and speakers
+    btstack_run_loop_set_timer_handler(&restart_timer, restart);
+    btstack_run_loop_set_timer(&restart_timer, 500);
+    btstack_run_loop_add_timer(&restart_timer);
 }
 
 static void link_command(const char *cmd) {
@@ -1222,6 +1264,9 @@ static void link_command(const char *cmd) {
     else if (!strcmp(cmd, "delay-")) set_aux_delay((int32_t)aux_delay_ms - 10);
     else if (!strcmp(cmd, "vol+")) link_volume(10);
     else if (!strcmp(cmd, "vol-")) link_volume(-10);
+    else if (!strcmp(cmd, "find")) find_speakers();
+    else if (!strcmp(cmd, "radio on")) { confirm_version(); set_radio(true); }
+    else if (!strcmp(cmd, "radio off")) { confirm_version(); set_radio(false); }
     else if (strcmp(cmd, "?")) return; // noise on the line
     else request_names();
     confirm_version();
@@ -1523,5 +1568,14 @@ void hub_main(void) {
     printf("bluetooth-a2dp-splitter (ESP32) starting. Free heap %lu bytes (largest block %lu).\n",
            (unsigned long)heap_caps_get_free_size(MALLOC_CAP_8BIT),
            (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
-    hci_power_control(HCI_POWER_ON);
+
+    load_spks();
+    load_aux_settings();
+    const btstack_tlv_t *t;
+    void *c;
+    tlv(&t, &c);
+    uint32_t off = 0;
+    radio_off = t->get_tag(c, TLV_TAG_RADIO_OFF, (uint8_t *)&off, sizeof off) == sizeof off && off;
+    if (radio_off) printf("Bluetooth is off (switched off from the knob).\n");
+    else hci_power_control(HCI_POWER_ON);
 }

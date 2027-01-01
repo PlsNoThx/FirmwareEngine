@@ -39,7 +39,8 @@ version until the new one has started Bluetooth and heard from the screen chip.
 
 ## 3. Use
 
-1. Put both speakers or headphones in pairing mode near the knob. It finds them.
+1. Put both speakers or headphones in pairing mode near the knob, then on the
+   knob open Share, tap and choose **Find speakers** (it looks for a minute).
 2. On the phone, pair with **Knob Audio Share** and play something.
 
 For the 3.5 mm jack, the S3 chip must be running a Knob OS that hands the DAC

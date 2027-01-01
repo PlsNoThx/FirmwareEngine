@@ -3,8 +3,9 @@
  * ESP32 (../../audio-splitter). This app is only the remote: it talks to that
  * chip over the wires between the two (protocol: see hub.c there).
  *
- * Status page: phone and speakers. Tap for the menu (resync, jack delay, jack
- * volume, forget speakers). Turn to move, tap to choose, swipe down to go back.
+ * Status page: phone and speakers. Tap for the menu (find speakers, resync, jack
+ * delay, jack volume, forget speakers, Bluetooth on/off). The audio chip only
+ * searches when asked: its radio would otherwise drown weak Wi-Fi. Turn to move, tap to choose, swipe down to go back.
  * The serial port and timer exist only while the app is open.
  *
  * Knob OS carries a copy of that chip's firmware. If the chip runs another
@@ -33,8 +34,12 @@
 #define SPEAKERS 2
 
 typedef enum { P_STATUS, P_MENU, P_DELAY, P_VOLUME, P_FORGET, P_UPDATE } page_t;
-enum { M_RESYNC, M_DELAY, M_VOLUME, M_FORGET, M_UPDATE };
-#define MENU_ITEMS "Resync speakers\nJack delay\nJack volume\nForget speakers"
+typedef enum { M_FIND, M_RESYNC, M_DELAY, M_VOLUME, M_FORGET, M_BT_OFF, M_BT_ON, M_UPDATE, M_COUNT } item_t;
+static const char *const ITEM_NAMES[M_COUNT] = {
+    "Find speakers", "Resync speakers", "Jack delay", "Jack volume", "Forget speakers",
+    "Bluetooth off", "Bluetooth on", "Update audio chip",
+};
+#define RADIO_OFF 2        /* the status line's "scanning" field */
 #define RESTART_MS 15000   /* how long the audio chip may take to come back */
 
 typedef enum { U_NONE, U_SENDING, U_SENT, U_FAILED } update_t;
@@ -49,6 +54,8 @@ static struct {
     lv_timer_t *timer;
     page_t cur;
     int menu_sel;
+    item_t items[M_COUNT];  /* what the open menu lists */
+    int n_items;
     char line[200];
     size_t len;
     int64_t asked_ms, heard_ms, entered_ms;
@@ -154,6 +161,12 @@ static void refresh(void)
             lv_label_set_text(S.hint, lost ? "is its firmware flashed?" : "");
             return;
         }
+        if (S.scanning == RADIO_OFF) {
+            lv_label_set_text(S.phone, "Bluetooth off");
+            for (int i = 0; i < SPEAKERS; i++) lv_label_set_text(S.speaker[i], "");
+            lv_label_set_text(S.hint, "tap to turn it on");
+            return;
+        }
         static const char *phone[] = {"No phone", "Phone connected", "Playing"};
         lv_label_set_text(S.phone, phone[S.phone_state >= 0 && S.phone_state <= 2 ? S.phone_state : 0]);
         bool empty = false;
@@ -170,8 +183,9 @@ static void refresh(void)
             lv_obj_set_style_text_color(S.speaker[i], lv_color_hex(S.state[i] >= 3 ? KNOB_UI_FG : KNOB_UI_DIM), 0);
         }
         if (update_offered() && S.phone_state != 2) lv_label_set_text(S.hint, "update ready, tap for options");
-        else lv_label_set_text(S.hint, empty && S.phone_state == 2 ? "pause to find speakers"
-                                  : empty ? "put speakers in pairing mode" : "tap for options");
+        else if (S.scanning) lv_label_set_text(S.hint, S.phone_state == 2 ? "pause to find speakers"
+                                               : empty ? "put speakers in pairing mode" : "tap for options");
+        else lv_label_set_text(S.hint, empty ? "tap to find speakers" : "tap for options");
     } else if (S.cur == P_DELAY) {
         if (S.known) lv_label_set_text_fmt(S.big, "%d ms", S.delay);
     } else if (S.cur == P_VOLUME) {
@@ -201,6 +215,25 @@ static lv_obj_t *line_label(int y)
     return l;
 }
 
+/* A chip on another version may not know "find" and "radio", so they are only
+ * listed once it runs ours. */
+static void fill_menu(char *text, size_t size)
+{
+    bool off = S.known && S.scanning == RADIO_OFF, ours = S.known && same_version();
+    S.n_items = 0;
+    if (off) {
+        S.items[S.n_items++] = M_BT_ON;
+    } else {
+        if (ours) S.items[S.n_items++] = M_FIND;
+        for (item_t i = M_RESYNC; i <= M_FORGET; i++) S.items[S.n_items++] = i;
+        if (ours) S.items[S.n_items++] = M_BT_OFF;
+    }
+    if (update_offered()) S.items[S.n_items++] = M_UPDATE;
+    size_t n = 0;
+    for (int i = 0; i < S.n_items && n < size; i++)
+        n += snprintf(text + n, size - n, "%s%s", i ? "\n" : "", ITEM_NAMES[S.items[i]]);
+}
+
 static void show(page_t page)
 {
     S.cur = page;
@@ -218,10 +251,13 @@ static void show(page_t page)
         for (int i = 0; i < SPEAKERS; i++) S.speaker[i] = line_label(5 + i * 40);
         S.hint = knob_ui_hint(S.page, "", 120);
         break;
-    case P_MENU:
-        S.menu = knob_ui_menu(S.page, update_offered() ? MENU_ITEMS "\nUpdate audio chip" : MENU_ITEMS, 3);
-        lv_roller_set_selected(S.menu, S.menu_sel, LV_ANIM_OFF);
+    case P_MENU: {
+        char text[160];
+        fill_menu(text, sizeof text);
+        S.menu = knob_ui_menu(S.page, text, 3);
+        lv_roller_set_selected(S.menu, S.menu_sel < S.n_items ? S.menu_sel : 0, LV_ANIM_OFF);
         break;
+    }
     case P_DELAY:
     case P_VOLUME:
         knob_ui_title(S.page, page == P_DELAY ? "Jack delay" : "Jack volume", ACCENT);
@@ -311,11 +347,16 @@ static bool input(const knob_input_t *in)
             show(P_MENU);
         } else if (S.cur == P_MENU) {
             S.menu_sel = lv_roller_get_selected(S.menu);
-            if (S.menu_sel == M_RESYNC) { send("resync"); show(P_STATUS); }
-            else if (S.menu_sel == M_DELAY) show(P_DELAY);
-            else if (S.menu_sel == M_VOLUME) show(P_VOLUME);
-            else if (S.menu_sel == M_FORGET) show(P_FORGET);
-            else { start_update(); show(P_UPDATE); }
+            switch (S.items[S.menu_sel < S.n_items ? S.menu_sel : 0]) {
+            case M_FIND: send("find"); show(P_STATUS); break;
+            case M_RESYNC: send("resync"); show(P_STATUS); break;
+            case M_DELAY: show(P_DELAY); break;
+            case M_VOLUME: show(P_VOLUME); break;
+            case M_FORGET: show(P_FORGET); break;
+            case M_BT_OFF: send("radio off"); S.known = false; S.entered_ms = now_ms(); show(P_STATUS); break;
+            case M_BT_ON: send("radio on"); S.known = false; S.entered_ms = now_ms(); show(P_STATUS); break;
+            default: start_update(); show(P_UPDATE); break;
+            }
         } else if (S.cur == P_FORGET) {
             send("forget");
             show(P_STATUS);
