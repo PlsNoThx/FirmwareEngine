@@ -59,6 +59,7 @@ static adc_cali_handle_t s_adc_cali;
 static uint8_t s_brightness = 80;
 static bool s_backlight_dimmed;
 static esp_lcd_panel_handle_t s_panel;
+static uint8_t s_turns;        /* picture rotation, quarter turns clockwise */
 
 /* ------------------------------------------------------------------ */
 /* I2C                                                                 */
@@ -226,6 +227,42 @@ static lv_display_t *display_init(void)
     return disp;
 }
 
+/* Rotation is done by the panel itself (no extra drawing work), so LVGL keeps
+ * drawing as if upright and touches are turned back to match. */
+static void apply_rotation(void)
+{
+    esp_lcd_panel_swap_xy(s_panel, s_turns & 1);
+    esp_lcd_panel_mirror(s_panel, s_turns == 1 || s_turns == 2, s_turns >= 2);
+}
+
+static void load_rotation(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("knob", NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, "rotate", &s_turns);
+        nvs_close(h);
+    }
+    s_turns &= 3;
+}
+
+void knob_display_set_rotation(uint16_t degrees)
+{
+    s_turns = (degrees / 90) & 3;
+    if (lvgl_port_lock(0)) {
+        apply_rotation();
+        lv_obj_invalidate(lv_screen_active());   /* redraw what the panel holds */
+        lvgl_port_unlock();
+    }
+    nvs_handle_t h;
+    if (nvs_open("knob", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "rotate", s_turns);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+uint16_t knob_display_get_rotation(void) { return s_turns * 90; }
+
 /* ------------------------------------------------------------------ */
 /* Touch (CST816) -> LVGL pointer + knob gestures                       */
 /* ------------------------------------------------------------------ */
@@ -251,8 +288,13 @@ static bool touch_read_raw(int16_t *x, int16_t *y)
     int16_t ty = ((d[5] & 0x0F) << 8) | d[6];
     if (tx >= LCD_RES) tx = LCD_RES - 1;
     if (ty >= LCD_RES) ty = LCD_RES - 1;
-    *x = tx;
-    *y = ty;
+    /* from where the finger is on the glass to where that is in the picture */
+    switch (s_turns) {
+    case 1:  *x = ty;               *y = LCD_RES - 1 - tx; break;
+    case 2:  *x = LCD_RES - 1 - tx; *y = LCD_RES - 1 - ty; break;
+    case 3:  *x = LCD_RES - 1 - ty; *y = tx;               break;
+    default: *x = tx;               *y = ty;               break;
+    }
     return true;
 }
 
@@ -483,6 +525,11 @@ void knob_board_init(void)
     backlight_init();
     i2c_init();
     lv_display_t *disp = display_init();
+    load_rotation();
+    if (lvgl_port_lock(0)) {   /* before anything is drawn */
+        apply_rotation();
+        lvgl_port_unlock();
+    }
     touch_init(disp);
     encoder_init();
     haptic_init();

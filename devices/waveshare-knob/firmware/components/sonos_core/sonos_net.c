@@ -191,7 +191,7 @@ int sonos_http_get(const char *url, uint8_t **out, size_t *out_len, size_t max_l
         *out_len = got;
     } else {
         heap_caps_free(buf);
-        ESP_LOGW(TAG, "GET art failed (%d)", status);
+        ESP_LOGW(TAG, "GET failed (%d)", status);
     }
     return status;
 }

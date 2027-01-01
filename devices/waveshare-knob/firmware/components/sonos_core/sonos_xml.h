@@ -32,7 +32,7 @@ bool sx_ip_from_url(const char *url, char *out, size_t out_len);
 // ---- Zone group topology ------------------------------------------------
 
 #define SX_MAX_GROUPS 16
-#define SX_MAX_MEMBERS 8
+#define SX_MAX_MEMBERS 16
 
 typedef struct {
     char uuid[40];

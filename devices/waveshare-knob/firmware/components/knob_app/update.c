@@ -16,7 +16,9 @@
 #include "freertos/task.h"
 #include "esp_app_desc.h"
 #include "esp_app_format.h"
+#include "esp_attr.h"
 #include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_http_client.h"
@@ -268,10 +270,40 @@ static void github_task(void *arg)
     vTaskDelete(NULL);
 }
 
+/* ---- low memory: restart and update before any app has started ---------- */
+#define DOWNLOAD_STACK 12288
+/* Internal RAM in one piece for the task's stack, and then some for TLS. */
+#define DOWNLOAD_ROOM  (DOWNLOAD_STACK + 16 * 1024)
+#define BOOT_UPDATE    0x55504454u          /* "UPDT" */
+static RTC_NOINIT_ATTR uint32_t s_boot_update;
+
+static bool start_download(void)
+{
+    return xTaskCreate(github_task, "ota_github", DOWNLOAD_STACK, NULL, 5, NULL) == pdPASS;
+}
+
 void knob_update_from_github(void)
 {
     if (!claim(KNOB_UPDATE_CHECKING)) return;
-    if (xTaskCreate(github_task, "ota_github", 12288, NULL, 5, NULL) != pdPASS) fail("Out of memory");
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) >= DOWNLOAD_ROOM && start_download()) return;
+    ESP_LOGW(TAG, "not enough memory here; restarting to update");
+    /* restarting an unconfirmed build would roll it back */
+    knob_update_confirm();
+    s_boot_update = BOOT_UPDATE;
+    if (xTaskCreate(restart_task, "restart", 2048, NULL, 5, NULL) != pdPASS) esp_restart();
+}
+
+bool knob_update_boot_requested(void)
+{
+    bool yes = esp_reset_reason() == ESP_RST_SW && s_boot_update == BOOT_UPDATE;
+    s_boot_update = 0;   /* once: whatever happens, the next start is normal */
+    return yes;
+}
+
+void knob_update_boot_start(void)
+{
+    /* no memory check here: this is as good as it gets, so it can't loop */
+    if (claim(KNOB_UPDATE_CHECKING) && !start_download()) fail("Out of memory");
 }
 
 /* ---------------- from a browser ---------------- */
