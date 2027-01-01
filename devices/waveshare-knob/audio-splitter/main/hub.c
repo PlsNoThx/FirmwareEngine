@@ -8,7 +8,7 @@
 // source for each speaker. Every link is pinned to the same SBC settings
 // (44.1 kHz, joint stereo, 16 blocks, 8 subbands, loudness), so the source's
 // SBC frames are forwarded to the speakers as-is: no decode/re-encode, no
-// quality loss.
+// quality loss. Only the stereo split re-encodes: each speaker gets one side.
 //
 // The audio is also SBC-decoded and played on the 3.5 mm jack (see
 // dac_audio.c), held back by a saved delay so it lines up with the speakers.
@@ -36,7 +36,9 @@
 
 #include "btstack.h"
 #include "btstack_tlv.h"
+#include "classic/btstack_sbc_bluedroid.h"
 #include "chip_ota.h"
+#include "clips.h"
 #include "dac_audio.h"
 #include "splitter_config.h"
 #include "hci_dump.h"
@@ -57,7 +59,7 @@
 #define PIN_LED ((gpio_num_t)ESP32_PIN_LED)       // -1 = none
 static inline uint32_t time_us_32(void) { return (uint32_t)esp_timer_get_time(); }
 static inline uint64_t time_us_64(void) { return (uint64_t)esp_timer_get_time(); }
-#define SBC_STORAGE_SIZE 1030
+#define SBC_STORAGE_SIZE (RADIO_PAYLOAD_MAX + 1)
 #define QUEUE_PACKETS 10 // per speaker (~70 frames, ~200 ms of slack)
 #define INQUIRY_DURATION 8
 #define RETRY_MS 3000
@@ -101,6 +103,7 @@ static inline uint64_t time_us_64(void) { return (uint64_t)esp_timer_get_time();
 #define TLV_TAG_AUX_DELAY ((uint32_t)'A' << 24 | 'U' << 16 | 'X' << 8 | 'D')
 #define TLV_TAG_AUX_GAIN ((uint32_t)'A' << 24 | 'U' << 16 | 'X' << 8 | 'G')
 #define TLV_TAG_RADIO_OFF ((uint32_t)'R' << 24 | 'O' << 16 | 'F' << 8 | 'F')
+#define TLV_TAG_SPLIT ((uint32_t)'S' << 24 | 'P' << 16 | 'L' << 8 | 'T')
 #define TLV_TAG_SPEAKER(i) ((uint32_t)'S' << 24 | 'P' << 16 | 'K' << 8 | ('1' + (i)))
 
 // One fixed SBC configuration for every link, so frames can be forwarded.
@@ -146,6 +149,14 @@ typedef struct {
     bool pausing; // pause sent, waiting for STREAM_SUSPENDED
     bool saved;   // has streamed before (remembered in flash)
     char name[32]; // for the knob screen, empty until asked
+    // Volume, over AVRCP. Without that the speaker stays wherever it starts, and
+    // the phone can only make the sound quieter from there.
+    uint16_t avrcp_cid;
+    uint8_t avrcp_tries;
+    uint32_t ready_ms;    // stream set up / last AVRCP attempt
+    int8_t vol;           // percent, -1 = not known
+    int8_t vol_want;      // to be sent, -1 = nothing
+    uint32_t vol_set_ms;  // when we last changed it
     uint16_t delay_ms; // the speaker's own buffering, as it reports it; 0 = not reported
 } spk_t;
 static spk_t spks[MAX_SPEAKERS];
@@ -163,6 +174,11 @@ static struct {
     uint32_t packets_in, frames_in, bad_packets;
     uint32_t last_in_ms, max_gap_ms;
     uint8_t bitpool_min, bitpool_max; // seen in frames since the last status
+    uint16_t avrcp_cid;
+    bd_addr_t avrcp_addr; // can connect before the audio does, so check whose it is
+    uint8_t avrcp_tries;
+    uint32_t ready_ms;
+    int8_t playing;       // 1/0 as the phone says, -1 = not known
     uint32_t reported_ms; // delay last reported to the phone, 0 = none yet
 } phone;
 
@@ -198,6 +214,14 @@ static bool scanning;
 #define FIND_MS 60000
 static uint32_t find_until_ms; // 0: not asked to find speakers
 static bool radio_off;         // saved in flash; Bluetooth is never powered
+// A test sound from clips.c playing instead of the phone.
+static struct {
+    int id; // CLIP_NONE = off
+    bool waiting; // for the speakers to connect
+    uint32_t pos, deadline_ms;
+} clip;
+#define CLIP_WAIT_MS 12000
+#define CLIP_TAIL (SAMPLES_PER_FRAME * 200) // silence after it, so the end isn't cut
 static bool updating; // receiving new firmware; ends in a restart
 // The HCI packet log prints every packet at 115200 baud: while audio streams
 // that stalls BTstack and starves the speakers, so it's switched off on play.
@@ -269,6 +293,9 @@ static int known_spks(void) {
 }
 
 // --- forwarding --------------------------------------------------------------
+// The phone or a test sound is feeding the FIFO.
+static bool audio_on(void) { return phone.streaming || (clip.id && !clip.waiting); }
+
 static void spk_reset_queue(spk_t *b) {
     b->q_head = b->q_count = 0;
     b->tail_open = false;
@@ -359,9 +386,16 @@ static uint32_t aux_delay_frames(void) {
     return total > dma ? total - dma : 0;
 }
 
+static int16_t pcm[SAMPLES_PER_FRAME * 2]; // the frame just decoded, for the stereo split
+static bool pcm_valid;
+
 static void aux_pcm(int16_t *data, int num_frames, int num_channels, int sample_rate, void *ctx) {
     (void)sample_rate;
     (void)ctx;
+    if (num_frames == SAMPLES_PER_FRAME && num_channels == 2) {
+        memcpy(pcm, data, sizeof pcm);
+        pcm_valid = true;
+    }
     for (int i = 0; i < num_frames; i++) {
         int16_t l = data[i * num_channels], r = num_channels > 1 ? data[i * num_channels + 1] : l;
         if (l <= SILENCE_LEVEL && l >= -SILENCE_LEVEL && r <= SILENCE_LEVEL && r >= -SILENCE_LEVEL) {
@@ -377,6 +411,51 @@ static void aux_pcm(int16_t *data, int num_frames, int num_channels, int sample_
 // Top the queue up with silence to the given depth.
 static void aux_fill_to(uint32_t target) {
     for (uint32_t q = dac_audio_queued_frames(); q < target; q++) { dac_audio_push(0, 0); aux_silence_total++; }
+}
+
+// --- stereo split --------------------------------------------------------------
+// Each speaker gets one side of the music on both of its channels. That takes
+// new SBC frames, one encoder per speaker, in the same format as the phone's.
+enum { SPLIT_OFF, SPLIT_LR, SPLIT_RL, SPLIT_COUNT }; // speaker 1 left / speaker 1 right
+static uint32_t split_mode;
+static btstack_sbc_encoder_bluedroid_t enc_state[MAX_SPEAKERS + 1]; // the last one: test sounds
+#define ENC_CLIP MAX_SPEAKERS
+static const btstack_sbc_encoder_t *enc[MAX_SPEAKERS + 1];
+static uint64_t encode_us;
+
+static void enc_reset(int i) {
+    enc[i] = btstack_sbc_encoder_bluedroid_init_instance(&enc_state[i]);
+    enc[i]->configure(&enc_state[i], SBC_MODE_STANDARD, 16, 8, SBC_ALLOCATION_METHOD_LOUDNESS, 44100,
+                      SOURCE_MAX_BITPOOL, SBC_CHANNEL_MODE_JOINT_STEREO);
+}
+
+static int encode(int i, const int16_t *lr, uint8_t *out) {
+    uint32_t t0 = time_us_32();
+    enc[i]->encode_signed_16(&enc_state[i], lr, out);
+    encode_us += time_us_32() - t0;
+    return enc[i]->sbc_buffer_length(&enc_state[i]);
+}
+
+static void set_split(uint32_t mode) {
+    if (mode >= SPLIT_COUNT || mode == split_mode) return;
+    split_mode = mode;
+    for (int i = 0; i < MAX_SPEAKERS; i++) enc_reset(i);
+    printf("Stereo split: %s\n", mode == SPLIT_OFF ? "off" : mode == SPLIT_LR ? "speaker 1 left" : "speaker 1 right");
+}
+
+// With one speaker alone, half the music would be missing: both sides then.
+static bool split_active(void) {
+    if (split_mode == SPLIT_OFF || !pcm_valid) return false;
+    for (int i = 0; i < MAX_SPEAKERS; i++)
+        if (spks[i].state != B_STREAMING) return false;
+    return MAX_SPEAKERS == 2;
+}
+
+static int split_frame(int i, uint8_t *out) {
+    int16_t one[SAMPLES_PER_FRAME * 2];
+    int side = (i == 0) == (split_mode == SPLIT_LR) ? 0 : 1;
+    for (int n = 0; n < SAMPLES_PER_FRAME; n++) one[2 * n] = one[2 * n + 1] = pcm[2 * n + side];
+    return encode(i, one, out);
 }
 
 // --- steady feed: FIFO + pacer ---------------------------------------------
@@ -423,24 +502,32 @@ static void release_frame(void) {
     fifo_tail++;
     released_total++;
     uint32_t t0 = time_us_32();
+    pcm_valid = false;
     sbc_dec->decode_signed_16(&sbc_dec_state, 0, (uint8_t *)f, len); // AUX
     decode_us += time_us_32() - t0;
     if (resyncing) return; // speakers are restarting; they skip these frames
-    bool fits = true;
+    bool fits = true, split = split_active();
     for (int i = 0; i < MAX_SPEAKERS; i++)
         if (shared_drop_mode && spks[i].state == B_STREAMING && !spk_can_take(&spks[i], len)) fits = false;
     for (int i = 0; i < MAX_SPEAKERS; i++) {
         if (spks[i].state != B_STREAMING) continue;
-        if (fits) spk_add_frame(&spks[i], f, len); // drops a full speaker's frame itself
+        if (split) {
+            uint8_t side[FRAME_BYTES_MAX];
+            spk_add_frame(&spks[i], side, split_frame(i, side));
+        } else if (fits) spk_add_frame(&spks[i], f, len); // drops a full speaker's frame itself
         else spks[i].frames_dropped++;
     }
     if (!fits) shared_drops++;
 }
 
+static void clip_stop(void);
+static void clip_feed(void);
+
 static void pace_tick(btstack_timer_source_t *t) {
     btstack_run_loop_set_timer(t, PACE_TICK_MS);
     btstack_run_loop_add_timer(t);
-    if (!phone.streaming) { pacing = false; return; }
+    if (clip.id) clip_feed();
+    if (!audio_on()) { pacing = false; return; }
     uint64_t now = time_us_64();
     if (!pacing) {
         if (fifo_count() < jitter_frames()) return;
@@ -465,6 +552,7 @@ static void pace_tick(btstack_timer_source_t *t) {
     while (pace_acc >= FRAME_UNITS) {
         pace_acc -= FRAME_UNITS;
         if (!fifo_count()) {
+            if (clip.id) { clip_stop(); return; } // played to the end
             // A phone gap longer than the buffer. Wait for it to refill; the
             // speakers may have re-buffered, so resync at the next quiet gap.
             pace_starved++;
@@ -506,7 +594,7 @@ static void pace_tick(btstack_timer_source_t *t) {
 // and the AUX together, so it doesn't change their alignment. The AUX plays
 // at the pacer's rate plus a small fix that holds its queue at the delay.
 static void aux_steer(void) {
-    if (!phone.streaming || !pacing || !fifo_n || !fill_count) {
+    if (!audio_on() || !pacing || !fifo_n || !fill_count) {
         dac_audio_set_rate_trim_ppm(pace_trim_ppm);
         return;
     }
@@ -572,7 +660,7 @@ static void set_aux_delay(int32_t ms) {
     aux_delay_ms = (uint32_t)ms;
     // Apply the change exactly and at once: silence in to go later, skip
     // audio to go earlier. The smoothed measurement moves with it.
-    if (phone.streaming) {
+    if (audio_on()) {
         if (delta > 0) aux_fill_to(dac_audio_queued_frames() + (uint32_t)delta);
         else aux_skip += (uint32_t)-delta;
     }
@@ -589,7 +677,7 @@ static void blink(int n);
 // In a quiet gap (between songs, a pause in speech), restart the speakers
 // together if it's been a while or a speaker stalled since the last resync.
 static void maybe_auto_resync(void) {
-    if (!AUTO_RESYNC_INTERVAL_MS || !auto_resync_mode || resyncing || silent_frames < SILENCE_RESYNC_MS * 441 / 10)
+    if (!AUTO_RESYNC_INTERVAL_MS || !auto_resync_mode || clip.id || resyncing || silent_frames < SILENCE_RESYNC_MS * 441 / 10)
         return;
     int streaming = 0;
     for (int i = 0; i < MAX_SPEAKERS; i++) streaming += spks[i].state == B_STREAMING;
@@ -675,7 +763,7 @@ static void resync_step(void) {
 static bool resync_retried;
 
 static void resync(void) {
-    if (!phone.streaming) return;
+    if (!audio_on()) return;
     resync_retried = false;
     last_resync_ms = btstack_run_loop_get_time_ms();
     resync_wanted = false;
@@ -683,6 +771,186 @@ static void resync(void) {
     resyncing = true;
     resync_started_ms = btstack_run_loop_get_time_ms();
     resync_step();
+}
+
+// --- test sounds ---------------------------------------------------------------
+static void clip_stop(void) {
+    if (!clip.id) return;
+    clip.id = CLIP_NONE;
+    if (phone.streaming) return; // the phone took over
+    fifo_reset();
+    resyncing = false;
+    pause_spks();
+}
+
+static void clip_start(int id) {
+    if (phone.streaming || id <= CLIP_NONE || id >= CLIP_COUNT) return;
+    clip_stop();
+    clip.id = id;
+    clip.waiting = true;
+    clip.pos = 0;
+    clip.deadline_ms = btstack_run_loop_get_time_ms() + CLIP_WAIT_MS;
+    last_attempt_ms = 0; // the manager calls the speakers now
+}
+
+// Every pacer tick: keep the FIFO as full as the phone would.
+static void clip_feed(void) {
+    if (clip.waiting) {
+        bool ready = true;
+        for (int i = 0; i < MAX_SPEAKERS; i++)
+            if (spks[i].state == B_IDLE || spks[i].state == B_CONNECTING) ready = false;
+        if (!ready && !radio_off && (int32_t)(btstack_run_loop_get_time_ms() - clip.deadline_ms) < 0) return;
+        clip.waiting = false;
+        enc_reset(ENC_CLIP);
+        fifo_reset();
+        resync(); // starts whichever speakers are here
+    }
+    if (resyncing && !clip.pos) return; // or its start would be lost
+    // A few at a time: making them takes longer than playing them leaves spare.
+    for (int n = 0; n < 4 && fifo_count() <= jitter_frames() && clip.pos < clip_length(clip.id) + CLIP_TAIL; n++) {
+        int16_t lr[SAMPLES_PER_FRAME * 2];
+        uint8_t frame[FRAME_BYTES_MAX];
+        clip_render(clip.id, clip.pos, lr, SAMPLES_PER_FRAME);
+        fifo_push(frame, encode(ENC_CLIP, lr, frame));
+        clip.pos += SAMPLES_PER_FRAME;
+    }
+}
+
+// --- volume and playback, over AVRCP ------------------------------------------
+#define AVRCP_TRIES 3
+#define VOL_SETTLE_MS 1500 // a speaker's reports lag behind our changes this long
+
+static uint16_t phone_avrcp(void) {
+    return phone.connected && bd_addr_cmp(phone.avrcp_addr, phone.addr) == 0 ? phone.avrcp_cid : 0;
+}
+
+// Headphones and phones usually open this link themselves; if not, we do.
+static void avrcp_tend(bool ready, const bd_addr_t addr, uint16_t cid, uint8_t *tries, uint32_t *since_ms) {
+    uint32_t now = btstack_run_loop_get_time_ms();
+    if (!ready || cid || *tries >= AVRCP_TRIES || now - *since_ms < (*tries ? 8000 : 2000)) return;
+    ++*tries;
+    *since_ms = now;
+    uint16_t unused;
+    bd_addr_t a;
+    bd_addr_copy(a, addr);
+    avrcp_connect(a, &unused);
+}
+
+static void avrcp_tend_all(void) {
+    avrcp_tend(phone.connected, phone.addr, phone_avrcp(), &phone.avrcp_tries, &phone.ready_ms);
+    for (int i = 0; i < MAX_SPEAKERS; i++)
+        avrcp_tend(spks[i].state >= B_CONNECTED, spks[i].addr, spks[i].avrcp_cid, &spks[i].avrcp_tries, &spks[i].ready_ms);
+}
+
+static void change_volume(int i, int percent) {
+    spk_t *b = &spks[i];
+    if (!b->avrcp_cid) return;
+    int v = (b->vol_want >= 0 ? b->vol_want : b->vol >= 0 ? b->vol : 30) + percent;
+    b->vol_want = (int8_t)(v < 0 ? 0 : v > 100 ? 100 : v);
+}
+
+// Turning the knob makes many small changes: send the latest when there's room.
+static void send_volumes(void) {
+    for (int i = 0; i < MAX_SPEAKERS; i++) {
+        spk_t *b = &spks[i];
+        if (!b->avrcp_cid || b->vol_want < 0) continue;
+        if (avrcp_controller_set_absolute_volume(b->avrcp_cid, (uint8_t)((b->vol_want * 127 + 50) / 100)) != ERROR_CODE_SUCCESS)
+            continue; // busy: next time
+        b->vol = b->vol_want;
+        b->vol_want = -1;
+        b->vol_set_ms = btstack_run_loop_get_time_ms();
+    }
+}
+
+static bool phone_playing(void) { return phone.playing >= 0 ? phone.playing : phone.streaming; }
+
+static void play_pause(void) {
+    if (!phone_avrcp()) return;
+    bool play = !phone_playing();
+    if ((play ? avrcp_controller_play(phone.avrcp_cid) : avrcp_controller_pause(phone.avrcp_cid)) == ERROR_CODE_SUCCESS &&
+        phone.playing >= 0)
+        phone.playing = play; // until the phone says
+}
+
+static int spk_for_avrcp(uint16_t cid) {
+    for (int i = 0; i < MAX_SPEAKERS; i++)
+        if (cid && spks[i].avrcp_cid == cid) return i;
+    return -1;
+}
+
+static void avrcp_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
+    (void)channel;
+    (void)size;
+    if (packet_type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != HCI_EVENT_AVRCP_META) return;
+    bd_addr_t addr;
+    uint16_t cid;
+    int i;
+    switch (hci_event_avrcp_meta_get_subevent_code(packet)) {
+    case AVRCP_SUBEVENT_CONNECTION_ESTABLISHED:
+        if (avrcp_subevent_connection_established_get_status(packet) != ERROR_CODE_SUCCESS) break;
+        cid = avrcp_subevent_connection_established_get_avrcp_cid(packet);
+        avrcp_subevent_connection_established_get_bd_addr(packet, addr);
+        i = spk_for_addr(addr);
+        if (i >= 0) {
+            spks[i].avrcp_cid = cid;
+            spks[i].vol = spks[i].vol_want = -1;
+            avrcp_controller_enable_notification(cid, AVRCP_NOTIFICATION_EVENT_VOLUME_CHANGED);
+            printf("Speaker %d: volume control connected.\n", i + 1);
+        } else {
+            phone.avrcp_cid = cid;
+            bd_addr_copy(phone.avrcp_addr, addr);
+            phone.playing = -1;
+            avrcp_controller_enable_notification(cid, AVRCP_NOTIFICATION_EVENT_PLAYBACK_STATUS_CHANGED);
+            printf("Source: playback control connected.\n");
+        }
+        break;
+    case AVRCP_SUBEVENT_CONNECTION_RELEASED:
+        cid = avrcp_subevent_connection_released_get_avrcp_cid(packet);
+        i = spk_for_avrcp(cid);
+        if (i >= 0) { spks[i].avrcp_cid = 0; spks[i].vol = spks[i].vol_want = -1; }
+        else if (cid == phone.avrcp_cid) { phone.avrcp_cid = 0; phone.playing = -1; }
+        break;
+    default:
+        break;
+    }
+}
+
+static void avrcp_controller_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
+    (void)channel;
+    (void)size;
+    if (packet_type != HCI_EVENT_PACKET || hci_event_packet_get_type(packet) != HCI_EVENT_AVRCP_META) return;
+    int i;
+    switch (hci_event_avrcp_meta_get_subevent_code(packet)) {
+    case AVRCP_SUBEVENT_NOTIFICATION_VOLUME_CHANGED:
+        i = spk_for_avrcp(avrcp_subevent_notification_volume_changed_get_avrcp_cid(packet));
+        if (i < 0 || spks[i].vol_want >= 0) break;
+        if (spks[i].vol_set_ms && btstack_run_loop_get_time_ms() - spks[i].vol_set_ms < VOL_SETTLE_MS) break;
+        spks[i].vol = (int8_t)(((avrcp_subevent_notification_volume_changed_get_absolute_volume(packet) & 127) * 100 + 63) / 127);
+        printf("Speaker %d: volume %d %%\n", i + 1, spks[i].vol);
+        break;
+    case AVRCP_SUBEVENT_SET_ABSOLUTE_VOLUME_RESPONSE:
+        i = spk_for_avrcp(avrcp_subevent_set_absolute_volume_response_get_avrcp_cid(packet));
+        if (i >= 0 && avrcp_subevent_set_absolute_volume_response_get_command_type(packet) != AVRCP_CTYPE_RESPONSE_ACCEPTED) {
+            printf("Speaker %d: refuses volume changes.\n", i + 1);
+            spks[i].vol = -1;
+        }
+        break;
+    case AVRCP_SUBEVENT_NOTIFICATION_PLAYBACK_STATUS_CHANGED:
+        if (avrcp_subevent_notification_playback_status_changed_get_avrcp_cid(packet) != phone.avrcp_cid) break;
+        phone.playing = avrcp_subevent_notification_playback_status_changed_get_play_status(packet) == AVRCP_PLAYBACK_STATUS_PLAYING;
+        break;
+    default:
+        break;
+    }
+}
+
+// Headphone buttons land here. They are not passed on: taking one person's
+// earbud out would pause the other's music.
+static void avrcp_target_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
+    (void)packet_type;
+    (void)channel;
+    (void)packet;
+    (void)size;
 }
 
 // --- connection manager ------------------------------------------------------
@@ -795,6 +1063,7 @@ static void manager(btstack_timer_source_t *t) {
     aux_steer();
     tend_links();
     report_delay();
+    avrcp_tend_all();
     uint32_t now = btstack_run_loop_get_time_ms();
     if (resyncing && now - resync_started_ms > 3000) {
         for (int i = 0; i < MAX_SPEAKERS; i++) spks[i].pausing = false;
@@ -809,18 +1078,18 @@ static void manager(btstack_timer_source_t *t) {
         } else {
             printf("Resync timed out twice; starting whoever is ready.\n");
             for (int i = 0; i < MAX_SPEAKERS; i++)
-                if (spks[i].state == B_CONNECTED && phone.streaming) start_spk(&spks[i]);
+                if (spks[i].state == B_CONNECTED && audio_on()) start_spk(&spks[i]);
             resyncing = false;
             resync_wanted = true;
         }
     }
     if (scanning) return;
-    bool playing = phone.streaming;
+    bool playing = audio_on();
     for (int i = 0; i < MAX_SPEAKERS; i++)
         if (spks[i].state == B_CONNECTING) return;
     // Only call or search for speakers when someone could use them.
     bool asked = finding();
-    if (!asked && !phone.connected) return;
+    if (!asked && !phone.connected && !clip.id) return;
     if (now - last_attempt_ms < (playing ? RETRY_WHILE_PLAYING_MS : RETRY_MS)) return;
     for (int i = 0; i < MAX_SPEAKERS; i++)
         if (spks[i].state == B_IDLE) { last_attempt_ms = now; connect_spk(i); return; }
@@ -1004,7 +1273,9 @@ static void source_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
         spks[i].state = B_CONNECTED;
         save_spk(i);
         printf("Speaker %d: ready, max packet payload %d bytes.\n", i + 1, spks[i].max_payload);
-        if (phone.streaming) resync(); // join the music in step with the other speaker
+        spks[i].ready_ms = btstack_run_loop_get_time_ms();
+        spks[i].avrcp_tries = 0;
+        if (audio_on()) resync(); // join the music in step with the other speaker
         break;
 
     case A2DP_SUBEVENT_STREAM_STARTED:
@@ -1084,6 +1355,8 @@ static void sink_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet,
         a2dp_subevent_signaling_connection_established_get_bd_addr(packet, phone.addr);
         phone.a2dp_cid = a2dp_subevent_signaling_connection_established_get_a2dp_cid(packet);
         phone.connected = true;
+        phone.ready_ms = btstack_run_loop_get_time_ms();
+        phone.avrcp_tries = 0;
         printf("Source connected: %s\n", bd_addr_to_str(phone.addr));
         break;
 
@@ -1111,6 +1384,7 @@ static void sink_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet,
             printf("HCI log off (source started playing)\n");
         }
         phone.streaming = true;
+        clip_stop();
         phone.last_in_ms = 0;
         fifo_reset();
         rate_t0_ms = btstack_run_loop_get_time_ms();
@@ -1121,6 +1395,7 @@ static void sink_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet,
         break;
 
     case A2DP_SUBEVENT_STREAM_SUSPENDED:
+        if (!phone.streaming) break; // a test sound may be playing
         phone.streaming = false;
         resyncing = false;
         printf("Source paused.\n");
@@ -1130,10 +1405,12 @@ static void sink_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet,
 
     case A2DP_SUBEVENT_STREAM_RELEASED:
     case A2DP_SUBEVENT_SIGNALING_CONNECTION_RELEASED:
-        if (phone.streaming) pause_spks();
-        phone.streaming = false;
-        fifo_reset();
-        resyncing = false;
+        if (phone.streaming) {
+            pause_spks();
+            phone.streaming = false;
+            fifo_reset();
+            resyncing = false;
+        }
         if (sub == A2DP_SUBEVENT_SIGNALING_CONNECTION_RELEASED) {
             phone.connected = false;
             printf("Source disconnected.\n");
@@ -1149,9 +1426,13 @@ static void sink_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet,
 // Knob OS on the ESP32-S3 controls this chip over the wires between them
 // (their RX 48 / TX 38). One text line per command: "?", "resync", "forget",
 // "delay+", "delay-", "vol+", "vol-", "find" (search for speakers for a minute),
+// "play" (or pause), "next", "prev" (the phone's music), "bt <speaker 0 or 1, 2 = both> <+/- percent>"
+// (Bluetooth volume), "split <0..2>" (stereo split, saved), "clip <n>" (test sound, 0 = stop),
 // "radio off", "radio on" (saved, then the chip restarts). Each is answered with:
 // S <phone 0..2> <scanning: 0 no, 1 yes, 2 Bluetooth off> <delay ms> <volume %> <state 1> <name 1> <state 2> <name 2>
-// separated by tabs; state is spk_state_t. A last field holds our version.
+// separated by tabs; state is spk_state_t. After those: our version,
+// split mode, test sound (negative while it waits for the speakers), volume 1, volume 2
+// (percent, -1 unknown), and the phone's music: 1 playing, 0 not, -1 can't be controlled.
 // "ota <bytes>" starts a firmware update instead (chip_ota.h).
 #define LINK_UART UART_NUM_1
 #define LINK_RX_PIN 18
@@ -1190,13 +1471,17 @@ static void request_names(void) {
 }
 
 static void link_reply(void) {
-    char line[200];
+    char line[240];
     int n = snprintf(line, sizeof line, "S\t%d\t%d\t%lu\t%u",
                      phone.streaming ? 2 : phone.connected ? 1 : 0, radio_off ? 2 : finding() || scanning,
                      (unsigned long)aux_delay_ms, dac_audio_get_gain());
     for (int i = 0; i < MAX_SPEAKERS; i++)
         n += snprintf(line + n, sizeof line - n, "\t%d\t%s", spks[i].state, spks[i].name);
-    n += snprintf(line + n, sizeof line - n, "\t%s\n", esp_app_get_description()->version);
+    n += snprintf(line + n, sizeof line - n, "\t%s\t%lu\t%d", esp_app_get_description()->version,
+                  (unsigned long)split_mode, clip.waiting ? -clip.id : clip.id);
+    for (int i = 0; i < MAX_SPEAKERS; i++)
+        n += snprintf(line + n, sizeof line - n, "\t%d", !spks[i].avrcp_cid ? -1 : spks[i].vol_want >= 0 ? spks[i].vol_want : spks[i].vol);
+    n += snprintf(line + n, sizeof line - n, "\t%d\n", phone_avrcp() ? phone_playing() : -1);
     uart_write_bytes(LINK_UART, line, n);
 }
 
@@ -1261,6 +1546,7 @@ static void start_update(const char *bytes) {
         return;
     }
     updating = true;
+    clip_stop();
     hci_power_control(HCI_POWER_OFF);
 }
 
@@ -1292,6 +1578,7 @@ static void set_radio(bool on) {
 }
 
 static void link_command(const char *cmd) {
+    int which, percent;
     if (!strncmp(cmd, "ota ", 4)) { start_update(cmd + 4); return; }
     if (!strcmp(cmd, "resync")) resync();
     else if (!strcmp(cmd, "forget")) forget_all();
@@ -1300,6 +1587,15 @@ static void link_command(const char *cmd) {
     else if (!strcmp(cmd, "vol+")) link_volume(10);
     else if (!strcmp(cmd, "vol-")) link_volume(-10);
     else if (!strcmp(cmd, "find")) find_speakers();
+    else if (!strcmp(cmd, "play")) play_pause();
+    else if (!strcmp(cmd, "next")) { if (phone_avrcp()) avrcp_controller_forward(phone.avrcp_cid); }
+    else if (!strcmp(cmd, "prev")) { if (phone_avrcp()) avrcp_controller_backward(phone.avrcp_cid); }
+    else if (sscanf(cmd, "bt %d %d", &which, &percent) == 2 && percent >= -100 && percent <= 100) {
+        for (int i = 0; i < MAX_SPEAKERS; i++)
+            if (which == MAX_SPEAKERS || which == i) change_volume(i, percent);
+    }
+    else if (!strncmp(cmd, "split ", 6)) { set_split((uint32_t)atoi(cmd + 6)); save_setting(TLV_TAG_SPLIT, split_mode); }
+    else if (!strncmp(cmd, "clip ", 5)) { if (atoi(cmd + 5)) clip_start(atoi(cmd + 5)); else clip_stop(); }
     else if (!strcmp(cmd, "radio on")) { confirm_version(); set_radio(true); }
     else if (!strcmp(cmd, "radio off")) { confirm_version(); set_radio(false); }
     else if (strcmp(cmd, "?")) return; // noise on the line
@@ -1309,7 +1605,7 @@ static void link_command(const char *cmd) {
 }
 
 static void link_poll(btstack_timer_source_t *t) {
-    static char line[16];
+    static char line[32];
     static size_t len;
     uint8_t c;
     // Bounded, so a noisy line can't hold up the audio.
@@ -1323,6 +1619,7 @@ static void link_poll(btstack_timer_source_t *t) {
         }
     }
     if (updating) return; // ota_task has the port now
+    send_volumes();
     btstack_run_loop_set_timer(t, LINK_POLL_MS);
     btstack_run_loop_add_timer(t);
 }
@@ -1443,11 +1740,11 @@ static void print_status(void) {
            (long)(fifo_ema * 10 / 441), (long)pace_trim_ppm, (unsigned long)pace_starved,
            (unsigned long)fifo_overflows);
     printf(" | AUX delay %lu ms (ring avg %ld ms + DMA %lu ms), trim %ld ppm, jumps %lu, underruns %lu, "
-           "dropped %lu, decode %lu%% CPU, DAC %lu Hz %u%% CPU, heap %lu (largest %lu)%s\n",
+           "dropped %lu, decode %lu%% CPU, encode %lu%% CPU, DAC %lu Hz %u%% CPU, heap %lu (largest %lu)%s\n",
            (unsigned long)aux_delay_ms, (long)(fill_ema * 10 / 441),
            (unsigned long)(dac_audio_dma_frames() * 10 / 441), (long)trim_ppm, (unsigned long)aux_jumps,
            (unsigned long)dac_audio_underruns(), (unsigned long)aux_dropped,
-           (unsigned long)(span ? decode_us / 10 / span : 0), (unsigned long)dac_audio_measured_rate(),
+           (unsigned long)(span ? decode_us / 10 / span : 0), (unsigned long)(span ? encode_us / 10 / span : 0), (unsigned long)dac_audio_measured_rate(),
            dac_audio_cpu_percent(), (unsigned long)heap_caps_get_free_size(MALLOC_CAP_8BIT),
            (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
            scanning ? " | scanning" : "");
@@ -1466,7 +1763,7 @@ static void print_status(void) {
         pace_max_tick_us = 0;
         p_in = in; p_rel = rel; p_play = play; p_skip = aux_skipped_total; p_sil = aux_silence_total;
     }
-    decode_us = 0;
+    decode_us = encode_us = 0;
     report_start_ms = now;
 }
 
@@ -1559,6 +1856,17 @@ void hub_main(void) {
         avdtp_source_register_delay_reporting_category(avdtp_local_seid(ep));
     }
 
+    for (int i = 0; i <= MAX_SPEAKERS; i++) enc_reset(i);
+
+    // Volume (to the speakers) and playback (to the phone). We don't offer the
+    // phone a volume of our own: it would then send everything at full level.
+    avrcp_init();
+    avrcp_register_packet_handler(avrcp_handler);
+    avrcp_controller_init();
+    avrcp_controller_register_packet_handler(avrcp_controller_handler);
+    avrcp_target_init();
+    avrcp_target_register_packet_handler(avrcp_target_handler);
+
     // Sink side: the phone / computer sends to this endpoint.
     a2dp_sink_init();
     a2dp_sink_register_packet_handler(sink_handler);
@@ -1576,6 +1884,15 @@ void hub_main(void) {
     a2dp_sink_create_sdp_record(sdp_sink_buffer, sdp_create_service_record_handle(),
                                 AVDTP_SINK_FEATURE_MASK_SPEAKER, DEVICE_NAME, NULL);
     sdp_register_service(sdp_sink_buffer);
+
+    static uint8_t sdp_controller_buffer[200], sdp_target_buffer[200];
+    avrcp_controller_create_sdp_record(sdp_controller_buffer, sdp_create_service_record_handle(),
+                                       AVRCP_FEATURE_MASK_CATEGORY_PLAYER_OR_RECORDER |
+                                       AVRCP_FEATURE_MASK_CATEGORY_MONITOR_OR_AMPLIFIER, NULL, NULL);
+    sdp_register_service(sdp_controller_buffer);
+    avrcp_target_create_sdp_record(sdp_target_buffer, sdp_create_service_record_handle(),
+                                   AVRCP_FEATURE_MASK_CATEGORY_PLAYER_OR_RECORDER, NULL, NULL);
+    sdp_register_service(sdp_target_buffer);
 
     gap_set_local_name(DEVICE_NAME);
     gap_set_class_of_device(0x240414); // audio + rendering, audio/video: loudspeaker
@@ -1610,7 +1927,8 @@ void hub_main(void) {
     const btstack_tlv_t *t;
     void *c;
     tlv(&t, &c);
-    uint32_t off = 0;
+    uint32_t off = 0, split = 0;
+    if (t->get_tag(c, TLV_TAG_SPLIT, (uint8_t *)&split, sizeof split) == sizeof split) set_split(split);
     radio_off = t->get_tag(c, TLV_TAG_RADIO_OFF, (uint8_t *)&off, sizeof off) == sizeof off && off;
     if (radio_off) printf("Bluetooth is off (switched off from the knob).\n");
     else hci_power_control(HCI_POWER_ON);

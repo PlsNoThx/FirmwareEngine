@@ -46,8 +46,16 @@ For the 3.5 mm jack, the S3 chip must be running a Knob OS that hands the DAC
 over (this branch or later). The two Bluetooth outputs work without it. The jack
 is line level: powered speakers or an amplifier are the safe choice.
 
-With that Knob OS, the **Share** app shows the phone and speakers, and can
-resync, set the jack's delay and volume, and forget the speakers.
+With that Knob OS, the **Share** app shows the phone and speakers. Turn for the
+speakers' volume, tap to play or pause, swipe left or right to skip, swipe up for
+the menu:
+
+- **Speaker volume:** both or one at a time. This is the headphones' own volume,
+  which the phone can't reach, so if it's too quiet, turn it up here.
+- **Stereo split:** left to one speaker, right to the other. Only while two play.
+- **Test sounds:** left/right voice, clicks to hear whether the speakers are in
+  step, a bass to treble sweep and a short tune. No phone needed.
+- Resync, jack delay and volume, find and forget speakers, Bluetooth on/off.
 
 The serial console (115200 baud) shows status; `f` forgets the speakers, `+` and
 `-` move the jack's delay. See the top of `main/hub.c`.
@@ -79,3 +87,6 @@ ignore it will lag.
 
     ./build.sh merged    # ESP-IDF 5.4; fetches BTstack 1.6.2
     cc -pthread -o /tmp/t test/test_chip_ota.c && /tmp/t    # update transfer, on a computer
+
+`test/test_clips.c` checks the test sounds and the stereo split's SBC coding; it
+needs BTstack's SBC sources (`3rd-party/bluedroid`, `src/classic/btstack_sbc*.c`).
