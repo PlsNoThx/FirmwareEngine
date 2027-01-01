@@ -4,7 +4,7 @@
  * Turn to move, tap to choose, swipe down (or hold) to go back a page.
  * Pages: Brightness, Wi-Fi (scan, join with the knob keyboard, forget),
  * Bluetooth (remembered devices, find and remember new ones), Screen
- * (dim/off timers), Haptics, Lock (on/off, change code), Update (from GitHub,
+ * (dim/off timers, rotation), Haptics, Lock (on/off, change code), Update (from GitHub,
  * or from a phone or iPad at http://knob.local), About.
  */
 #include <stdio.h>
@@ -400,10 +400,11 @@ static void build_screen(int sel)
     new_page("Screen");
     uint16_t dim, off;
     knob_screen_get_timeouts(&dim, &off);
-    char a[16], b[16], opts[64];
+    char a[16], b[16], opts[96];
     fmt_secs(dim, a, sizeof a);
     fmt_secs(off, b, sizeof b);
-    snprintf(opts, sizeof opts, "Dim after %s\nOff after %s", a, b);
+    snprintf(opts, sizeof opts, "Dim after %s\nOff after %s\nRotate %u\u00B0", a, b,
+             knob_display_get_rotation());
     set_menu(opts, sel);
     S.hint = knob_ui_hint(S.page, "tap to change", 104);
 }
@@ -421,9 +422,13 @@ static void screen_tap(void)
     uint16_t dim, off;
     knob_screen_get_timeouts(&dim, &off);
     int sel = menu_sel();
-    if (sel == 0) dim = next_opt(DIM_OPTS, 4, dim);
-    else off = next_opt(OFF_OPTS, 5, off);
-    knob_screen_set_timeouts(dim, off);
+    if (sel == 2) {
+        knob_display_set_rotation((knob_display_get_rotation() + 90) % 360);
+    } else {
+        if (sel == 0) dim = next_opt(DIM_OPTS, 4, dim);
+        else off = next_opt(OFF_OPTS, 5, off);
+        knob_screen_set_timeouts(dim, off);
+    }
     build_screen(sel);
 }
 
