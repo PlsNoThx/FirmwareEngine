@@ -381,11 +381,12 @@ static void tick(lv_timer_t *t)
 static void sonos_init(void)
 {
     sonos_core_set_network_wait(knob_wifi_wait_connected);
-    sonos_core_start(on_sonos, NULL);
 }
 
 static void sonos_enter(lv_obj_t *root)
 {
+    // Started on first use, so its tasks cost no RAM until then.
+    sonos_core_start(on_sonos, NULL);
     A.root = root;
     A.view = VIEW_NOW;
     A.ui_volume = -1;

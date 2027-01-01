@@ -9,6 +9,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -51,7 +52,8 @@ static struct {
     atomic_int pending_volume;
 
     // everything below is guarded by mu
-    sx_group_t groups[SX_MAX_GROUPS];
+    sx_group_t *groups;       // PSRAM: SX_MAX_GROUPS of them, too big for internal RAM
+    sx_group_t *parsed;       // PSRAM: the task's scratch copy
     int ngroups;
     int sel;                  // index into groups, or -1
     char room_uuid[40];       // the room the user picked; we follow its group
@@ -146,7 +148,7 @@ static bool read_topology(const char *ip)
     *end = '\0';
     sx_unescape(start);
 
-    static sx_group_t tmp[SX_MAX_GROUPS];
+    sx_group_t *tmp = S.parsed;
     int n = sx_parse_zone_groups(start, tmp, SX_MAX_GROUPS);
     if (n <= 0) return false;
 
@@ -523,12 +525,19 @@ void sonos_core_start(sonos_cb_t cb, void *ctx)
     S.sel = -1;
     S.mu = xSemaphoreCreateMutex();
     S.q = xQueueCreate(16, sizeof(cmd_t));
+    S.groups = heap_caps_calloc(SX_MAX_GROUPS, sizeof(sx_group_t), MALLOC_CAP_SPIRAM);
+    S.parsed = heap_caps_calloc(SX_MAX_GROUPS, sizeof(sx_group_t), MALLOC_CAP_SPIRAM);
+    if (!S.groups || !S.parsed) {
+        ESP_LOGE(TAG, "out of memory");
+        return;
+    }
     S.resp = heap_caps_malloc(RESP_LEN, MALLOC_CAP_SPIRAM);
     if (!S.resp) S.resp = malloc(RESP_LEN);
     // Generous stacks: esp_http_client, logging and (for https art) the TLS
     // handshake all run on these.
     xTaskCreate(sonos_task, "sonos", 12288, NULL, 4, &S.task);
-    xTaskCreate(art_task, "sonos_art", 16384, NULL, 2, &S.art_task);
+    // The art task never writes flash, so its stack can live in PSRAM.
+    xTaskCreateWithCaps(art_task, "sonos_art", 16384, NULL, 2, &S.art_task, MALLOC_CAP_SPIRAM);
 }
 
 void sonos_core_set_active(bool active)
