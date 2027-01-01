@@ -143,7 +143,7 @@ static void build_bright(void)
 static void wifi_status_text(char *buf, size_t n)
 {
     const char *ssid = knob_wifi_ssid();
-    if (knob_wifi_is_connected()) snprintf(buf, n, "On %s", ssid);
+    if (knob_wifi_is_connected()) snprintf(buf, n, "Connected to %s", ssid);
     else if (ssid[0]) snprintf(buf, n, "Joining %s", ssid);
     else snprintf(buf, n, "No network");
 }
@@ -156,6 +156,16 @@ static void build_wifi(void)
     S.hint = knob_ui_hint(S.page, st, 110);
     S.text = knob_ui_hint(S.page, "Looking for networks...", 0);
     start_wifi_scan();
+}
+
+/* The line at the bottom follows the connection, which usually comes up after
+ * the page does (a scan pauses joining). Scan errors stay put. */
+static void wifi_status_update(void)
+{
+    if (S.menu && (s_scan_failed || !s_ap_count)) return;
+    char st[64];
+    wifi_status_text(st, sizeof st);
+    if (strcmp(lv_label_get_text(S.hint), st)) lv_label_set_text(S.hint, st);
 }
 
 /* Options: networks, then "Scan again", then "Forget <current>" if any. */
@@ -578,6 +588,7 @@ static void tick(lv_timer_t *t)
     switch (S.cur) {
     case P_WIFI:
         if (!S.menu && !s_wifi_scanning && s_ap_count >= 0) wifi_fill_menu();
+        wifi_status_update();
         break;
     case P_BT_FIND:
         if (!S.menu && S.text && !s_ble_scanning && s_dev_count >= 0 &&
