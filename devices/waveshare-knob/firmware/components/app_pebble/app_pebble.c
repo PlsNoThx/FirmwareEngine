@@ -32,7 +32,7 @@ static void labels(void)
     if (pct >= 100) lv_label_set_text(s_hint, "perfect");
     else if (pct == 0) lv_label_set_text(s_hint, "");
     else lv_label_set_text_fmt(s_hint, "%d%%", pct);
-    knob_ui_dial_light(s_dial, 0, s_rock->clicks * TICKS / ROCK_CLICKS - 1);
+    knob_ui_dial_light(s_dial, 0, (int)((uint64_t)s_rock->worn * TICKS / ROCK_FULL) - 1);
 }
 
 static void frame(lv_timer_t *t)
@@ -65,7 +65,7 @@ static void load(void)
     if (v && nvs_open("pebble", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, "rock", v, &n) == ESP_OK && n == sizeof *v) {
             /* Only a rock part-way worn comes back; otherwise you pick up a new one. */
-            if (v->clicks > 0 && v->clicks < ROCK_CLICKS) rock_load(s_rock, v);
+            if (v->worn > 0 && v->worn < ROCK_FULL) rock_load(s_rock, v);
             else if (v->look < ROCK_LOOKS) s_rock->look = v->look;
         }
         nvs_close(h);
@@ -101,11 +101,13 @@ static bool input(const knob_input_t *in)
 {
     if (!s_timer) return false;
     switch (in->kind) {
-    case KNOB_IN_ROTATE:
-        if (s_rock->clicks < ROCK_CLICKS && s_rock->clicks + abs(in->delta) >= ROCK_CLICKS) knob_haptic_buzz();
-        else knob_haptic_click();
+    case KNOB_IN_ROTATE: {
+        bool rough = s_rock->worn < ROCK_FULL;
         rock_turn(s_rock, in->delta);
+        if (rough && s_rock->worn >= ROCK_FULL) knob_haptic_buzz();   /* done */
+        else knob_haptic_click();
         break;
+    }
     case KNOB_IN_TAP:
         s_rock->look = (s_rock->look + 1) % ROCK_LOOKS;
         knob_haptic_click();

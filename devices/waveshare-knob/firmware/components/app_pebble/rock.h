@@ -13,7 +13,8 @@
 #define ROCK_FACES  (20 * ROCK_FREQ * ROCK_FREQ)
 #define ROCK_W      264          /* picture size, px */
 #define ROCK_H      264
-#define ROCK_CLICKS 300          /* detents of rolling from rough rock to sphere */
+#define ROCK_TURN   30           /* knob detents in one full turn; the rock turns with it */
+#define ROCK_FULL   1000000u     /* `worn` of a perfect sphere */
 #define ROCK_CHIPS  28
 #define ROCK_NOISE  64           /* side of the noise volume the stones are cut from */
 
@@ -32,7 +33,7 @@ typedef struct { float x, y, vx, vy; int8_t life; } rock_chip_t;
 /* What is worth keeping between visits; the rest is rebuilt from the seed. */
 typedef struct {
     uint32_t seed;
-    uint16_t clicks;
+    uint32_t worn;
     uint8_t look;
     float m[9];                  /* how the rock is turned: object to screen */
     uint16_t r[ROCK_VERTS];      /* radius of each vertex, 1.0 = 20000 */
@@ -47,7 +48,8 @@ typedef struct {
     uint8_t nnear[ROCK_VERTS];
     /* rock */
     uint32_t seed, rng;
-    int clicks, look;
+    int look;
+    uint32_t worn;               /* 0 .. ROCK_FULL */
     float r[ROCK_VERTS], r0[ROCK_VERTS];
     float m[9];
     int grain[3];                /* which piece of the stone this rock is cut from */
@@ -69,5 +71,6 @@ bool rock_animate(rock_t *k);                           /* one frame; false when
 void rock_draw(rock_t *k, uint16_t *px);                /* ROCK_W x ROCK_H */
 float rock_roundness(const rock_t *k);                  /* 0 rough .. 1 sphere */
 const char *rock_look_name(int look);
+int rock_turns(int look);                               /* full knob turns from rough to sphere */
 void rock_save(const rock_t *k, rock_save_t *s);
 bool rock_load(rock_t *k, const rock_save_t *s);        /* after rock_init() */

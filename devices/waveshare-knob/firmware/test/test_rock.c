@@ -25,7 +25,10 @@ int main(void)
         spread(k, &lo, &hi);
         assert(lo >= 0.999f && hi > 2.34f && hi < 2.81f);     /* rough to start */
         float before = hi;
-        for (int i = 0; i < ROCK_CLICKS; i++) {
+        k->look = seed % ROCK_LOOKS;
+        int clicks = rock_turns(k->look) * ROCK_TURN;
+        for (int i = 0; i < clicks; i++) {
+            assert(rock_roundness(k) < 1);                   /* not a click early */
             rock_turn(k, seed & 1 ? 1 : -1);
             rock_animate(k);
             if (i % 50 == 0) rock_draw(k, px);
@@ -36,6 +39,10 @@ int main(void)
         assert(fabsf(hi - 1) < 1e-4f && fabsf(lo - 1) < 1e-4f);   /* a perfect sphere */
         assert(rock_roundness(k) == 1);
     }
+    rock_new(k, 3);                                          /* the ground moves against the roll */
+    rock_turn(k, 1);
+    rock_animate(k);
+    assert(k->travel < 0);
     for (int look = 0; look < ROCK_LOOKS; look++) { k->look = look; rock_draw(k, px); }
 
     rock_new(k, 5);
@@ -43,7 +50,7 @@ int main(void)
     rock_save_t s;
     rock_save(k, &s);
     rock_init(l, 1);
-    assert(rock_load(l, &s) && l->clicks == 90);
+    assert(rock_load(l, &s) && l->worn == k->worn);
     for (int i = 0; i < ROCK_VERTS; i++) assert(fabsf(l->r[i] - k->r[i]) < 1e-4f);
     puts("rock: all good");
     return 0;
