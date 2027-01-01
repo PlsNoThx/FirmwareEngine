@@ -1,0 +1,71 @@
+/*
+ * rock.h - the rock of Pebble: a lumpy random shape that rolls along the ground
+ * and wears down into a perfect sphere, drawn into an RGB565 buffer. Plain C,
+ * so test/test_rock.c and the screenshots run on a computer.
+ */
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define ROCK_VERTS  642          /* icosahedron subdivided three times */
+#define ROCK_FACES  1280
+#define ROCK_W      264          /* picture size, px */
+#define ROCK_H      264
+#define ROCK_CLICKS 300          /* detents of rolling from rough rock to sphere */
+#define ROCK_CHIPS  28
+#define ROCK_NOISE  64           /* side of the noise volume the stones are cut from */
+
+typedef enum {
+    ROCK_GRANITE,
+    ROCK_MARBLE,
+    ROCK_SANDSTONE,
+    ROCK_OBSIDIAN,
+    ROCK_JADE,
+    ROCK_LAPIS,
+    ROCK_WIREFRAME,
+    ROCK_LOOKS,
+} rock_look_t;
+
+typedef struct { float x, y, vx, vy; int8_t life; } rock_chip_t;
+
+/* What is worth keeping between visits; the rest is rebuilt from the seed. */
+typedef struct {
+    uint32_t seed;
+    uint16_t clicks;
+    uint8_t look;
+    float m[9];                  /* how the rock is turned: object to screen */
+    uint16_t r[ROCK_VERTS];      /* radius of each vertex, 1.0 = 20000 */
+} rock_save_t;
+
+typedef struct {
+    /* mesh */
+    float dir[ROCK_VERTS][3];
+    uint16_t face[ROCK_FACES][3];
+    uint16_t near[ROCK_VERTS][6];
+    uint8_t nnear[ROCK_VERTS];
+    /* rock */
+    uint32_t seed, rng;
+    int clicks, look;
+    float r[ROCK_VERTS], r0[ROCK_VERTS];
+    float m[9];
+    /* motion */
+    float pending;               /* radians still to roll */
+    float travel;                /* px rolled, moves the gravel */
+    float sway;                  /* radians rolled in all: steers the tumble */
+    rock_chip_t chip[ROCK_CHIPS];
+    /* drawing */
+    float pos[ROCK_VERTS][3], nrm[ROCK_VERTS][3];
+    uint8_t noise[ROCK_NOISE * ROCK_NOISE * ROCK_NOISE];
+    uint16_t z[ROCK_W * ROCK_H];
+} rock_t;
+
+void rock_init(rock_t *k, uint32_t seed);               /* build mesh and noise, roll a rock */
+void rock_new(rock_t *k, uint32_t seed);                /* a fresh rough rock, same look */
+void rock_turn(rock_t *k, int detents);                 /* roll and wear */
+bool rock_animate(rock_t *k);                           /* one frame; false when at rest */
+void rock_draw(rock_t *k, uint16_t *px);                /* ROCK_W x ROCK_H */
+float rock_roundness(const rock_t *k);                  /* 0 rough .. 1 sphere */
+const char *rock_look_name(int look);
+void rock_save(const rock_t *k, rock_save_t *s);
+bool rock_load(rock_t *k, const rock_save_t *s);        /* after rock_init() */
