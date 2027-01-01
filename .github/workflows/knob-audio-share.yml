@@ -1,0 +1,22 @@
+# Builds the firmware for the knob's second ESP32 (audio sharing).
+name: Knob audio share
+on:
+  push:
+    paths: [devices/waveshare-knob/audio-splitter/**, .github/workflows/knob-audio-share.yml]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.4.2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        working-directory: devices/waveshare-knob/audio-splitter
+        run: |
+          . "$IDF_PATH/export.sh"
+          sh ./build.sh merged
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knob-audio-share
+          path: devices/waveshare-knob/audio-splitter/build/knob_audio_share_full.bin

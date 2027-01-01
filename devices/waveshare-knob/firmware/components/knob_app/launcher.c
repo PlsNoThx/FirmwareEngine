@@ -8,6 +8,7 @@
  */
 #include <math.h>
 #include <string.h>
+#include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "esp_timer.h"
@@ -337,6 +338,12 @@ void knob_os_start(const knob_app_t *const *apps, size_t count)
     ESP_ERROR_CHECK(err);
 
     knob_crash_init();
+
+    // The 3.5 mm jack's DAC sits behind a switch: GPIO0 low hands it to the
+    // second ESP32, which plays shared Bluetooth audio (../audio-splitter).
+    // Nothing on this chip plays sound.
+    gpio_set_direction(GPIO_NUM_0, GPIO_MODE_OUTPUT);
+    gpio_set_level(GPIO_NUM_0, 0);
 
     s_apps = apps;
     s_count = count > MAX_APPS ? MAX_APPS : count;
