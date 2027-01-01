@@ -43,7 +43,7 @@ int main(void)
 
     char t[] = "0.2\xe2\x80\xafmi \xc2\xb7 Caf\xc3\xa9 O\xe2\x80\x99Neil \xf0\x9f\x9a\x97\xe2";
     ancs_plain_text(t);
-    assert(!strcmp(t, "0.2 mi - Cafe O'Neil "));
+    assert(!strcmp(t, "0.2 mi \xc2\xb7 Caf\xc3\xa9 O\xe2\x80\x99Neil "));
 
     puts("ok");
     return 0;

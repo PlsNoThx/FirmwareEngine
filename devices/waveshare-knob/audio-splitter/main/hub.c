@@ -1130,13 +1130,32 @@ static void restart(btstack_timer_source_t *t) {
     esp_restart();
 }
 
-// The screen font is ASCII only.
+// What the knob screen's fonts can draw beyond ASCII (same list as the knob's
+// ancs_plain_text).
+static bool drawable(uint32_t c) {
+    return (c >= 0x00A1 && c <= 0x017F && c != 0x00AD) || (c >= 0x0218 && c <= 0x021B) || c == 0x1E9E ||
+           c == 0x2013 || c == 0x2014 || (c >= 0x2018 && c <= 0x201E) || c == 0x2022 || c == 0x2026 ||
+           c == 0x2032 || c == 0x2033 || c == 0x20AC || c == 0x2122;
+}
+
+// Speaker names for the screen: letters it can draw stay, the rest become '?'.
+// Never stores part of a letter.
 static void set_name(spk_t *b, const char *name) {
     size_t n = 0;
-    for (const uint8_t *p = (const uint8_t *)name; *p && n < sizeof b->name - 1; p++) {
-        if (p[0] == 0xE2 && p[1] == 0x80 && p[2] == 0x99) { b->name[n++] = '\''; p += 2; } // curly apostrophe
-        else if (*p >= 0x20 && *p < 0x7f) b->name[n++] = (char)*p;
-        else if (*p >= 0xC0) b->name[n++] = '?';
+    const uint8_t *p = (const uint8_t *)name;
+    while (*p && n < sizeof b->name - 1) {
+        const uint8_t *start = p;
+        uint32_t c = *p++;
+        int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+        if (extra) c &= 0x3F >> extra;
+        else if (c >= 0x80) continue;
+        for (; extra && (*p & 0xC0) == 0x80; extra--) c = c << 6 | (*p++ & 0x3F);
+        if (extra) continue; // cut off
+        if (c >= 0x20 && c < 0x7f) b->name[n++] = (char)c;
+        else if (drawable(c)) {
+            if (n + (size_t)(p - start) >= sizeof b->name) break;
+            while (start < p) b->name[n++] = (char)*start++;
+        } else if (c >= 0x80) b->name[n++] = '?';
     }
     b->name[n] = 0;
 }

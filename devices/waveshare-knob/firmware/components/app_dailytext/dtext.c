@@ -29,29 +29,28 @@ static char *unpack(const dt_io_t *io, const dt_entry_t *e)
     return out;
 }
 
-/* ---------------- markup to plain ASCII (the screen font has no more) ---- */
-static const char *ascii_for(uint32_t c)
+/* ---------------- markup to what the screen fonts can draw ---- */
+static const char *screen_text(uint32_t c)
 {
-    static char one[2];
-    if (c < 128) { one[0] = c < 32 ? ' ' : (char)c; return one; }
+    static char one[4];
+    if (c < 128) { one[0] = c < 32 ? ' ' : (char)c; one[1] = 0; return one; }
     switch (c) {
-    case 0x2018: case 0x2019: case 0x02B9: return "'";
-    case 0x201C: case 0x201D: return "\"";
-    case 0x2013: return "-";
-    case 0x2014: return " - ";
-    case 0x2026: return "...";
+    case 0x02B9: return "'";
     case 0x00B6: return "par. ";
     case 0x00A0: case 0x202F: return " ";
     case 0x00B7: case 0x00AD: case 0x200B: return "";
-    case 0x00E0: case 0x00E1: case 0x00E2: case 0x00E4: return "a";
-    case 0x00E7: return "c";
-    case 0x00E8: case 0x00E9: case 0x00EA: case 0x00EB: return "e";
-    case 0x00EC: case 0x00ED: case 0x00EE: case 0x00EF: return "i";
-    case 0x00F1: return "n";
-    case 0x00F2: case 0x00F3: case 0x00F4: case 0x00F6: return "o";
-    case 0x00F9: case 0x00FA: case 0x00FB: case 0x00FC: return "u";
-    default: return "";
+    case 0x2014: return " \xe2\x80\x94 ";   /* room for the line to wrap */
     }
+    /* Accented Latin letters and curly punctuation (knob_app's fonts). */
+    if (c >= 0x00A1 && c <= 0x017F) {
+        one[0] = (char)(0xC0 | c >> 6); one[1] = (char)(0x80 | (c & 0x3F)); one[2] = 0;
+        return one;
+    }
+    if (c == 0x2013 || (c >= 0x2018 && c <= 0x201E) || c == 0x2022 || c == 0x2026) {
+        one[0] = (char)0xE2; one[1] = (char)(0x80 | (c >> 6 & 0x3F)); one[2] = (char)(0x80 | (c & 0x3F)); one[3] = 0;
+        return one;
+    }
+    return "";
 }
 
 static uint32_t next_char(const char **p, const char *end)
@@ -87,10 +86,11 @@ static void add_text(char *out, size_t cap, const char *from, const char *to)
     while (from < to) {
         if (*from == '<') { tag = true; from++; continue; }
         if (tag) { if (*from++ == '>') tag = false; continue; }
-        for (const char *a = ascii_for(next_char(&from, to)); *a; a++) {
-            if (*a == ' ' && (!n || out[n - 1] == ' ' || out[n - 1] == '\n')) continue;
-            if (n + 1 < cap) out[n++] = *a;
-        }
+        const char *a = screen_text(next_char(&from, to));
+        if (*a == ' ' && (!n || out[n - 1] == ' ' || out[n - 1] == '\n')) a++;
+        size_t len = strlen(a);
+        if (n + len < cap) { memcpy(out + n, a, len); n += len; }   /* whole letters only */
+        else break;
     }
     while (n && out[n - 1] == ' ') n--;
     out[n] = 0;

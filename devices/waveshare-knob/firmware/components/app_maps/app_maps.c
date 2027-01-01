@@ -89,7 +89,7 @@ static void enter(lv_obj_t *root)
     knob_ui_title(root, "Maps", ACCENT);
     s_arrow = knob_ui_text(root, "", true, -90);
     s_main = wrapped(knob_ui_text(root, "", false, -30), 280, 70);
-    lv_obj_set_style_text_font(s_main, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_font(s_main, &knob_font_28, 0);
     s_detail = wrapped(knob_ui_hint(root, "", 55), 260, 90);
     lv_obj_set_style_text_font(s_detail, KNOB_UI_FONT, 0);
     s_foot = wrapped(knob_ui_hint(root, "", 130), 200, 36);
