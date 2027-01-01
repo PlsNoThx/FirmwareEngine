@@ -279,10 +279,11 @@ static struct {
     int64_t t0_ms;
 } s_tp;
 
-uint32_t knob_touch_held_ms(void)
+uint32_t knob_touch_held_ms(int *x)
 {
     if (!s_tp.down) return 0;
     uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000 - s_tp.t0_ms);
+    if (x) *x = s_tp.x0;
     return ms ? ms : 1;
 }
 

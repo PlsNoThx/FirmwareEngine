@@ -73,8 +73,9 @@ void knob_go_home(void);
 /* Battery charge, 0..100, or -1 if unknown. */
 int knob_battery_percent(void);
 
-/* How long the finger now on the screen has been there; 0 if none is. */
-uint32_t knob_touch_held_ms(void);
+/* How long the finger now on the screen has been there; 0 if none is. If one
+ * is and x isn't NULL, *x gets where it came down. */
+uint32_t knob_touch_held_ms(int *x);
 
 #ifdef __cplusplus
 }
