@@ -1,11 +1,10 @@
 /*
- * app_tumble - a falling-block puzzle for the knob. Turn the knob to rotate,
- * slide a finger sideways to move, swipe down to slam, hold to leave. The well is one object that draws
- * itself, so it costs next to no memory.
+ * app_tumble - a falling-block puzzle for the knob. Turn the knob to move, tap
+ * to rotate, swipe down to slam, hold to leave. The well is one object that
+ * draws itself, so it costs next to no memory.
  */
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "knob_app.h"
@@ -15,9 +14,6 @@
 
 #define ACCENT 0xFFFFFF
 #define CELL   18
-#define SLIDE  24    /* finger travel per column */
-#define SLAM   60    /* downward travel that makes a swipe a slam */
-#define SLAM_MS 500
 
 static tumble_t s_game;
 static lv_obj_t *s_well, *s_msg, *s_score, *s_hi, *s_next;
@@ -25,8 +21,6 @@ static lv_obj_t *s_well, *s_msg, *s_score, *s_hi, *s_next;
 #define SIDE_X    126   /* centre of the space either side of the well */
 static lv_timer_t *s_timer;
 static uint32_t s_best;
-static int s_dx, s_dy, s_moved;      /* the finger's travel since it touched */
-static uint32_t s_touch_ms;
 
 /* The fallen blocks are windows onto one big picture: long barcode shards
  * fanning up from below the well, like the favicon. Falling blocks are wire. */
@@ -106,6 +100,20 @@ static void draw(lv_event_t *e)
         }
     }
     if (s_game.over) return;
+    /* the shadow lines: in each of the piece's columns, from under it all the
+     * way down to the pile, or the floor */
+    for (int i = 0; i < s_game.n; i++) {
+        int cx = s_game.x + s_game.at[i].x, cy = s_game.y + s_game.at[i].y;
+        bool lowest = true;   /* one line per column */
+        for (int j = 0; j < s_game.n; j++)
+            if (s_game.at[j].x == s_game.at[i].x && s_game.at[j].y > s_game.at[i].y) lowest = false;
+        if (!lowest) continue;
+        int floor = cy + 1;
+        while (floor < TUMBLE_H && !s_game.well[floor][cx]) floor++;
+        int px = o.x1 + cx * CELL + CELL / 2, end = o.y1 + floor * CELL - 1;
+        for (int y = o.y1 + (cy + 1) * CELL + 2; y <= end; y += 7)
+            line(layer, px, y, px, y + 3 < end ? y + 3 : end);
+    }
     for (int i = 0; i < s_game.n; i++) {
         lv_draw_rect_dsc_t d;
         lv_draw_rect_dsc_init(&d);
@@ -232,27 +240,6 @@ static void enter(lv_obj_t *root)
     refresh();
 }
 
-static void drag(const knob_input_t *in)
-{
-    if (in->phase == KNOB_DRAG_START) {
-        s_dx = s_dy = s_moved = 0;
-        s_touch_ms = lv_tick_get();
-    }
-    if (in->phase != KNOB_DRAG_END) {
-        s_dx += in->dx;
-        s_dy += in->dy;
-        if (abs(s_dx) <= abs(s_dy)) return;   /* heading down: don't drift */
-        while (s_dx / SLIDE != s_moved) {
-            int dir = s_dx / SLIDE > s_moved ? 1 : -1;
-            if (tumble_move(&s_game, dir)) knob_haptic_click();
-            s_moved += dir;
-        }
-    } else if (s_dy >= SLAM && s_dy > abs(s_dx) && lv_tick_elaps(s_touch_ms) <= SLAM_MS) {
-        tumble_drop(&s_game);
-        knob_haptic_buzz();
-    }
-}
-
 static bool input(const knob_input_t *in)
 {
     if (!s_timer) return false;
@@ -260,18 +247,19 @@ static bool input(const knob_input_t *in)
     case KNOB_IN_ROTATE: {
         int dir = in->delta > 0 ? 1 : -1;
         for (int i = 0; i < in->delta * dir; i++) {
-            if (tumble_turn(&s_game, dir)) knob_haptic_click();
+            if (tumble_move(&s_game, dir)) knob_haptic_click();
         }
         break;
     }
     case KNOB_IN_TAP:
-        if (!s_game.over) return true;
-        tumble_start(&s_game, esp_random());
+        if (s_game.over) tumble_start(&s_game, esp_random());
+        else tumble_turn(&s_game, 1);
         knob_haptic_click();
         break;
-    case KNOB_IN_DRAG:
-        if (s_game.over) return true;
-        drag(in);
+    case KNOB_IN_SWIPE_DOWN:
+        if (s_game.over) return false;   /* home */
+        tumble_drop(&s_game);
+        knob_haptic_buzz();
         break;
     default:
         return false;                    /* long press: launcher goes home */
@@ -292,7 +280,7 @@ const knob_app_t app_tumble = {
     .id = "tumble",
     .name = "Tumble",
     .icon = LV_SYMBOL_SHUFFLE,
-    .needs = KNOB_NEEDS_DRAG,
+    .needs = 0,
     .accent_rgb = ACCENT,
     .enter = enter,
     .input = input,
