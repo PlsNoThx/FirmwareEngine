@@ -44,6 +44,8 @@ static void host_task(void *arg)
     nimble_port_freertos_deinit();
 }
 
+bool knob_ble_running(void) { return s_started; }
+
 static bool ble_start(void)
 {
     if (!s_ev) s_ev = xEventGroupCreate();

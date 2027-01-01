@@ -25,6 +25,7 @@
 #include "esp_wifi.h"
 #include "mdns.h"
 #include "knob_services.h"
+#include "knob_internal.h"
 
 static const char *TAG = "knob_update";
 
@@ -62,6 +63,13 @@ static bool claim(knob_update_state_t next)
     s_percent = 0;
     s_error = "";
     return true;
+}
+
+/* Full-speed Wi-Fi for a transfer. With Bluetooth on, the radio is shared and
+ * Wi-Fi has to keep modem sleep (ESP-IDF aborts otherwise). */
+static void wifi_full_speed(void)
+{
+    if (!knob_ble_running()) esp_wifi_set_ps(WIFI_PS_NONE);
 }
 
 static void fail(const char *why)
@@ -152,7 +160,7 @@ static void github_task(void *arg)
     static char url[URL_MAX];
     esp_https_ota_handle_t ota = NULL;
     esp_app_desc_t desc;
-    esp_wifi_set_ps(WIFI_PS_NONE);
+    wifi_full_speed();
 
     strlcpy(url, CONFIG_KNOB_UPDATE_URL, sizeof url);
     esp_http_client_config_t http;
@@ -299,7 +307,7 @@ static esp_err_t post_upload(httpd_req_t *req)
         return refuse(req, "400 Bad Request", "That file is the wrong size");
     }
     if (!claim(KNOB_UPDATE_INSTALLING)) return refuse(req, "409 Conflict", "An update is already running");
-    esp_wifi_set_ps(WIFI_PS_NONE);
+    wifi_full_speed();
 
     const char *why = NULL;
     esp_ota_handle_t ota = 0;
