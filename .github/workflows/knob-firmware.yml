@@ -1,0 +1,69 @@
+# Builds Knob OS and publishes it as the "knob-latest" release, which is what
+# Settings > Update on the knob downloads.
+name: Knob firmware
+on:
+  push:
+    branches: [claude/laughing-lovelace-ujz6bj, claude/project-thread-y21xfq]
+    paths: [devices/waveshare-knob/firmware/**, devices/waveshare-knob/audio-splitter/**, .github/workflows/knob-firmware.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: knob-firmware
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.4.2
+    outputs:
+      n: ${{ steps.build.outputs.n }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: devices/waveshare-knob/firmware
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Update number, shown on the knob: one more than the published one,
+          # so cancelled and failed runs don't leave gaps.
+          prev=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/knob-latest" |
+            sed -n 's/.*"name": *"Knob OS update \([0-9]*\)".*/\1/p' | head -n 1)
+          test -n "$prev"
+          echo "$((prev + 1))" > version.txt
+          echo "n=$((prev + 1))" >> "$GITHUB_OUTPUT"
+          . "$IDF_PATH/export.sh"
+          # The second chip's firmware travels inside Knob OS (Share app)
+          (cd ../audio-splitter && sh ./build.sh)
+          cp ../audio-splitter/build/knob_audio_share.bin components/app_share/audio_chip.bin
+          idf.py build
+          # One file with everything, for the first install over USB (address 0x0)
+          idf.py merge-bin -o knob_os_full.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knob-firmware
+          path: |
+            devices/waveshare-knob/firmware/build/knob_os.bin
+            devices/waveshare-knob/firmware/build/knob_os_full.bin
+            devices/waveshare-knob/firmware/build/knob_os.elf
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: knob-firmware
+      - name: Publish the knob-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          N: ${{ needs.build.outputs.n }}
+        run: |
+          gh release view knob-latest >/dev/null 2>&1 ||
+            gh release create knob-latest --target "$GITHUB_SHA" --title "Knob OS (latest build)" --notes "" --latest=false
+          gh release upload knob-latest knob_os.bin knob_os_full.bin knob_os.elf --clobber
+          gh release edit knob-latest --title "Knob OS update $N" --notes "Update $N, built from ${GITHUB_SHA::7}. knob_os_full.bin: first install over USB at address 0x0. knob_os.bin: update over Wi-Fi."
