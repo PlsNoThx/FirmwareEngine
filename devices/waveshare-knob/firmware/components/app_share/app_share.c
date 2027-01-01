@@ -224,8 +224,10 @@ static void refresh_levels(void)
         int of = row ? row - 1 : BOTH, v = level(of);
         char num[12] = "-";
         if (v >= 0) snprintf(num, sizeof num, "%d", v);
-        n += snprintf(text + n, sizeof text - n, "%s%.20s   %s", row ? "\n" : "",
-                      of == BOTH ? "Both speakers" : speaker_name(of), num);
+        const char *name = of == BOTH ? "Both speakers" : speaker_name(of);
+        int len = strlen(name);
+        if (len > 20) for (len = 20; (name[len] & 0xC0) == 0x80; len--) {}   /* never half a letter */
+        n += snprintf(text + n, sizeof text - n, "%s%.*s   %s", row ? "\n" : "", len, name, num);
     }
     if (!strcmp(text, S.levels)) return;
     strcpy(S.levels, text);
