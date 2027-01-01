@@ -30,7 +30,7 @@ static void labels(void)
     int pct = (int)(rock_roundness(s_rock) * 100);
     lv_label_set_text(s_name, rock_look_name(s_rock->look));
     if (pct >= 100) lv_label_set_text(s_hint, "perfect");
-    else if (pct == 0) lv_label_set_text(s_hint, "turn to roll");
+    else if (pct == 0) lv_label_set_text(s_hint, "");
     else lv_label_set_text_fmt(s_hint, "%d%%", pct);
     knob_ui_dial_light(s_dial, 0, s_rock->clicks * TICKS / ROCK_CLICKS - 1);
 }
