@@ -31,6 +31,16 @@ static lv_obj_t *view_line(const char *text, const lv_font_t *font, uint32_t rgb
     return l;
 }
 
+#define INDENT  "      "
+#define NUDGE_X 8
+
+static void view_left(const char *text, const lv_font_t *font, uint32_t rgb, int gap)
+{
+    lv_obj_t *l = view_line(text, font, rgb, TEXT_W, gap);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_translate_x(l, NUDGE_X, 0);
+}
+
 /* Black fading out, so lines leave the round screen softly. */
 static void view_fade(bool top)
 {
@@ -81,7 +91,22 @@ static void view_day(const dt_day_t *d, int year, int month, int day, const char
     if (note[0]) view_line(note, KNOB_UI_FONT_SMALL, KNOB_UI_DIM, 240, 4);
     view_line(d->quote, KNOB_UI_FONT, KNOB_UI_FG, TEXT_W, 18);
     view_line(d->ref, KNOB_UI_FONT_SMALL, KNOB_UI_DIM, TEXT_W, 12);
-    view_line(d->body, &lv_font_montserrat_16, 0xC8C8C8, TEXT_W, 26);
+    /* The comment reads as a left-aligned block, each paragraph indented. */
+    static char body[DT_BODY_MAX + 128];
+    size_t n = 0;
+    bool start = true;
+    for (const char *p = d->body; *p && n + 8 < sizeof body; p++) {
+        if (start && *p != '\n') {
+            memcpy(body + n, INDENT, sizeof INDENT - 1);
+            n += sizeof INDENT - 1;
+        }
+        start = *p == '\n';
+        body[n++] = *p;
+    }
+    body[n] = 0;
+    view_left(body, &knob_font_16, 0xC8C8C8, 26);
+    if (d->cite[0]) view_left(d->cite, &knob_font_16, 0xC8C8C8, 10);
+    if (d->source[0]) view_left(d->source, KNOB_UI_FONT_SMALL, KNOB_UI_DIM, 10);
     view_fade(true);
     view_fade(false);
 }

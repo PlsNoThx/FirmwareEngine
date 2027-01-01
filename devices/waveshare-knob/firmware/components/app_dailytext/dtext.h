@@ -31,7 +31,10 @@ typedef struct {
 typedef struct {
     char quote[DT_QUOTE_MAX];   /* the day's scripture */
     char ref[DT_REF_MAX];       /* where it's from */
-    char body[DT_BODY_MAX];     /* the comment, paragraphs split by blank lines */
+    char body[DT_BODY_MAX];     /* the comment, paragraphs split by blank lines,
+                                 * without the two lines below */
+    char cite[DT_REF_MAX];      /* "\u2014Acts 20:28" closing the comment, or "" */
+    char source[DT_REF_MAX];    /* the publication it's from, or "" */
 } dt_day_t;
 
 /* Find every day in the EPUB (size bytes long). Returns how many were found. */
