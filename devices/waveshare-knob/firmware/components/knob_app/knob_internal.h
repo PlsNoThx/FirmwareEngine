@@ -23,8 +23,10 @@ bool knob_lock_active(void);
 void knob_lock_input(const knob_input_t *in);
 void knob_lock_tick(void);
 
-/* ble.c */
+/* ble.c: the shared NimBLE host */
+bool knob_ble_host_start(void);
 bool knob_ble_running(void);
+uint8_t knob_ble_own_addr_type(void);
 
 /* crash.c: call once NVS is up */
 void knob_crash_init(void);

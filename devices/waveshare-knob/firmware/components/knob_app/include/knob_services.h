@@ -5,6 +5,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -54,6 +55,32 @@ int knob_ble_saved(knob_ble_dev_t *out, int max);
 esp_err_t knob_ble_remember(const knob_ble_dev_t *dev);
 esp_err_t knob_ble_forget(const uint8_t addr[6]);
 #define KNOB_BLE_MAX_SAVED 6
+
+/* ---- iPhone / iPad link (BLE; Apple's notification service, ANCS) ---- */
+typedef enum {
+    KNOB_PHONE_OFF,          /* not started */
+    KNOB_PHONE_WAITING,      /* advertising as "Knob"; pair it in iPhone Settings > Bluetooth */
+    KNOB_PHONE_CONNECTING,   /* connected, waiting for pairing or "Share System Notifications" */
+    KNOB_PHONE_READY,        /* notifications are arriving */
+} knob_phone_state_t;
+
+typedef struct {
+    uint32_t seq;            /* changes with every new or updated directions notification */
+    int64_t at_ms;           /* esp_timer time it arrived */
+    char title[96];
+    char subtitle[96];
+    char message[160];
+} knob_phone_directions_t;
+
+/* Start advertising and stay connected from now on (safe to call again). */
+esp_err_t knob_phone_start(void);
+knob_phone_state_t knob_phone_state(void);
+/* The latest notification from Google Maps, Apple Maps or Waze. False if none yet. */
+bool knob_phone_directions(knob_phone_directions_t *out);
+/* App id of the latest notification from any app, or "" (shows the link works). */
+void knob_phone_last_app(char *out, size_t n);
+/* Forget the paired phone and disconnect. */
+void knob_phone_forget(void);
 
 /* ---- Updates over Wi-Fi ---- */
 typedef enum {

@@ -2,5 +2,5 @@
 idf_component_register(
     SRCS "main.c" "apps.c"
     INCLUDE_DIRS "."
-    REQUIRES knob_app app_sonos app_muninn app_meshtastic app_espresso app_settings
+    REQUIRES knob_app app_sonos app_muninn app_meshtastic app_espresso app_maps app_settings
 )
