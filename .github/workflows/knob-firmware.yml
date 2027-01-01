@@ -23,7 +23,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: |
-          echo "$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}" > version.txt
+          # Update number, shown on the knob: one per published build. Two early
+          # runs were cancelled unpublished, hence the 2. A failed run skips one.
+          echo "$((GITHUB_RUN_NUMBER - 2))" > version.txt
           . "$IDF_PATH/export.sh"
           # The second chip's firmware travels inside Knob OS (Share app)
           (cd ../audio-splitter && sh ./build.sh)
@@ -53,4 +55,5 @@ jobs:
           gh release view knob-latest >/dev/null 2>&1 ||
             gh release create knob-latest --target "$GITHUB_SHA" --title "Knob OS (latest build)" --notes "" --latest=false
           gh release upload knob-latest knob_os.bin knob_os_full.bin knob_os.elf --clobber
-          gh release edit knob-latest --notes "Built from ${GITHUB_SHA::7}. knob_os_full.bin: first install over USB at address 0x0. knob_os.bin: update over Wi-Fi."
+          n=$((GITHUB_RUN_NUMBER - 2))
+          gh release edit knob-latest --title "Knob OS update $n" --notes "Update $n, built from ${GITHUB_SHA::7}. knob_os_full.bin: first install over USB at address 0x0. knob_os.bin: update over Wi-Fi."
