@@ -4,7 +4,8 @@ Firmware for the knob's **second** chip (ESP32-U4WDH). It takes Bluetooth audio
 from one phone or computer and plays it on two Bluetooth speakers or headphones,
 plus the 3.5 mm jack. It is a port of
 [bluetooth-a2dp-splitter](https://github.com/maheshsaiganesh/bluetooth-a2dp-splitter)
-(MIT, taken at commit 61a9017). **Not yet tried on a knob.**
+(MIT, taken at commit 61a9017). First run on a knob (AirPods + Pixel Buds): both
+played, but choppy; the changes since then have not been tried yet.
 
 It needs [BTstack](https://github.com/bluekitchen/btstack), which is free for
 personal use only; anything commercial needs a license from BlueKitchen.
@@ -40,6 +41,22 @@ resync, set the jack's delay and volume, and forget the speakers.
 
 The serial console (115200 baud) shows status; `f` forgets the speakers, `+` and
 `-` move the jack's delay. See the top of `main/hub.c`.
+
+## If it breaks up
+
+Disconnect the headphones from the phone itself, so they only talk to the knob.
+Then look at the console's `status:` line (every 5 s for the first 10 minutes
+after a restart, or press `s`):
+
+| Shows | Means |
+| --- | --- |
+| `role S` on any link | that device runs the radio timing; the knob should be `M` on all |
+| `dropped` rising, `max queue 10` | the link to that speaker is too slow |
+| `starved` rising | the phone's audio arrives late |
+| all quiet but still choppy | the problem is in the headphones' own buffering |
+
+To trade quality for reliability, build with a lower bitrate:
+`idf.py -DSPLITTER_DEFINES="SOURCE_MAX_BITPOOL=35" build`.
 
 ## Build
 

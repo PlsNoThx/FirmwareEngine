@@ -98,12 +98,14 @@
 // quality" (~240 kbit/s). Three links at 53 is a lot for one radio:
 //   * Pico W / Pico 2 W: 45 by default. Drop to 40 or 35 if speakers crackle
 //     or drop out, especially in a moving car or a busy 2.4 GHz area.
-//   * ESP32: 53 is fine on the bench; drop to 45 if a speaker drops frames.
+//   * ESP32: 40 (~256 kbit/s). Seven such frames just fit one 2 Mbit/s radio
+//     packet, so three links need ~55 % of the airtime, against ~78 % at 53,
+//     where AirPods + Pixel Buds broke up. 41 to 45 fit only six: no gain.
 // The minimum keeps sources that lower the bitpool under radio load (macOS
 // does) from going so low that it sounds hollow.
 #ifndef SOURCE_MAX_BITPOOL
 #if defined(ESP_PLATFORM)
-#define SOURCE_MAX_BITPOOL 53
+#define SOURCE_MAX_BITPOOL 40
 #else
 #define SOURCE_MAX_BITPOOL 45
 #endif
