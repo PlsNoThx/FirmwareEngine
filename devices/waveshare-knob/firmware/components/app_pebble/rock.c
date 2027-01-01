@@ -68,13 +68,14 @@ static void apply(const float *m, const float *v, float *out)
 
 /* ---- mesh ---- */
 
-static int midpoint(rock_t *k, int a, int b, int *nv)
+/* The vertex at this spot on the sphere, adding it if it is new. */
+static int vertex(rock_t *k, const float *at, int *nv)
 {
-    float v[3] = {k->base[a][0] + k->base[b][0], k->base[a][1] + k->base[b][1], k->base[a][2] + k->base[b][2]};
+    float v[3] = {at[0], at[1], at[2]};
     normalize(v);
     for (int i = *nv - 1; i >= 0; i--) {
         float dx = k->base[i][0] - v[0], dy = k->base[i][1] - v[1], dz = k->base[i][2] - v[2];
-        if (dx * dx + dy * dy + dz * dz < 1e-6f) return i;
+        if (dx * dx + dy * dy + dz * dz < 1e-5f) return i;
     }
     memcpy(k->base[*nv], v, sizeof v);
     return (*nv)++;
@@ -96,23 +97,28 @@ static void build_mesh(rock_t *k)
     const float t = 1.6180340f;
     const float V[12][3] = {{-1, t, 0}, {1, t, 0}, {-1, -t, 0}, {1, -t, 0}, {0, -1, t}, {0, 1, t},
                             {0, -1, -t}, {0, 1, -t}, {t, 0, -1}, {t, 0, 1}, {-t, 0, -1}, {-t, 0, 1}};
-    int nv = 12, nf = 20;
-    for (int i = 0; i < 12; i++) {
-        memcpy(k->base[i], V[i], sizeof V[i]);
-        normalize(k->base[i]);
-    }
-    for (int i = 0; i < 20; i++)
-        for (int j = 0; j < 3; j++) k->face[i][j] = F[i][j];
-    for (int level = 0; level < 3; level++) {
-        int old = nf;
-        for (int i = 0; i < old; i++) {
-            int a = k->face[i][0], b = k->face[i][1], c = k->face[i][2];
-            int ab = midpoint(k, a, b, &nv), bc = midpoint(k, b, c, &nv), ca = midpoint(k, c, a, &nv);
-            const int quad[4][3] = {{ab, bc, ca}, {a, ab, ca}, {b, bc, ab}, {c, ca, bc}};
-            for (int q = 0; q < 4; q++) {
-                int to = q == 0 ? i : nf++;
-                for (int j = 0; j < 3; j++) k->face[to][j] = (uint16_t)quad[q][j];
+    int nv = 0, nf = 0;
+    for (int f = 0; f < 20; f++) {
+        /* a triangular grid over the face; row i has i + 1 points */
+        int above[ROCK_FREQ + 1], row[ROCK_FREQ + 1];
+        for (int i = 0; i <= ROCK_FREQ; i++) {
+            for (int j = 0; j <= i; j++) {
+                float at[3];
+                for (int c = 0; c < 3; c++)
+                    at[c] = V[F[f][0]][c] * (ROCK_FREQ - i) + V[F[f][1]][c] * (i - j) + V[F[f][2]][c] * j;
+                row[j] = vertex(k, at, &nv);
             }
+            for (int j = 0; j < i; j++) {
+                k->face[nf][0] = (uint16_t)above[j];
+                k->face[nf][1] = (uint16_t)row[j];
+                k->face[nf++][2] = (uint16_t)row[j + 1];
+                if (j + 1 < i) {
+                    k->face[nf][0] = (uint16_t)above[j];
+                    k->face[nf][1] = (uint16_t)row[j + 1];
+                    k->face[nf++][2] = (uint16_t)above[j + 1];
+                }
+            }
+            memcpy(above, row, sizeof row);
         }
     }
     memset(k->nnear, 0, sizeof k->nnear);
@@ -167,7 +173,7 @@ void rock_new(rock_t *k, uint32_t seed)
 
     /* Nudge the mesh about, so no two rocks share the same facets. */
     for (int i = 0; i < ROCK_VERTS; i++) {
-        for (int j = 0; j < 3; j++) k->dir[i][j] = k->base[i][j] + (frand(&s) - 0.5f) * 0.085f;
+        for (int j = 0; j < 3; j++) k->dir[i][j] = k->base[i][j] + (frand(&s) - 0.5f) * 0.12f;
         normalize(k->dir[i]);
     }
 
@@ -185,14 +191,14 @@ void rock_new(rock_t *k, uint32_t seed)
         for (int j = 0; j < 3; j++) cut[c][3] *= 0.5f + 0.5f * stretch[j];
         cut[c][3] *= 1.15f;
     }
-    int bites = 2 + (int)(next(&s) % 5);                  /* chunks knocked out */
+    int bites = 3 + (int)(next(&s) % 4);                  /* chunks knocked out */
     float bite[6][5];
     for (int b = 0; b < bites; b++) {
         random_dir(&s, bite[b]);
         bite[b][3] = 0.72f + 0.2f * frand(&s);            /* cosine of its half-width */
-        bite[b][4] = 0.1f + 0.22f * frand(&s);            /* depth */
+        bite[b][4] = 0.18f + 0.3f * frand(&s);            /* depth */
     }
-    float lumpy = 0.6f + 0.8f * frand(&s), craggy = 0.08f + 0.28f * frand(&s);
+    float lumpy = 0.9f + 0.9f * frand(&s), craggy = 0.2f + 0.35f * frand(&s);
 
     float lo = 1e9f, hi = -1e9f;
     for (int i = 0; i < ROCK_VERTS; i++) {
@@ -211,12 +217,14 @@ void rock_new(rock_t *k, uint32_t seed)
         /* sharp ridges, then grit */
         float ridge = 1 - fabsf(2 * vnoise(d[0] * 3.3f + 9, d[1] * 3.3f + 9, d[2] * 3.3f + 9, seed + 1, 0) - 1);
         r *= 1 + craggy * (ridge * ridge - 0.4f);
-        r *= 1 + 0.055f * (frand(&s) - 0.5f);
+        r *= 1 + 0.12f * (frand(&s) - 0.5f);
+        if (frand(&s) > 0.955f) r *= 1.2f;                 /* the odd jutting point */
+        if (r < 0.15f) r = 0.15f;
         k->r[i] = r;
         if (r < lo) lo = r;
         if (r > hi) hi = r;
     }
-    float reach = 1.0f + 0.45f * frand(&s);               /* how far it sticks out past the sphere */
+    float reach = 1.35f + 0.45f * frand(&s);               /* how far it sticks out past the sphere */
     for (int i = 0; i < ROCK_VERTS; i++) k->r[i] = k->r0[i] = 1 + (k->r[i] - lo) / (hi - lo) * reach;
 
     memset(k->m, 0, sizeof k->m);

@@ -8,8 +8,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define ROCK_VERTS  642          /* icosahedron subdivided three times */
-#define ROCK_FACES  1280
+#define ROCK_FREQ   6            /* each edge of an icosahedron cut in six */
+#define ROCK_VERTS  (10 * ROCK_FREQ * ROCK_FREQ + 2)
+#define ROCK_FACES  (20 * ROCK_FREQ * ROCK_FREQ)
 #define ROCK_W      264          /* picture size, px */
 #define ROCK_H      264
 #define ROCK_CLICKS 300          /* detents of rolling from rough rock to sphere */

@@ -23,7 +23,7 @@ int main(void)
     for (uint32_t seed = 1; seed <= 20; seed++) {
         rock_init(k, seed * 7919);
         spread(k, &lo, &hi);
-        assert(lo >= 0.999f && hi > 1.99f && hi < 2.46f);     /* rough to start */
+        assert(lo >= 0.999f && hi > 2.34f && hi < 2.81f);     /* rough to start */
         float before = hi;
         for (int i = 0; i < ROCK_CLICKS; i++) {
             rock_turn(k, seed & 1 ? 1 : -1);
