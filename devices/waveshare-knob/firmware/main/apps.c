@@ -12,6 +12,7 @@ extern const knob_app_t app_muninn;
 extern const knob_app_t app_meshtastic;
 extern const knob_app_t app_espresso;
 extern const knob_app_t app_share;
+extern const knob_app_t app_tumble;
 extern const knob_app_t app_settings;
 extern const knob_app_t app_sleep;
 
@@ -22,6 +23,7 @@ const knob_app_t *const knob_apps[] = {
     &app_espresso,
     &app_maps,
     &app_share,
+    &app_tumble,
     &app_settings,
     &app_sleep,
 };
