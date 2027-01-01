@@ -124,7 +124,11 @@ static void ui_update(void)
     state_t st = s_state;
     char code[12], top[64] = "", bottom[48];
     strlcpy(code, s_code, sizeof code);
-    if (s_selected >= 0 && s_selected < s_npins && s_names) strlcpy(top, s_names[s_selected], sizeof top);
+    if (s_selected >= 0 && s_selected < s_npins && s_names &&
+        strlcpy(top, s_names[s_selected], sizeof top) >= sizeof top) {
+        size_t n = strlen(top);   /* too long: don't end on half a letter */
+        while (n && ((unsigned char)s_names[s_selected][n] & 0xC0) == 0x80) top[--n] = 0;
+    }
     snprintf(bottom, sizeof bottom, "%s", !s_linked ? "connecting…" : s_phones ? LV_SYMBOL_OK " phone" : "open Muninn on your phone");
     unlock();
 
@@ -644,7 +648,7 @@ static void enter(lv_obj_t *root)
     lv_obj_set_style_text_letter_space(s_code_lbl, 4, 0);
     lv_obj_align(s_code_lbl, LV_ALIGN_CENTER, 0, -10);
     s_pair_hint = lv_label_create(s_pair);
-    lv_obj_set_style_text_font(s_pair_hint, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_font(s_pair_hint, &knob_font_16, 0);
     lv_obj_set_style_text_color(s_pair_hint, lv_color_hex(0xb3a486), 0);
     lv_obj_set_style_text_align(s_pair_hint, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(s_pair_hint, 260);
@@ -652,7 +656,7 @@ static void enter(lv_obj_t *root)
 
     /* over the globe: the picked place's name, and the link state */
     s_top = lv_label_create(root);
-    lv_obj_set_style_text_font(s_top, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_font(s_top, &knob_font_16, 0);
     lv_obj_set_style_text_color(s_top, lv_color_hex(0x3a2f1e), 0);
     lv_obj_set_style_bg_color(s_top, lv_color_hex(0xf7f0dc), 0);
     lv_obj_set_style_bg_opa(s_top, LV_OPA_90, 0);
@@ -665,7 +669,7 @@ static void enter(lv_obj_t *root)
     lv_obj_set_style_max_width(s_top, 220, 0);
     lv_obj_align(s_top, LV_ALIGN_TOP_MID, 0, 46);
     s_bottom = lv_label_create(root);
-    lv_obj_set_style_text_font(s_bottom, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(s_bottom, &knob_font_14, 0);
     lv_obj_set_style_text_color(s_bottom, lv_color_hex(0x7c6b4e), 0);
     lv_obj_align(s_bottom, LV_ALIGN_BOTTOM_MID, 0, -26);
 

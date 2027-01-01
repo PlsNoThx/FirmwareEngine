@@ -45,13 +45,20 @@ ancs_result_t ancs_parse_attrs(const uint8_t *p, size_t n, uint32_t uid, ancs_at
     return ANCS_DONE;
 }
 
+/* What the screen fonts can draw beyond ASCII (see tools/gen_fonts.sh). */
+static bool drawable(uint32_t c)
+{
+    return (c >= 0x00A1 && c <= 0x017F && c != 0x00AD) || (c >= 0x0218 && c <= 0x021B) || c == 0x1E9E ||
+           c == 0x2013 || c == 0x2014 || (c >= 0x2018 && c <= 0x201E) || c == 0x2022 || c == 0x2026 ||
+           c == 0x2032 || c == 0x2033 || c == 0x20AC || c == 0x2122;
+}
+
 void ancs_plain_text(char *s)
 {
-    /* U+00C0..U+00FF without their accents */
-    static const char latin[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
     const unsigned char *r = (const unsigned char *)s;
     char *w = s;
     while (*r) {
+        const unsigned char *start = r;
         uint32_t c = *r++;
         int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
         if (extra) c &= 0x3F >> extra;
@@ -61,10 +68,8 @@ void ancs_plain_text(char *s)
 
         if (c < 0x80) *w++ = (char)c;
         else if (c == 0x00A0 || c == 0x202F || (c >= 0x2000 && c <= 0x200A)) *w++ = ' ';
-        else if (c >= 0x00C0 && c <= 0x00FF) *w++ = latin[c - 0x00C0];
-        else if (c == 0x2018 || c == 0x2019) *w++ = '\'';
-        else if (c == 0x201C || c == 0x201D) *w++ = '"';
-        else if ((c >= 0x2010 && c <= 0x2015) || c == 0x00B7 || c == 0x2022) *w++ = '-';
+        else if (drawable(c)) while (start < r) *w++ = (char)*start++;
+        else if (c == 0x2010 || c == 0x2011 || c == 0x2012 || c == 0x2015) *w++ = '-';
         /* anything else (emoji, arrows, direction marks) is dropped */
     }
     *w = 0;

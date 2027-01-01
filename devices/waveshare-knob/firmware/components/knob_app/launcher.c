@@ -112,7 +112,7 @@ static void update_selection(bool animate)
         bool on = (int)i == sel;
         lv_obj_t *img = lv_obj_get_child(s_icons[i], 0);
         lv_obj_set_style_text_color(img, lv_color_hex(on ? KNOB_UI_FG : KNOB_UI_FAINT), 0);
-        lv_obj_set_style_text_font(img, on ? &lv_font_montserrat_28 : KNOB_UI_FONT, 0);
+        lv_obj_set_style_text_font(img, on ? &knob_font_28 : KNOB_UI_FONT, 0);
     }
     lv_label_set_text(s_name, s_apps[sel]->name);
 
@@ -171,7 +171,7 @@ static void build_home(lv_obj_t *scr)
     }
 
     s_name = lv_label_create(s_home);
-    lv_obj_set_style_text_font(s_name, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_font(s_name, &knob_font_28, 0);
     lv_obj_set_style_text_color(s_name, lv_color_hex(KNOB_UI_FG), 0);
     lv_obj_align(s_name, LV_ALIGN_CENTER, 0, 0);
 

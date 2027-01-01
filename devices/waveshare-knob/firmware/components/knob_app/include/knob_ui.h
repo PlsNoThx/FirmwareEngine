@@ -5,6 +5,7 @@
  */
 #pragma once
 #include "lvgl.h"
+#include "knob_fonts.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -17,9 +18,9 @@ extern "C" {
 #define KNOB_UI_FAINT       0x4A4A4A   /* unlit ticks, unselected things */
 #define KNOB_UI_TICK        0x9A9A9A   /* major ticks, outlines */
 
-#define KNOB_UI_FONT_BIG    (&lv_font_montserrat_40)   /* one big readout per screen at most */
-#define KNOB_UI_FONT        (&lv_font_montserrat_20)   /* main text */
-#define KNOB_UI_FONT_SMALL  (&lv_font_montserrat_14)   /* hints, titles, status */
+#define KNOB_UI_FONT_BIG    (&knob_font_40)   /* one big readout per screen at most */
+#define KNOB_UI_FONT        (&knob_font_20)   /* main text */
+#define KNOB_UI_FONT_SMALL  (&knob_font_14)   /* hints, titles, status */
 
 #define KNOB_UI_DIAL_SIZE   350        /* tick ring diameter */
 #define KNOB_UI_TICK_MINOR  6          /* px long */

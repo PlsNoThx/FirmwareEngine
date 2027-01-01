@@ -35,7 +35,7 @@ bool ancs_parse_event(const uint8_t *p, size_t n, ancs_event_t *out);
 void ancs_build_request(uint32_t uid, uint8_t out[ANCS_REQUEST_LEN]);
 /* The Data Source reply so far (it arrives in pieces; pass all of it each time). */
 ancs_result_t ancs_parse_attrs(const uint8_t *p, size_t n, uint32_t uid, ancs_attrs_t *out);
-/* Rewrite UTF-8 in place to what the screen's ASCII font can draw. */
+/* Rewrite UTF-8 in place to what the screen fonts can draw. */
 void ancs_plain_text(char *s);
 /* True for the navigation apps the knob shows. */
 bool ancs_is_directions_app(const char *app);

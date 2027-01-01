@@ -21,6 +21,7 @@
 #include "nvs.h"
 
 #include "knob_internal.h"
+#include "knob_fonts.h"
 
 extern const lv_image_dsc_t knob_wallpaper;   /* wallpaper_img.c */
 
@@ -179,7 +180,7 @@ static void build(void)
     }
 
     L.hint = lv_label_create(L.overlay);
-    lv_obj_set_style_text_font(L.hint, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(L.hint, &knob_font_14, 0);
     lv_obj_set_style_text_color(L.hint, lv_color_hex(0x8A8A8A), 0);
     lv_obj_align(L.hint, LV_ALIGN_BOTTOM_MID, 0, -62);
 }
