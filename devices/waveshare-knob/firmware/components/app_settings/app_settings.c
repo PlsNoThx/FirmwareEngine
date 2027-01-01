@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "knob_app.h"
 #include "knob_ui.h"
@@ -417,6 +418,9 @@ static void build_lock(int sel)
 
 /* ---------------- Update ---------------- */
 static bool s_serving;
+/* Shown on the Update page, to see where a stuck update stops. */
+static esp_err_t s_serve_err;
+static unsigned s_update_taps;
 
 static void update_stop(void)
 {
@@ -432,9 +436,12 @@ static bool update_busy(void)
 
 static void update_refresh(void)
 {
-    if (!s_serving && knob_wifi_is_connected()) s_serving = knob_update_server_start() == ESP_OK;
+    if (!s_serving && knob_wifi_is_connected()) {
+        s_serve_err = knob_update_server_start();
+        s_serving = s_serve_err == ESP_OK;
+    }
 
-    char hint[128];
+    char hint[192];
     const char *big = "";
     knob_update_state_t st = knob_update_state();
     hint[0] = 0;
@@ -461,8 +468,12 @@ static void update_refresh(void)
             snprintf(hint, sizeof hint, "join a network in\nSettings > Wi-Fi");
         } else {
             big = "Tap to update";
-            snprintf(hint, sizeof hint, "or open on your iPad\nknob.local\n%s\n\nbuild %s", knob_wifi_ip(),
-                     esp_app_get_description()->version);
+            snprintf(hint, sizeof hint, "%s\n%s\n\nbuild %s\nfree %uk/%uk  tap %u\n%s",
+                     s_serving ? "iPad: knob.local" : "web page off", knob_wifi_ip(),
+                     esp_app_get_description()->version,
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                     (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+                     s_update_taps, s_serving ? "" : esp_err_to_name(s_serve_err));
         }
         break;
     }
@@ -666,7 +677,9 @@ static bool input(const knob_input_t *in)
         }
         break;
     case P_UPDATE:
+        s_update_taps++;
         if (knob_wifi_is_connected()) knob_update_from_github();
+        update_refresh();
         break;
     default:
         break;
