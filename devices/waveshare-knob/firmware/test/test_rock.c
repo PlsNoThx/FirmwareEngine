@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "rock.h"
 
 static void spread(const rock_t *k, float *lo, float *hi)
@@ -30,8 +31,8 @@ int main(void)
         for (int i = 0; i < clicks; i++) {
             assert(rock_roundness(k) < 1);                   /* not a click early */
             rock_turn(k, seed & 1 ? 1 : -1);
-            rock_animate(k);
-            if (i % 50 == 0) rock_draw(k, px);
+            rock_animate(k, 1);
+            if (i % 50 == 0) rock_draw(k, px, 1 + i % 2);
             spread(k, &lo, &hi);
             assert(lo >= 0.999f && hi <= before + 1e-5f);    /* only ever wears away */
             before = hi;
@@ -41,12 +42,26 @@ int main(void)
     }
     rock_new(k, 3);                                          /* the ground moves against the roll */
     rock_turn(k, 1);
-    rock_animate(k);
+    rock_animate(k, 1);
     assert(k->travel < 0);
-    for (int look = 0; look < ROCK_LOOKS; look++) { k->look = look; rock_draw(k, px); }
+    for (int look = 0; look < ROCK_LOOKS; look++) { k->look = look; rock_draw(k, px, 1); rock_draw(k, px, 2); }
+
+    /* Wiping only what changed must give the same picture as starting clean. */
+    uint16_t *clean = calloc(ROCK_W * ROCK_H, sizeof *clean);
+    memset(px, 0, ROCK_W * ROCK_H * sizeof *px);
+    rock_new(k, 99);
+    memset(&k->shown, 0, sizeof k->shown);
+    for (int i = 0; i < 60; i++) {
+        rock_turn(k, 1);
+        rock_animate(k, 1);
+        rock_draw(k, px, 1 + i % 2);
+        memset(clean, 0, ROCK_W * ROCK_H * sizeof *clean);
+        rock_draw(k, clean, 1 + i % 2);
+        assert(!memcmp(px, clean, ROCK_W * ROCK_H * sizeof *px));
+    }
 
     rock_new(k, 5);
-    for (int i = 0; i < 90; i++) { rock_turn(k, 1); rock_animate(k); }
+    for (int i = 0; i < 90; i++) { rock_turn(k, 1); rock_animate(k, 1); }
     rock_save_t s;
     rock_save(k, &s);
     rock_init(l, 1);

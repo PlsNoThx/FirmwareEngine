@@ -1,5 +1,6 @@
 /* rock.c - see rock.h. The sphere a rock wears down to has radius 1. */
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "rock.h"
 
@@ -9,6 +10,10 @@
 #define GROUND    234.0f                 /* picture row the rock rolls on */
 #define CX        (ROCK_W / 2.0f)
 #define STEP      (2 * PI_F / ROCK_TURN) /* roll per detent */
+#define BAND_X0   28                     /* the strip of ground: shadow and gravel */
+#define BAND_X1   235
+#define BAND_Y0   ((int)GROUND - 8)
+#define BAND_Y1   ((int)GROUND + 24)
 #define CONTACT   0.24f                  /* how high above the ground still gets ground down */
 
 /* ---- numbers ---- */
@@ -283,7 +288,7 @@ static void chip(rock_t *k, int dir)
         c->y = GROUND - 2;
         c->vx = -dir * (1 + 4 * frand(&k->rng));
         c->vy = -1.5f - 4 * frand(&k->rng);
-        c->life = (int8_t)(8 + next(&k->rng) % 10);
+        c->life = (float)(8 + next(&k->rng) % 10);
         return;
     }
 }
@@ -341,11 +346,11 @@ void rock_turn(rock_t *k, int detents)
     k->pending = clampf(k->pending, -6 * STEP, 6 * STEP);   /* don't lag behind a fast spin */
 }
 
-bool rock_animate(rock_t *k)
+bool rock_animate(rock_t *k, float frames)
 {
     bool moving = false;
     if (k->pending != 0) {
-        float a = k->pending * 0.45f;
+        float a = k->pending * (1 - powf(0.55f, frames));
         if (fabsf(k->pending) < 0.02f) a = k->pending;
         k->pending -= a;
         k->sway += fabsf(a);
@@ -359,11 +364,11 @@ bool rock_animate(rock_t *k)
     for (int i = 0; i < ROCK_CHIPS; i++) {
         rock_chip_t *c = &k->chip[i];
         if (c->life <= 0) continue;
-        c->x += c->vx;
-        c->y += c->vy;
-        c->vy += 0.7f;
+        c->x += c->vx * frames;
+        c->y += c->vy * frames;
+        c->vy += 0.7f * frames;
         if (c->y > GROUND + 6) { c->y = GROUND + 6; c->vy *= -0.4f; c->vx *= 0.6f; }
-        c->life--;
+        c->life -= frames;
         moving = true;
     }
     return moving;
@@ -419,7 +424,8 @@ static inline int vol(const rock_t *k, int x, int y, int z)
 static rgb_t stone(const rock_t *k, int x, int y, int z)
 {
     int u = x >> 3, v = y >> 3, w = z >> 3;               /* 32 noise texels per radius */
-    int big = vol(k, u, v, w), fine = vol(k, u * 3 + 17, v * 3 + 5, w * 3 + 29);
+    int big = vol(k, u, v, w);
+#define FINE vol(k, u * 3 + 17, v * 3 + 5, w * 3 + 29)
     switch (k->look) {
     case ROCK_MARBLE: {
         int slow = vol(k, u >> 1, v >> 1, w >> 1);
@@ -446,7 +452,7 @@ static rgb_t stone(const rock_t *k, int x, int y, int z)
     }
     case ROCK_DALMATIAN: {   /* cream jasper, black spots, a few rusty ones */
         rgb_t c = mix((rgb_t){198, 184, 158}, (rgb_t){232, 224, 204}, (big - 70) * 2);
-        c = mix(c, (rgb_t){168, 150, 128}, (fine - 170) * 4);
+        c = mix(c, (rgb_t){168, 150, 128}, (FINE - 170) * 4);
         int spot = vol(k, x >> 2, y >> 2, z >> 2);
         int rust = vol(k, (x >> 2) + 27, (y >> 2) + 43, (z >> 2) + 11);
         if (rust > 198) c = mix(c, (rgb_t){150, 92, 56}, (rust - 198) * 32);
@@ -502,52 +508,101 @@ static void ground(const rock_t *k, uint16_t *px, float low, float scale)
         x -= 130;
         int y = (int)GROUND + 4 + (int)((h >> 10) % 18);
         int v = 40 + (int)((h >> 18) % 70);
+        if (x < BAND_X0 + 2 || x > BAND_X1 - 4) continue;
         dot(px, (int)x, y, 1 + (int)((h >> 26) % 3), pack(v, v, v));
     }
 }
 
-typedef struct { float x, y, z, u, v, w, lit, gloss, eye; } corner_t;
+/* What is blended across a triangle: depth, place in the stone, light, gloss, slit. */
+enum { A_Z, A_U, A_V, A_W, A_LIT, A_GLOSS, A_EYE, ATTRS };
+typedef struct { float x, y, a[ATTRS]; } corner_t;
 
-static void triangle(rock_t *k, uint16_t *px, const corner_t *a, const corner_t *b, const corner_t *c)
+static inline int32_t fixed(float v)     /* 20.12 */
 {
+    return (int32_t)(clampf(v, -500000, 500000) * 4096);
+}
+
+/* Fill one triangle, row by row, with integer steps along each row. With step 2
+ * the corners are at half size and each sample covers 2 x 2 pixels. */
+static void triangle(rock_t *k, uint16_t *px, const corner_t *co, int step, int power)
+{
+    const corner_t *a = &co[0], *b = &co[1], *c = &co[2];
     float area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
     if (area >= -0.01f) return;                              /* facing away (screen y is down) */
-    int x0 = (int)fminf(a->x, fminf(b->x, c->x)), x1 = (int)fmaxf(a->x, fmaxf(b->x, c->x)) + 1;
-    int y0 = (int)fminf(a->y, fminf(b->y, c->y)), y1 = (int)fmaxf(a->y, fmaxf(b->y, c->y)) + 1;
-    if (x0 < 0) x0 = 0;
+    const int w = ROCK_W / step, h = ROCK_H / step;
+    float top = fminf(a->y, fminf(b->y, c->y)), bottom = fmaxf(a->y, fmaxf(b->y, c->y));
+    int y0 = (int)ceilf(top - 0.51f), y1 = (int)floorf(bottom - 0.49f);
     if (y0 < 0) y0 = 0;
-    if (x1 > ROCK_W - 1) x1 = ROCK_W - 1;
-    if (y1 > ROCK_H - 1) y1 = ROCK_H - 1;
-    float inv = 1 / area;
+    if (y1 > h - 1) y1 = h - 1;
+    if (y0 > y1) return;
+
+    /* each edge limits a row from the left or the right */
+    float at[3], slope[3];
+    int side[3];
+    for (int e = 0; e < 3; e++) {
+        const corner_t *p = &co[e], *q = &co[(e + 1) % 3];
+        float dy = q->y - p->y;
+        side[e] = dy < -1e-4f ? 1 : dy > 1e-4f ? -1 : 0;     /* 1: a right edge, -1: a left edge */
+        slope[e] = side[e] ? (q->x - p->x) / dy : 0;
+        at[e] = p->x - p->y * slope[e];
+    }
+    float gx[ATTRS], gy[ATTRS], inv = 1 / area;
+    int32_t dx[ATTRS];
+    for (int i = 0; i < ATTRS; i++) {
+        float ab = b->a[i] - a->a[i], ac = c->a[i] - a->a[i];
+        gx[i] = (ab * (c->y - a->y) - ac * (b->y - a->y)) * inv;
+        gy[i] = (ac * (b->x - a->x) - ab * (c->x - a->x)) * inv;
+        dx[i] = fixed(gx[i]);
+    }
     for (int y = y0; y <= y1; y++) {
-        float py = y + 0.5f, pxx = x0 + 0.5f;
-        float wa = ((c->x - b->x) * (py - b->y) - (c->y - b->y) * (pxx - b->x)) * inv;
-        float wb = ((a->x - c->x) * (py - c->y) - (a->y - c->y) * (pxx - c->x)) * inv;
-        float da = -(c->y - b->y) * inv, db = -(a->y - c->y) * inv;
-        for (int x = x0; x <= x1; x++, wa += da, wb += db) {
-            float wc = 1 - wa - wb;
-            if (wa < -0.002f || wb < -0.002f || wc < -0.002f) continue;
-            float z = wa * a->z + wb * b->z + wc * c->z;
-            uint16_t depth = (uint16_t)((z + 2.8f) * 11500);
-            if (depth <= k->z[y * ROCK_W + x]) continue;
-            k->z[y * ROCK_W + x] = depth;
-            rgb_t s = stone(k, (int)(wa * a->u + wb * b->u + wc * c->u), (int)(wa * a->v + wb * b->v + wc * c->v),
-                            (int)(wa * a->w + wb * b->w + wc * c->w));
-            int lit = (int)(wa * a->lit + wb * b->lit + wc * c->lit);
-            int gloss = (int)(wa * a->gloss + wb * b->gloss + wc * c->gloss);
-            int r = 0, g = 0, bl = 0;
-            if (k->look == ROCK_CATSEYE) {                   /* the slit: a soft glow, a hot core */
-                float off = fabsf(wa * a->eye + wb * b->eye + wc * c->eye);
-                float glow = clampf(1 - off / 0.28f, 0, 1), core = clampf(1 - off / 0.08f, 0, 1);
-                float power = 0.55f + 0.45f * rock_roundness(k);
-                r = (int)((110 * glow * glow + 150 * core) * power);
-                g = (int)((100 * glow * glow + 150 * core) * power);
-                bl = (int)((45 * glow * glow + 105 * core) * power);
+        float py = y + 0.5f, left = 0, right = (float)w;
+        for (int e = 0; e < 3; e++) {
+            if (!side[e]) continue;
+            float x = at[e] + slope[e] * py;
+            if (side[e] > 0) { if (x < right) right = x; }
+            else if (x > left) left = x;
+        }
+        int x0 = (int)ceilf(left - 0.52f), x1 = (int)floorf(right - 0.48f);
+        if (x0 < 0) x0 = 0;
+        if (x1 > w - 1) x1 = w - 1;
+        if (x0 > x1) continue;
+        float ox = x0 + 0.5f - a->x, oy = py - a->y;
+        int32_t v[ATTRS];
+        for (int i = 0; i < ATTRS; i++) v[i] = fixed(a->a[i] + gx[i] * ox + gy[i] * oy);
+        uint16_t *z = &k->z[y * w + x0];
+        for (int x = x0; x <= x1; x++, z++) {
+            int32_t depth = v[A_Z] >> 12;
+            if (depth > *z) {
+                *z = (uint16_t)(depth > 65535 ? 65535 : depth);
+                rgb_t s = stone(k, v[A_U] >> 12, v[A_V] >> 12, v[A_W] >> 12);
+                int lit = v[A_LIT] >> 12, gloss = v[A_GLOSS] >> 12;
+                int r = ((s.r * lit) >> 8) + gloss, g = ((s.g * lit) >> 8) + gloss, bl = ((s.b * lit) >> 8) + gloss;
+                if (power) {                                 /* cat's eye: a soft glow, a hot core */
+                    int off = abs(v[A_EYE] >> 2);            /* 1024 = 1.0 */
+                    if (off < 287) {
+                        int glow = (287 - off) * 256 / 287, core = off < 82 ? (82 - off) * 256 / 82 : 0;
+                        int soft = (glow * glow) >> 8;
+                        r += ((110 * soft + 150 * core) * power) >> 16;
+                        g += ((100 * soft + 150 * core) * power) >> 16;
+                        bl += ((45 * soft + 105 * core) * power) >> 16;
+                    }
+                }
+                uint16_t col = pack(r, g, bl);
+                uint16_t *out = &px[y * step * ROCK_W + x * step];
+                out[0] = col;
+                if (step == 2) out[1] = out[ROCK_W] = out[ROCK_W + 1] = col;
             }
-            px[y * ROCK_W + x] = pack(((s.r * lit) >> 8) + gloss + r, ((s.g * lit) >> 8) + gloss + g,
-                                      ((s.b * lit) >> 8) + gloss + bl);
+            for (int i = 0; i < ATTRS; i++) v[i] += dx[i];
         }
     }
+}
+
+static void widen(rock_rect_t *r, int x0, int y0, int x1, int y1)
+{
+    if (x0 < r->x0) r->x0 = (int16_t)(x0 < 0 ? 0 : x0);
+    if (y0 < r->y0) r->y0 = (int16_t)(y0 < 0 ? 0 : y0);
+    if (x1 > r->x1) r->x1 = (int16_t)(x1 > ROCK_W - 1 ? ROCK_W - 1 : x1);
+    if (y1 > r->y1) r->y1 = (int16_t)(y1 > ROCK_H - 1 ? ROCK_H - 1 : y1);
 }
 
 static void face_normal(const float *a, const float *b, const float *c, float *n)
@@ -558,20 +613,17 @@ static void face_normal(const float *a, const float *b, const float *c, float *n
     n[2] = u[0] * v[1] - u[1] * v[0];
 }
 
-void rock_draw(rock_t *k, uint16_t *px)
+rock_rect_t rock_draw(rock_t *k, uint16_t *px, int step)
 {
     static const float sun[3] = {-0.48f, 0.62f, 0.62f};      /* up, left, in front */
     static const float half[3] = {-0.266f, 0.344f, 0.900f};  /* between the sun and the eye */
     /* shine of the rough stone and of the polished sphere, per look */
     static const uint8_t SHINE[ROCK_LOOKS][2] = {{50, 190}, {0, 45}, {150, 235}, {35, 160}, {40, 110}, {0, 0}};
 
-    memset(px, 0, ROCK_W * ROCK_H * sizeof *px);
-    memset(k->z, 0, sizeof k->z);
     float round = rock_roundness(k);
     float low = support(k);
     float scale = scale_of(k);
     float cy = GROUND - low * scale;
-    ground(k, px, low, scale);
 
     float turned[3];
     for (int i = 0; i < ROCK_VERTS; i++) {
@@ -587,6 +639,27 @@ void rock_draw(rock_t *k, uint16_t *px)
             for (int c = 0; c < 3; c++) k->nrm[v[j]][c] += n[c];
     }
     for (int i = 0; i < ROCK_VERTS; i++) normalize(k->nrm[i]);
+
+    /* What this picture covers: the ground, the rock, any flying chips. Wipe that
+     * and whatever the last one covered, and nothing else. */
+    rock_rect_t now = {BAND_X0, BAND_Y0, BAND_X1, BAND_Y1};
+    for (int i = 0; i < ROCK_VERTS; i++) {
+        int x = (int)(CX + k->pos[i][0] * scale), y = (int)(cy - k->pos[i][1] * scale);
+        widen(&now, x - 2, y - 2, x + 3, y + 3);
+    }
+    for (int i = 0; i < ROCK_CHIPS; i++) {
+        const rock_chip_t *c = &k->chip[i];
+        if (c->life > 0) widen(&now, (int)c->x - 1, (int)c->y - 1, (int)c->x + 3, (int)c->y + 3);
+    }
+    rock_rect_t dirty = now;
+    widen(&dirty, k->shown.x0, k->shown.y0, k->shown.x1, k->shown.y1);
+    k->shown = now;
+    for (int y = dirty.y0; y <= dirty.y1; y++)
+        memset(&px[y * ROCK_W + dirty.x0], 0, (size_t)(dirty.x1 - dirty.x0 + 1) * sizeof *px);
+    if (k->look == ROCK_WIREFRAME) step = 1;                  /* lines are cheap */
+    for (int y = now.y0 / step; y <= now.y1 / step; y++)
+        memset(&k->z[y * (ROCK_W / step) + now.x0 / step], 0, (size_t)(now.x1 / step - now.x0 / step + 1) * sizeof *k->z);
+    ground(k, px, low, scale);
 
     if (k->look == ROCK_WIREFRAME) {
         /* Each edge belongs to two faces; draw it when a front face walks it upwards. */
@@ -611,6 +684,8 @@ void rock_draw(rock_t *k, uint16_t *px)
         float soften = round * round;                           /* crisp facets early, smooth later */
         float shine = lerpf(SHINE[k->look][0], SHINE[k->look][1], round * round);
         corner_t co[3];
+        float half_size = 1.0f / step;
+        int power = k->look == ROCK_CATSEYE ? (int)((0.55f + 0.45f * round) * 256) : 0;
         /* cat's eye: the slit stands nearly upright and sways as the stone rolls */
         float tilt = 0.45f * sinf(k->sway * 0.6f) + 0.18f, fx = cosf(tilt), fy = sinf(tilt);
         for (int f = 0; f < ROCK_FACES; f++) {
@@ -628,14 +703,20 @@ void rock_draw(rock_t *k, uint16_t *px)
                 if (h < 0) h = 0;
                 float h8 = h * h; h8 *= h8; h8 *= h8;
                 co[j] = (corner_t){
-                    .x = CX + k->pos[i][0] * scale, .y = cy - k->pos[i][1] * scale, .z = k->pos[i][2],
-                    .u = k->dir[i][0] * k->r[i] * 256 + k->grain[0], .v = k->dir[i][1] * k->r[i] * 256 + k->grain[1], .w = k->dir[i][2] * k->r[i] * 256 + k->grain[2],
-                    .lit = 62 + 226 * clampf(d, 0, 1) + 26 * rim * rim,
-                    .eye = m[0] * fx + m[1] * fy + 0.2f,
-                    .gloss = shine * h8 * h8 + (k->look == ROCK_OBSIDIAN ? 70 * rim * rim : 0),   /* glassy edge */
+                    .x = (CX + k->pos[i][0] * scale) * half_size,
+                    .y = (cy - k->pos[i][1] * scale) * half_size,
+                    .a = {
+                        (k->pos[i][2] + 2.8f) * 11500,
+                        k->dir[i][0] * k->r[i] * 256 + k->grain[0],
+                        k->dir[i][1] * k->r[i] * 256 + k->grain[1],
+                        k->dir[i][2] * k->r[i] * 256 + k->grain[2],
+                        62 + 226 * clampf(d, 0, 1) + 26 * rim * rim,
+                        shine * h8 * h8 + (k->look == ROCK_OBSIDIAN ? 70 * rim * rim : 0),   /* glassy edge */
+                        m[0] * fx + m[1] * fy + 0.2f,
+                    },
                 };
             }
-            triangle(k, px, &co[0], &co[1], &co[2]);
+            triangle(k, px, co, step, power);
         }
     }
 
@@ -650,4 +731,5 @@ void rock_draw(rock_t *k, uint16_t *px)
         }
         dot(px, (int)c->x, (int)c->y, c->life > 6 ? 3 : 2, col);
     }
+    return dirty;
 }
