@@ -4,11 +4,11 @@
 #include "rock.h"
 
 #define PI_F      3.14159265f
-#define SCALE     84.0f                  /* px per unit */
+#define SPHERE_PX 88.0f                  /* radius of the finished sphere */
+#define REACH_PX  118.0f                 /* a rough rock's longest point is drawn no farther out */
 #define GROUND    234.0f                 /* picture row the rock rolls on */
 #define CX        (ROCK_W / 2.0f)
 #define STEP      (PI_F / 15.0f)         /* roll per detent: 12 degrees */
-#define ROUGH     0.52f                  /* a new rock sticks out this far past the sphere */
 #define CONTACT   0.24f                  /* how high above the ground still gets ground down */
 
 /* ---- numbers ---- */
@@ -70,13 +70,13 @@ static void apply(const float *m, const float *v, float *out)
 
 static int midpoint(rock_t *k, int a, int b, int *nv)
 {
-    float v[3] = {k->dir[a][0] + k->dir[b][0], k->dir[a][1] + k->dir[b][1], k->dir[a][2] + k->dir[b][2]};
+    float v[3] = {k->base[a][0] + k->base[b][0], k->base[a][1] + k->base[b][1], k->base[a][2] + k->base[b][2]};
     normalize(v);
     for (int i = *nv - 1; i >= 0; i--) {
-        float dx = k->dir[i][0] - v[0], dy = k->dir[i][1] - v[1], dz = k->dir[i][2] - v[2];
+        float dx = k->base[i][0] - v[0], dy = k->base[i][1] - v[1], dz = k->base[i][2] - v[2];
         if (dx * dx + dy * dy + dz * dz < 1e-6f) return i;
     }
-    memcpy(k->dir[*nv], v, sizeof v);
+    memcpy(k->base[*nv], v, sizeof v);
     return (*nv)++;
 }
 
@@ -98,8 +98,8 @@ static void build_mesh(rock_t *k)
                             {0, -1, -t}, {0, 1, -t}, {t, 0, -1}, {t, 0, 1}, {-t, 0, -1}, {-t, 0, 1}};
     int nv = 12, nf = 20;
     for (int i = 0; i < 12; i++) {
-        memcpy(k->dir[i], V[i], sizeof V[i]);
-        normalize(k->dir[i]);
+        memcpy(k->base[i], V[i], sizeof V[i]);
+        normalize(k->base[i]);
     }
     for (int i = 0; i < 20; i++)
         for (int j = 0; j < 3; j++) k->face[i][j] = F[i][j];
@@ -136,42 +136,94 @@ static void build_noise(rock_t *k)
 
 /* ---- the rock ---- */
 
+static void spin(float *m, int axis, float a)
+{
+    int p = (axis + 1) % 3, q = (axis + 2) % 3;
+    float c = cosf(a), s = sinf(a);
+    for (int col = 0; col < 3; col++) {
+        float u = m[3 * p + col], v = m[3 * q + col];
+        m[3 * p + col] = c * u - s * v;
+        m[3 * q + col] = s * u + c * v;
+    }
+}
+
+static void random_dir(uint32_t *s, float *v)
+{
+    float z = 2 * frand(s) - 1, a = 2 * PI_F * frand(s), q = sqrtf(1 - z * z);
+    v[0] = q * cosf(a);
+    v[1] = q * sinf(a);
+    v[2] = z;
+}
+
 void rock_new(rock_t *k, uint32_t seed)
 {
     uint32_t s = seed;
+    for (int i = 0; i < 4; i++) next(&s);    /* small seeds start out alike */
     k->seed = seed;
     k->clicks = 0;
     k->pending = k->travel = k->sway = 0;
     memset(k->chip, 0, sizeof k->chip);
+    for (int i = 0; i < 3; i++) k->grain[i] = (int)(next(&s) & 2047);
 
-    float stretch[3] = {0.85f + 0.4f * frand(&s), 0.75f + 0.35f * frand(&s), 0.85f + 0.3f * frand(&s)};
-    float cut[11][4];
-    for (int c = 0; c < 11; c++) {
-        float z = 2 * frand(&s) - 1, a = 2 * PI_F * frand(&s), q = sqrtf(1 - z * z);
-        cut[c][0] = q * cosf(a);
-        cut[c][1] = q * sinf(a);
-        cut[c][2] = z;
-        cut[c][3] = 0.66f + 0.3f * frand(&s);
+    /* Nudge the mesh about, so no two rocks share the same facets. */
+    for (int i = 0; i < ROCK_VERTS; i++) {
+        for (int j = 0; j < 3; j++) k->dir[i][j] = k->base[i][j] + (frand(&s) - 0.5f) * 0.085f;
+        normalize(k->dir[i]);
     }
+
+    /* Anything from a squat lump to a flat slab or a long shard. */
+    float stretch[3];
+    stretch[0] = 1.0f + 0.8f * frand(&s);
+    stretch[1] = 0.65f + 0.45f * frand(&s);
+    stretch[2] = 0.45f + 0.5f * frand(&s);
+
+    int cuts = 6 + (int)(next(&s) % 10);                  /* flat broken faces */
+    float cut[18][4];
+    for (int c = 0; c < cuts; c++) {
+        random_dir(&s, cut[c]);
+        cut[c][3] = 0.42f + 0.55f * frand(&s);
+        for (int j = 0; j < 3; j++) cut[c][3] *= 0.5f + 0.5f * stretch[j];
+        cut[c][3] *= 1.15f;
+    }
+    int bites = 2 + (int)(next(&s) % 5);                  /* chunks knocked out */
+    float bite[6][5];
+    for (int b = 0; b < bites; b++) {
+        random_dir(&s, bite[b]);
+        bite[b][3] = 0.72f + 0.2f * frand(&s);            /* cosine of its half-width */
+        bite[b][4] = 0.1f + 0.22f * frand(&s);            /* depth */
+    }
+    float lumpy = 0.6f + 0.8f * frand(&s), craggy = 0.08f + 0.28f * frand(&s);
+
     float lo = 1e9f, hi = -1e9f;
     for (int i = 0; i < ROCK_VERTS; i++) {
         const float *d = k->dir[i];
-        float r = 1 + 1.0f * (vnoise(d[0] * 1.7f + 9, d[1] * 1.7f + 9, d[2] * 1.7f + 9, seed, 0) - 0.5f)
-                    + 0.45f * (vnoise(d[0] * 4 + 9, d[1] * 4 + 9, d[2] * 4 + 9, seed + 1, 0) - 0.5f);
-        r /= sqrtf(d[0] * d[0] / (stretch[0] * stretch[0]) + d[1] * d[1] / (stretch[1] * stretch[1]) +
-                   d[2] * d[2] / (stretch[2] * stretch[2]));
-        for (int c = 0; c < 11; c++) {       /* flat broken faces */
+        float r = 1 / sqrtf(d[0] * d[0] / (stretch[0] * stretch[0]) + d[1] * d[1] / (stretch[1] * stretch[1]) +
+                            d[2] * d[2] / (stretch[2] * stretch[2]));
+        r *= 1 + lumpy * (vnoise(d[0] * 1.6f + 9, d[1] * 1.6f + 9, d[2] * 1.6f + 9, seed, 0) - 0.5f);
+        for (int c = 0; c < cuts; c++) {
             float dot = d[0] * cut[c][0] + d[1] * cut[c][1] + d[2] * cut[c][2];
             if (dot * r > cut[c][3]) r = cut[c][3] / dot;
         }
+        for (int b = 0; b < bites; b++) {
+            float dot = d[0] * bite[b][0] + d[1] * bite[b][1] + d[2] * bite[b][2];
+            if (dot > bite[b][3]) r -= bite[b][4] * sqrtf((dot - bite[b][3]) / (1 - bite[b][3]));
+        }
+        /* sharp ridges, then grit */
+        float ridge = 1 - fabsf(2 * vnoise(d[0] * 3.3f + 9, d[1] * 3.3f + 9, d[2] * 3.3f + 9, seed + 1, 0) - 1);
+        r *= 1 + craggy * (ridge * ridge - 0.4f);
+        r *= 1 + 0.055f * (frand(&s) - 0.5f);
         k->r[i] = r;
         if (r < lo) lo = r;
         if (r > hi) hi = r;
     }
-    for (int i = 0; i < ROCK_VERTS; i++) k->r[i] = k->r0[i] = 1 + (k->r[i] - lo) / (hi - lo) * ROUGH;
+    float reach = 1.0f + 0.45f * frand(&s);               /* how far it sticks out past the sphere */
+    for (int i = 0; i < ROCK_VERTS; i++) k->r[i] = k->r0[i] = 1 + (k->r[i] - lo) / (hi - lo) * reach;
 
     memset(k->m, 0, sizeof k->m);
     k->m[0] = k->m[4] = k->m[8] = 1;
+    spin(k->m, 0, 2 * PI_F * frand(&s));
+    spin(k->m, 1, 2 * PI_F * frand(&s));
+    spin(k->m, 2, 2 * PI_F * frand(&s));
 }
 
 void rock_init(rock_t *k, uint32_t seed)
@@ -183,6 +235,15 @@ void rock_init(rock_t *k, uint32_t seed)
 }
 
 float rock_roundness(const rock_t *k) { return clampf((float)k->clicks / ROCK_CLICKS, 0, 1); }
+
+/* Pixels per unit: the rough rock is drawn small enough to fit, and grows into view as it wears. */
+static float scale_of(const rock_t *k)
+{
+    float far = 1;
+    for (int i = 0; i < ROCK_VERTS; i++)
+        if (k->r[i] > far) far = k->r[i];
+    return fminf(SPHERE_PX, REACH_PX / far);
+}
 
 /* How far below its centre the rock reaches. */
 static float support(const rock_t *k)
@@ -237,17 +298,6 @@ static void wear(rock_t *k, int dir)
     for (int i = 0; i < n && i < 4; i++) chip(k, dir);
 }
 
-static void spin(float *m, int axis, float a)
-{
-    int p = (axis + 1) % 3, q = (axis + 2) % 3;
-    float c = cosf(a), s = sinf(a);
-    for (int col = 0; col < 3; col++) {
-        float u = m[3 * p + col], v = m[3 * q + col];
-        m[3 * p + col] = c * u - s * v;
-        m[3 * q + col] = s * u + c * v;
-    }
-}
-
 /* Keep rounding errors from skewing the matrix. */
 static void square(float *m)
 {
@@ -282,7 +332,7 @@ bool rock_animate(rock_t *k)
         spin(k->m, 1, a * (0.25f + 0.5f * sinf(k->sway * 0.23f)));  /* and wander, */
         spin(k->m, 0, fabsf(a) * 0.35f * sinf(k->sway * 0.41f));    /* so every side wears */
         square(k->m);
-        k->travel += a * SCALE;
+        k->travel += a * scale_of(k);
         moving = true;
     }
     for (int i = 0; i < ROCK_CHIPS; i++) {
@@ -419,9 +469,9 @@ static void line(uint16_t *px, float x0, float y0, float x1, float y1, uint16_t 
     for (int i = 0; i <= n; i++) dot(px, (int)(x0 + dx * i / n), (int)(y0 + dy * i / n), 1, c);
 }
 
-static void ground(const rock_t *k, uint16_t *px, float low)
+static void ground(const rock_t *k, uint16_t *px, float low, float scale)
 {
-    float wide = 30 + low * SCALE * 0.62f;
+    float wide = 30 + low * scale * 0.62f;
     for (int y = -11; y <= 11; y++)                          /* shadow */
         for (int x = (int)-wide; x <= (int)wide; x++) {
             float d = (x * x) / (wide * wide) + (y * y) / 121.0f;
@@ -462,7 +512,7 @@ static void triangle(rock_t *k, uint16_t *px, const corner_t *a, const corner_t 
             float wc = 1 - wa - wb;
             if (wa < -0.002f || wb < -0.002f || wc < -0.002f) continue;
             float z = wa * a->z + wb * b->z + wc * c->z;
-            uint16_t depth = (uint16_t)((z + 2) * 16000);
+            uint16_t depth = (uint16_t)((z + 2.8f) * 11500);
             if (depth <= k->z[y * ROCK_W + x]) continue;
             k->z[y * ROCK_W + x] = depth;
             rgb_t s = stone(k, (int)(wa * a->u + wb * b->u + wc * c->u), (int)(wa * a->v + wb * b->v + wc * c->v),
@@ -493,8 +543,9 @@ void rock_draw(rock_t *k, uint16_t *px)
     memset(k->z, 0, sizeof k->z);
     float round = rock_roundness(k);
     float low = support(k);
-    float cy = GROUND - low * SCALE;
-    ground(k, px, low);
+    float scale = scale_of(k);
+    float cy = GROUND - low * scale;
+    ground(k, px, low, scale);
 
     float turned[3];
     for (int i = 0; i < ROCK_VERTS; i++) {
@@ -525,13 +576,13 @@ void rock_draw(rock_t *k, uint16_t *px)
                 if (z > 0) g = front ? (int)(110 + 145 * clampf(z, 0, 1)) : 0;
                 else g = !front ? 48 : 0;                     /* the far side, faintly */
                 if (!g) continue;
-                line(px, CX + k->pos[a][0] * SCALE, cy - k->pos[a][1] * SCALE,
-                     CX + k->pos[b][0] * SCALE, cy - k->pos[b][1] * SCALE,
+                line(px, CX + k->pos[a][0] * scale, cy - k->pos[a][1] * scale,
+                     CX + k->pos[b][0] * scale, cy - k->pos[b][1] * scale,
                      pack(g * 9 / 20, g, g * 9 / 10));
             }
         }
     } else {
-        float soften = 0.2f + 0.8f * round;                   /* crisp facets early, smooth later */
+        float soften = round * round;                           /* crisp facets early, smooth later */
         float shine = lerpf(SHINE[k->look][0], SHINE[k->look][1], round * round);
         corner_t co[3];
         for (int f = 0; f < ROCK_FACES; f++) {
@@ -549,8 +600,8 @@ void rock_draw(rock_t *k, uint16_t *px)
                 if (h < 0) h = 0;
                 float h8 = h * h; h8 *= h8; h8 *= h8;
                 co[j] = (corner_t){
-                    .x = CX + k->pos[i][0] * SCALE, .y = cy - k->pos[i][1] * SCALE, .z = k->pos[i][2],
-                    .u = k->dir[i][0] * k->r[i] * 256, .v = k->dir[i][1] * k->r[i] * 256, .w = k->dir[i][2] * k->r[i] * 256,
+                    .x = CX + k->pos[i][0] * scale, .y = cy - k->pos[i][1] * scale, .z = k->pos[i][2],
+                    .u = k->dir[i][0] * k->r[i] * 256 + k->grain[0], .v = k->dir[i][1] * k->r[i] * 256 + k->grain[1], .w = k->dir[i][2] * k->r[i] * 256 + k->grain[2],
                     .lit = 62 + 226 * clampf(d, 0, 1) + 26 * rim * rim,
                     .gloss = shine * h8 * h8 + (k->look == ROCK_OBSIDIAN ? 70 * rim * rim : 0),   /* glassy edge */
                 };

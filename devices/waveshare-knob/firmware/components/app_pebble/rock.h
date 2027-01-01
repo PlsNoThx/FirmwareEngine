@@ -40,7 +40,8 @@ typedef struct {
 
 typedef struct {
     /* mesh */
-    float dir[ROCK_VERTS][3];
+    float base[ROCK_VERTS][3];   /* the even sphere */
+    float dir[ROCK_VERTS][3];    /* nudged differently for every rock */
     uint16_t face[ROCK_FACES][3];
     uint16_t near[ROCK_VERTS][6];
     uint8_t nnear[ROCK_VERTS];
@@ -49,6 +50,7 @@ typedef struct {
     int clicks, look;
     float r[ROCK_VERTS], r0[ROCK_VERTS];
     float m[9];
+    int grain[3];                /* which piece of the stone this rock is cut from */
     /* motion */
     float pending;               /* radians still to roll */
     float travel;                /* px rolled, moves the gravel */

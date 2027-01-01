@@ -10,7 +10,7 @@ to come back.
 | Muninn | Built, not yet tried on the knob: Muninn's globe drawn on the knob (zoom on the encoder, drag to move, tap a coin), linked live to the phone. See `components/app_muninn/README.md` | Wi-Fi |
 | Mesh (Meshtastic) | Placeholder; [plan](plans/mesh.md): Heltec V4 or RAK over BLE | BLE |
 | Espresso | Placeholder; [plan](plans/espresso.md): screen for a GaggiMate PID mod in the Lelit PL041 | Wi-Fi |
-| Pebble | Built, not yet tried on the knob: turn to roll a rough random rock until it wears into a sphere; tap or swipe sideways for granite, marble, sandstone, obsidian, jade, lapis or wireframe; swipe up for a new rock. The rock is kept between visits | - |
+| Pebble | Built, not yet tried on the knob: turn to roll a rough random rock until it wears into a sphere; tap or swipe sideways for granite, marble, sandstone, obsidian, jade, lapis or wireframe; hold for a new rock, swipe down to leave. A part-worn rock is kept between visits | - |
 | Settings | Works: updates over Wi-Fi, brightness, Wi-Fi (scan, join with a knob keyboard, forget), Bluetooth devices (find, remember, forget), screen timers, haptics, lock on/off and code, about | - |
 
 ## Lock
