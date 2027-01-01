@@ -40,6 +40,10 @@ If it won't connect, hold BOOT while plugging in. This replaces the factory firm
 
 Join Wi-Fi in Settings > Wi-Fi, then open **Settings > Update** and either tap the knob to install the newest build, or open `http://knob.local` on an iPad or phone on the same network (there you can also upload a `knob_os.bin`). The page only works while the Update screen is open.
 
+**Direct mode** (no other network): on the Update screen, swipe up (or tap, if the knob has no Wi-Fi).
+The knob becomes a hotspot called `Knob` and shows a password. Join it from a phone or iPad, open
+`http://192.168.4.1` and upload a `knob_os.bin` you downloaded beforehand. Swipe down to stop.
+
 If the knob ever crashes, the `knob.local` page shows the reason and a backtrace from the last one.
 
 After an update, open any app once to keep it. If the knob restarts before you do, it goes back to the previous build.

@@ -430,12 +430,15 @@ static void build_lock(int sel)
 static bool s_serving;
 /* Shown on the Update page, to see where a stuck update stops. */
 static esp_err_t s_serve_err;
+static char s_direct_pass[16];   /* set while in direct mode */
 static unsigned s_update_taps;
 
 static void update_stop(void)
 {
     if (s_serving) knob_update_server_stop();
     s_serving = false;
+    if (s_direct_pass[0]) knob_wifi_direct_stop();
+    s_direct_pass[0] = 0;
 }
 
 static bool update_busy(void)
@@ -446,7 +449,7 @@ static bool update_busy(void)
 
 static void update_refresh(void)
 {
-    if (!s_serving && knob_wifi_is_connected()) {
+    if (!s_serving && (knob_wifi_is_connected() || s_direct_pass[0])) {
         s_serve_err = knob_update_server_start();
         s_serving = s_serve_err == ESP_OK;
     }
@@ -470,12 +473,21 @@ static void update_refresh(void)
         break;
     case KNOB_UPDATE_FAILED:
         big = "Failed";
-        snprintf(hint, sizeof hint, "%s\ntap to try again", knob_update_error());
+        if (s_direct_pass[0]) {
+            snprintf(hint, sizeof hint, "%s\nupload again\npassword  %s", knob_update_error(), s_direct_pass);
+        } else {
+            snprintf(hint, sizeof hint, "%s\ntap to try again", knob_update_error());
+        }
         break;
     default:
-        if (!knob_wifi_is_connected()) {
+        if (s_direct_pass[0]) {
+            big = "Direct";
+            knob_activity();   /* the password has to stay readable */
+            snprintf(hint, sizeof hint, "join Wi-Fi  " KNOB_DIRECT_SSID "\npassword  %s\nthen open\n%s",
+                     s_direct_pass, s_serving ? KNOB_DIRECT_IP : "(web page off)");
+        } else if (!knob_wifi_is_connected()) {
             big = "No Wi-Fi";
-            snprintf(hint, sizeof hint, "join a network in\nSettings > Wi-Fi");
+            snprintf(hint, sizeof hint, "tap for direct mode,\nor join a network in\nSettings > Wi-Fi");
         } else {
             big = "Tap to update";
             snprintf(hint, sizeof hint, "%s\n%s\n\nbuild %s\nfree %uk/%uk  tap %u\n%s",
@@ -483,7 +495,7 @@ static void update_refresh(void)
                      esp_app_get_description()->version,
                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
                      (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
-                     s_update_taps, s_serving ? "" : esp_err_to_name(s_serve_err));
+                     s_update_taps, s_serving ? "swipe up: direct mode" : esp_err_to_name(s_serve_err));
         }
         break;
     }
@@ -612,6 +624,15 @@ static bool input(const knob_input_t *in)
             knob_ui_menu_step(S.menu, in->delta);
         }
         knob_haptic_click();
+        return true;
+    }
+
+    if (S.cur == P_UPDATE && !update_busy() && !s_direct_pass[0] &&
+        (in->kind == KNOB_IN_SWIPE_UP || (in->kind == KNOB_IN_TAP && !knob_wifi_is_connected()))) {
+        update_stop();   /* the web server restarts on the hotspot */
+        knob_haptic_click();
+        if (!knob_wifi_direct_start(s_direct_pass, sizeof s_direct_pass)) knob_haptic_buzz();
+        update_refresh();
         return true;
     }
 

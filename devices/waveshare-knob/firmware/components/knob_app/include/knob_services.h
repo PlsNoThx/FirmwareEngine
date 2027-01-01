@@ -27,6 +27,12 @@ const char *knob_wifi_ip(void);
 esp_err_t knob_wifi_set_credentials(const char *ssid, const char *password);
 /* The network the knob is set to join ("" if none). */
 const char *knob_wifi_ssid(void);
+/* Direct mode: the knob drops its network and becomes a hotspot called
+ * KNOB_DIRECT_SSID at KNOB_DIRECT_IP, until stopped. Fills in the password. */
+#define KNOB_DIRECT_SSID "Knob"
+#define KNOB_DIRECT_IP   "192.168.4.1"
+bool knob_wifi_direct_start(char *password, size_t len);
+void knob_wifi_direct_stop(void);
 /* Networks joined before are remembered, with their passwords. */
 bool knob_wifi_is_known(const char *ssid);
 void knob_wifi_join_known(const char *ssid);

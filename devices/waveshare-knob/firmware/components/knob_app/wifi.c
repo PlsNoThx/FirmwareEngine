@@ -13,6 +13,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_random.h"
 #include "esp_wifi.h"
 #include "nvs.h"
 #include "knob_internal.h"
@@ -27,6 +28,8 @@ static bool s_started;
 static char s_ip[16];
 static int s_retry;
 static volatile bool s_scanning;
+static volatile bool s_direct;       /* the knob is its own hotspot */
+static esp_netif_t *s_ap_netif;
 static char s_ssid[33];
 
 #define KNOWN_MAX 8
@@ -91,13 +94,13 @@ static void try_next_known(void)
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        if (s_ssid[0] && !s_scanning) esp_wifi_connect();
+        if (s_ssid[0] && !s_scanning && !s_direct) esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(s_events, BIT_CONNECTED);
         s_ip[0] = 0;
         s_retry++;
         /* Never give up (the driver paces retries), but not while a scan runs. */
-        if (s_ssid[0] && !s_scanning) {
+        if (s_ssid[0] && !s_scanning && !s_direct) {
             if (s_retry % TRIES_EACH == 0) try_next_known();
             esp_wifi_connect();
         }
@@ -309,4 +312,42 @@ int knob_wifi_scan(knob_wifi_ap_t *out, int max)
     }
     free(recs);
     return err == ESP_OK ? count : -1;
+}
+
+/* ---------------- direct mode: a hotspot for uploading from a phone ---------------- */
+bool knob_wifi_direct_start(char *password, size_t len)
+{
+    wifi_start();
+    wifi_config_t cfg = {0};
+    strlcpy((char *)cfg.ap.ssid, KNOB_DIRECT_SSID, sizeof cfg.ap.ssid);
+    /* a fresh password each time, shown only on the knob's screen */
+    snprintf((char *)cfg.ap.password, sizeof cfg.ap.password, "%08u",
+             (unsigned)(esp_random() % 100000000u));
+    cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    cfg.ap.channel = 6;
+    cfg.ap.max_connection = 2;
+
+    s_direct = true;
+    esp_wifi_stop();
+    xEventGroupClearBits(s_events, BIT_CONNECTED);
+    s_ip[0] = 0;
+    if (!s_ap_netif) s_ap_netif = esp_netif_create_default_wifi_ap();
+    if (!s_ap_netif || esp_wifi_set_mode(WIFI_MODE_AP) != ESP_OK ||
+        esp_wifi_set_config(WIFI_IF_AP, &cfg) != ESP_OK || esp_wifi_start() != ESP_OK) {
+        knob_wifi_direct_stop();
+        return false;
+    }
+    strlcpy(password, (const char *)cfg.ap.password, len);
+    return true;
+}
+
+void knob_wifi_direct_stop(void)
+{
+    if (!s_direct) return;
+    esp_wifi_stop();
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    s_direct = false;
+    s_retry = 0;
+    esp_wifi_start();   /* STA_START joins the saved network again */
+    esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
 }
