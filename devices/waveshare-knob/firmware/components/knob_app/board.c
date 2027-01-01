@@ -279,6 +279,13 @@ static struct {
     int64_t t0_ms;
 } s_tp;
 
+uint32_t knob_touch_held_ms(void)
+{
+    if (!s_tp.down) return 0;
+    uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000 - s_tp.t0_ms);
+    return ms ? ms : 1;
+}
+
 static bool touch_read_raw(int16_t *x, int16_t *y)
 {
     uint8_t d[7] = {0};

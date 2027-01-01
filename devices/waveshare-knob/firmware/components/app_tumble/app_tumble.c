@@ -1,6 +1,6 @@
 /*
  * app_tumble - a falling-block puzzle for the knob. Turn the knob to move, tap
- * to rotate, swipe down to slam, hold to leave. The well is one object that
+ * to rotate, hold a finger on the screen to drop faster, swipe down to leave. The well is one object that
  * draws itself, so it costs next to no memory.
  */
 #include <math.h>
@@ -19,7 +19,11 @@ static tumble_t s_game;
 static lv_obj_t *s_well, *s_msg, *s_score, *s_hi, *s_next;
 #define NEXT_CELL 16
 #define SIDE_X    126   /* centre of the space either side of the well */
-static lv_timer_t *s_timer;
+static lv_timer_t *s_timer, *s_hold;
+#define HOLD_MS 250          /* a finger down this long is a hold, not a tap */
+#define FAST_MS 50           /* per step while held */
+static uint32_t s_hold_score; /* at touch down: a landing changes it */
+static bool s_held;          /* this touch dropped something: not a tap */
 static uint32_t s_best;
 
 /* The fallen blocks are windows onto one big picture: long barcode shards
@@ -194,6 +198,27 @@ static void fall(lv_timer_t *t)
     refresh();
 }
 
+/* Holding hurries the falling piece only: after it lands, touch again. */
+static void hurry(lv_timer_t *t)
+{
+    uint32_t ms = knob_touch_held_ms();
+    if (!ms) return;
+    if (ms < HOLD_MS) {
+        s_hold_score = s_game.score;
+        s_held = false;
+        return;
+    }
+    s_held = true;
+    if (s_game.over || s_game.score != s_hold_score) return;
+    knob_activity();
+    if (tumble_step(&s_game)) {
+        if (s_game.over) knob_haptic_buzz();
+        else knob_haptic_click();
+        lv_timer_reset(s_timer);   /* a full step before the next one moves */
+    }
+    refresh();
+}
+
 static void enter(lv_obj_t *root)
 {
     s_best = 0;
@@ -237,6 +262,8 @@ static void enter(lv_obj_t *root)
     make_art();
     tumble_start(&s_game, esp_random());
     s_timer = lv_timer_create(fall, tumble_pace(&s_game), NULL);
+    s_held = false;
+    s_hold = lv_timer_create(hurry, FAST_MS, NULL);
     refresh();
 }
 
@@ -252,17 +279,19 @@ static bool input(const knob_input_t *in)
         break;
     }
     case KNOB_IN_TAP:
+        if (s_held) {           /* the end of a short hold */
+            s_held = false;
+            return true;
+        }
         if (s_game.over) tumble_start(&s_game, esp_random());
         else tumble_turn(&s_game, 1);
         knob_haptic_click();
         break;
-    case KNOB_IN_SWIPE_DOWN:
-        if (s_game.over) return false;   /* home */
-        tumble_drop(&s_game);
-        knob_haptic_buzz();
-        break;
+    case KNOB_IN_LONG_PRESS:
+        s_held = false;
+        return true;                     /* holding is for dropping */
     default:
-        return false;                    /* long press: launcher goes home */
+        return false;                    /* swipe down: launcher goes home */
     }
     refresh();
     return true;
@@ -273,7 +302,8 @@ static void leave(void)
     if (!s_timer) return;
     save_best();
     lv_timer_delete(s_timer);
-    s_timer = NULL;
+    lv_timer_delete(s_hold);
+    s_timer = s_hold = NULL;
 }
 
 const knob_app_t app_tumble = {

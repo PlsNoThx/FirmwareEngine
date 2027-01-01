@@ -135,7 +135,7 @@ fresh. Swipe down within a second and a half to cancel. The second chip is not p
 
 ## Tumble
 
-A falling-pebble puzzle: turn the knob to move, tap to rotate, swipe down to slam, hold to leave.
+A falling-pebble puzzle: turn the knob to move, tap to rotate, hold a finger on the screen to drop faster, swipe down to leave.
 Rules test on a computer: see the top of `test/test_tumble.c`.
 
 ## Maps (directions from an iPhone)
