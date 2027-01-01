@@ -135,6 +135,8 @@ void knob_haptic_effect(uint8_t effect);    /* any DRV2605 library effect 1..123
 /* ---- Display ---- */
 void knob_display_set_brightness(uint8_t percent);   /* 0..100, saved to NVS */
 uint8_t knob_display_get_brightness(void);
+void knob_display_set_rotation(uint16_t degrees);    /* 0, 90, 180 or 270 clockwise, saved to NVS */
+uint16_t knob_display_get_rotation(void);
 /* Call on any user activity you handle yourself; the launcher already does it for knob/touch. */
 void knob_activity(void);
 
@@ -154,6 +156,8 @@ uint16_t knob_lock_idle_after(void);        /* one of those, or seconds idle */
 void knob_lock_set_idle_after(uint16_t s);
 int knob_lock_zones_pref(void);             /* 6 or 12; used until a code exists */
 void knob_lock_set_zones_pref(int zones);
+int knob_lock_clicks_per_zone(void);        /* knob clicks to move one zone, 2..5 */
+void knob_lock_set_clicks_per_zone(int n);
 
 /* ---- Lock ---- */
 bool knob_lock_has_code(void);
