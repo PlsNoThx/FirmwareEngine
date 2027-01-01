@@ -21,6 +21,24 @@ typedef struct {
     int members;
 } sonos_group_t;
 
+#define SONOS_MAX_SPEAKERS 32
+
+// One speaker (a stereo pair or home theatre counts as one).
+typedef struct {
+    char uuid[40];
+    char name[48];
+    bool in_group;   // part of the group being controlled
+    bool line_in;    // has a line-in socket
+    bool tv;         // a soundbar (TV input)
+} sonos_speaker_t;
+
+// What the group is playing from.
+typedef enum {
+    SONOS_INPUT_MUSIC = 0,  // queue, radio, AirPlay, Spotify Connect...
+    SONOS_INPUT_LINE_IN,
+    SONOS_INPUT_TV,
+} sonos_input_t;
+
 typedef enum {
     SONOS_STATE_UNKNOWN = 0,
     SONOS_STATE_STOPPED,
@@ -51,6 +69,10 @@ typedef struct {
     uint32_t position_s;     // at the time of the last poll
     uint32_t duration_s;     // 0 for streams
     uint32_t polled_at_ms;   // esp_log_timestamp() of that poll
+    sonos_input_t input;
+    char input_uuid[40];     // whose line-in or TV, else ""
+    uint32_t failures;       // counts grouping / input commands a speaker refused
+    uint32_t regroups;       // counts grouping / input commands finished
 } sonos_now_t;
 
 typedef enum {
@@ -59,6 +81,7 @@ typedef enum {
     SONOS_EVT_VOLUME  = 1 << 2,  // volume or mute changed on the speaker
     SONOS_EVT_ART     = 1 << 3,  // new album art ready (sonos_core_take_art)
     SONOS_EVT_POS     = 1 << 4,  // position update
+    SONOS_EVT_SPEAKERS = 1 << 5, // speaker list, membership or inputs changed
 } sonos_evt_t;
 
 typedef void (*sonos_cb_t)(uint32_t evt_mask, void *ctx);
@@ -82,6 +105,22 @@ int sonos_core_get_groups(sonos_group_t *out, int max, int *selected);
 void sonos_core_select_group(const char *uuid);  // also saved to NVS
 
 void sonos_core_get_now(sonos_now_t *out);
+
+// Every speaker in the house, sorted by name; returns count.
+int sonos_core_get_speakers(sonos_speaker_t *out, int max);
+
+// Find out which speakers have line-in or a TV input (asks each one once).
+// SONOS_EVT_SPEAKERS follows as the answers arrive.
+void sonos_core_probe_inputs(void);
+
+// Grouping, all relative to the selected group. Each ends with
+// SONOS_EVT_SPEAKERS, with sonos_now_t.regroups counted up.
+void sonos_core_toggle_speaker(const char *uuid);  // add to / take out of the group
+void sonos_core_group_all(void);
+void sonos_core_group_only(const char *uuid);      // just this speaker
+
+// uuid: the speaker whose line-in to play, or the soundbar for TV.
+void sonos_core_set_input(sonos_input_t input, const char *uuid);
 
 // Commands go to the selected group's coordinator.
 void sonos_core_play_pause(void);

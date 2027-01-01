@@ -1,6 +1,7 @@
 #include "sonos_xml.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -206,11 +207,8 @@ void sx_group_display_name(const sx_group_t *g, char *out, size_t out_len)
         if (n + 6 < out_len) {
             memcpy(out, tmp, n);
             out[n] = '\0';
-            char suffix[8];
-            int extra = g->member_count - 1;
-            suffix[0] = ' '; suffix[1] = '+'; suffix[2] = ' ';
-            suffix[3] = (char)('0' + (extra % 10));
-            suffix[4] = '\0';
+            char suffix[16];
+            snprintf(suffix, sizeof(suffix), " + %d", g->member_count - 1);
             strcat(out, suffix);
             return;
         }

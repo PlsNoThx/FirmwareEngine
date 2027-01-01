@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -16,6 +17,7 @@
 #include "nvs.h"
 #include "sonos_art.h"
 #include "sonos_net.h"
+#include "sonos_plan.h"
 #include "sonos_xml.h"
 
 static const char *TAG = "sonos";
@@ -35,11 +37,20 @@ static const char *TAG = "sonos";
 
 typedef enum {
     CMD_WAKE, CMD_PLAY_PAUSE, CMD_NEXT, CMD_PREV, CMD_VOLUME, CMD_MUTE, CMD_SELECT, CMD_REDISCOVER,
+    CMD_PROBE, CMD_TOGGLE, CMD_GROUP_ALL, CMD_GROUP_ONLY, CMD_INPUT,
 } cmd_kind_t;
 
 typedef struct {
     cmd_kind_t kind;
+    uint8_t input;   // CMD_INPUT: sonos_input_t
+    char uuid[40];   // CMD_TOGGLE, CMD_GROUP_ONLY, CMD_INPUT
 } cmd_t;
+
+// What each speaker can take as input, learned from its description page.
+typedef struct {
+    char uuid[40];
+    bool answered, line_in, tv;
+} caps_t;
 
 static struct {
     SemaphoreHandle_t mu;
@@ -65,8 +76,11 @@ static struct {
     char art_note[96];        // why there is no art, or ""
     char track_uri[192];
     char station[96];
+    caps_t caps[SONOS_MAX_SPEAKERS];
+    int ncaps;
 
     // task-only
+    sp_plan_t *plan;          // PSRAM
     char *resp;
     uint32_t last_topology_ms, last_local_vol_ms, last_discover_ms;
     int fails;
@@ -80,12 +94,15 @@ static void emit(uint32_t mask)
     if (S.cb && mask) S.cb(mask, S.ctx);
 }
 
-static void send_cmd(cmd_kind_t k)
+static void send_cmd_arg(cmd_kind_t k, const char *uuid, int input)
 {
     if (!S.q) return;
-    cmd_t c = {.kind = k};
+    cmd_t c = {.kind = k, .input = (uint8_t)input};
+    snprintf(c.uuid, sizeof(c.uuid), "%s", uuid ? uuid : "");
     xQueueSend(S.q, &c, 0);
 }
+
+static void send_cmd(cmd_kind_t k) { send_cmd_arg(k, NULL, 0); }
 
 // ---- helpers that run on the Sonos task ---------------------------------
 
@@ -172,7 +189,7 @@ static bool read_topology(const char *ip)
     if (changed || sel_changed || link_changed) {
         ESP_LOGI(TAG, "%d group(s); selected %s", n, S.now.group_name);
         save_room(NULL, ip);
-        emit(SONOS_EVT_LINK);
+        emit(SONOS_EVT_LINK | SONOS_EVT_SPEAKERS);
     }
     return true;
 }
@@ -289,6 +306,15 @@ static void poll_now(void)
 
     // Radio: the station name lives in GetMediaInfo; fetch it when the stream changes.
     bool is_radio = t.source == SX_SOURCE_RADIO;
+    sonos_input_t input = t.source == SX_SOURCE_LINE_IN ? SONOS_INPUT_LINE_IN
+                          : t.source == SX_SOURCE_TV    ? SONOS_INPUT_TV
+                                                        : SONOS_INPUT_MUSIC;
+    char input_uuid[40] = "";
+    if (input != SONOS_INPUT_MUSIC) {
+        // x-rincon-stream:RINCON_x  or  x-sonos-htastream:RINCON_x:spdif
+        const char *u = strchr(t.track_uri, ':');
+        if (u) snprintf(input_uuid, sizeof(input_uuid), "%.*s", (int)strcspn(u + 1, ":"), u + 1);
+    }
     if (strcmp(t.track_uri, S.track_uri) != 0) {
         strcpy(S.track_uri, t.track_uri);
         S.station[0] = '\0';
@@ -306,6 +332,9 @@ static void poll_now(void)
     if (n->state != ps || strcmp(n->title, t.title) || strcmp(n->artist, t.artist) ||
         strcmp(n->album, t.album) || n->is_radio != is_radio || n->duration_s != t.duration_s)
         mask |= SONOS_EVT_TRACK;
+    if (n->input != input || strcmp(n->input_uuid, input_uuid)) mask |= SONOS_EVT_SPEAKERS;
+    n->input = input;
+    strcpy(n->input_uuid, input_uuid);
     n->state = ps;
     n->is_radio = is_radio;
     strcpy(n->title, t.title);
@@ -404,6 +433,8 @@ static void do_select(void)
         // clear what we showed for the old group
         S.now.title[0] = S.now.artist[0] = S.now.album[0] = '\0';
         S.now.state = SONOS_STATE_UNKNOWN;
+        S.now.input = SONOS_INPUT_MUSIC;
+        S.now.input_uuid[0] = '\0';
         S.track_uri[0] = '\0';
     }
     char uuid[40];
@@ -411,11 +442,153 @@ static void do_select(void)
     xSemaphoreGive(S.mu);
     save_room(uuid, NULL);
     S.last_local_vol_ms = 0;
-    emit(SONOS_EVT_LINK | SONOS_EVT_TRACK);
+    emit(SONOS_EVT_LINK | SONOS_EVT_TRACK | SONOS_EVT_SPEAKERS);
 }
 
-static void handle(cmd_kind_t k)
+// ---- inputs and grouping ------------------------------------------------
+
+static caps_t *caps_locked(const char *uuid)
 {
+    for (int i = 0; i < S.ncaps; i++)
+        if (!strcmp(S.caps[i].uuid, uuid)) return &S.caps[i];
+    return NULL;
+}
+
+// Ask every speaker we don't know yet what it has: a line-in socket shows as
+// the AudioIn service, a soundbar's TV input as HTControl.
+static void do_probe(void)
+{
+    for (;;) {
+        char uuid[40] = "", ip[16] = "";
+        xSemaphoreTake(S.mu, portMAX_DELAY);
+        for (int i = 0; i < S.ngroups && !uuid[0] && S.ncaps < SONOS_MAX_SPEAKERS; i++)
+            for (int m = 0; m < S.groups[i].member_count; m++) {
+                sx_member_t *mem = &S.groups[i].members[m];
+                if (caps_locked(mem->uuid)) continue;
+                strcpy(uuid, mem->uuid);
+                strcpy(ip, mem->ip);
+                break;
+            }
+        xSemaphoreGive(S.mu);
+        if (!uuid[0]) return;
+
+        char url[64];
+        snprintf(url, sizeof(url), "http://%s:1400/xml/device_description.xml", ip);
+        uint8_t *body;
+        size_t len;
+        caps_t c = {0};
+        strcpy(c.uuid, uuid);
+        bool ok = sonos_http_get(url, &body, &len, RESP_LEN - 1) == 200;
+        if (ok) {
+            c.answered = true;
+            memcpy(S.resp, body, len);
+            S.resp[len] = '\0';
+            heap_caps_free(body);
+            c.line_in = strstr(S.resp, ":service:AudioIn:") != NULL;
+            c.tv = strstr(S.resp, ":service:HTControl:") != NULL;
+        }
+        xSemaphoreTake(S.mu, portMAX_DELAY);
+        S.caps[S.ncaps++] = c;  // a speaker that didn't answer is asked again next time
+        xSemaphoreGive(S.mu);
+        if (ok) emit(SONOS_EVT_SPEAKERS);
+    }
+}
+
+// Forget the speakers that didn't answer, so the next probe retries them.
+static void drop_unanswered(void)
+{
+    xSemaphoreTake(S.mu, portMAX_DELAY);
+    int w = 0;
+    for (int i = 0; i < S.ncaps; i++)
+        if (S.caps[i].answered) S.caps[w++] = S.caps[i];
+    S.ncaps = w;
+    xSemaphoreGive(S.mu);
+}
+
+static bool avt(const char *ip, const char *action, const char *args)
+{
+    return sonos_soap(ip, AVT_PATH, "AVTransport", action, args, NULL, 0) == 200;
+}
+
+static bool run_step(const sp_step_t *s)
+{
+    char args[200];
+    switch (s->action) {
+    case SP_JOIN:
+    case SP_SOURCE:
+        snprintf(args, sizeof(args), INST0 "<CurrentURI>%s</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", s->uri);
+        if (!avt(s->ip, "SetAVTransportURI", args)) return false;
+        if (s->action == SP_SOURCE) avt(s->ip, "Play", INST0 "<Speed>1</Speed>");
+        return true;
+    case SP_LEAVE:
+        return avt(s->ip, "BecomeCoordinatorOfStandaloneGroup", INST0);
+    case SP_DELEGATE:
+        snprintf(args, sizeof(args), INST0 "<NewCoordinator>%s</NewCoordinator><RejoinGroup>%d</RejoinGroup>",
+                 s->uri, s->rejoin);
+        if (avt(s->ip, "DelegateGroupCoordinationTo", args)) return true;
+        // Some sources can't be handed over; then the old one just leaves.
+        return !s->rejoin && avt(s->ip, "BecomeCoordinatorOfStandaloneGroup", INST0);
+    }
+    return false;
+}
+
+static void do_regroup(const cmd_t *c)
+{
+    sp_plan_t *p = S.plan;
+    xSemaphoreTake(S.mu, portMAX_DELAY);
+    p->n = 0;
+    p->follow[0] = '\0';
+    switch (c->kind) {
+    case CMD_TOGGLE: sp_plan_toggle(S.groups, S.ngroups, S.sel, S.room_uuid, c->uuid, p); break;
+    case CMD_GROUP_ALL: sp_plan_all(S.groups, S.ngroups, S.sel, p); break;
+    case CMD_GROUP_ONLY: sp_plan_only(S.groups, S.ngroups, S.sel, c->uuid, p); break;
+    case CMD_INPUT: {
+        sp_input_t in = c->input == SONOS_INPUT_LINE_IN ? SP_IN_LINE_IN
+                        : c->input == SONOS_INPUT_TV    ? SP_IN_TV
+                                                        : SP_IN_MUSIC;
+        sp_plan_input(S.groups, S.ngroups, S.sel, in, c->uuid, p);
+        break;
+    }
+    default: break;
+    }
+    xSemaphoreGive(S.mu);
+
+    bool ok = true;
+    for (int i = 0; i < p->n; i++) {
+        bool done = run_step(&p->step[i]);
+        ok &= done;
+        // A speaker that just joined, or just took over, needs a moment.
+        if (i + 1 < p->n && p->step[i + 1].action != SP_JOIN && p->step[i + 1].action != SP_LEAVE)
+            vTaskDelay(pdMS_TO_TICKS(500));
+        // Without the hand-over the rest would break up the wrong group.
+        if (!done && p->step[i].action == SP_DELEGATE) break;
+    }
+
+    if (p->n) {
+        // Give the speakers a moment to agree on who is where, then ask.
+        vTaskDelay(pdMS_TO_TICKS(600));
+        xSemaphoreTake(S.mu, portMAX_DELAY);
+        if (ok && p->follow[0]) strcpy(S.room_uuid, p->follow);
+        char room[40];
+        strcpy(room, S.room_uuid);
+        xSemaphoreGive(S.mu);
+        save_room(room, NULL);
+        char ip[16];
+        if (sel_info(ip, NULL)) read_topology(ip);
+        // Topology can trail by a few seconds: read it again shortly.
+        S.last_topology_ms = now_ms() - TOPOLOGY_MS + 2000;
+    }
+
+    xSemaphoreTake(S.mu, portMAX_DELAY);
+    S.now.regroups++;
+    if (!ok) S.now.failures++;
+    xSemaphoreGive(S.mu);
+    emit(SONOS_EVT_SPEAKERS | SONOS_EVT_LINK);
+}
+
+static void handle(const cmd_t *c)
+{
+    cmd_kind_t k = c->kind;
     switch (k) {
     case CMD_PLAY_PAUSE: do_play_pause(); break;
     case CMD_NEXT:
@@ -429,6 +602,11 @@ static void handle(cmd_kind_t k)
     case CMD_MUTE: do_mute(); break;
     case CMD_SELECT: do_select(); break;
     case CMD_REDISCOVER: discover(); break;
+    case CMD_PROBE: drop_unanswered(); do_probe(); break;
+    case CMD_TOGGLE:
+    case CMD_GROUP_ALL:
+    case CMD_GROUP_ONLY:
+    case CMD_INPUT: do_regroup(c); break;
     case CMD_WAKE: break;
     }
 }
@@ -445,7 +623,7 @@ static void sonos_task(void *arg)
         cmd_t c;
         bool acted = false;
         while (xQueueReceive(S.q, &c, acted ? 0 : wait) == pdTRUE) {
-            handle(c.kind);
+            handle(&c);
             if (c.kind != CMD_WAKE && c.kind != CMD_VOLUME) last_poll = now_ms() - POLL_MS + 250;  // refresh soon after a command
             acted = true;
         }
@@ -527,7 +705,8 @@ void sonos_core_start(sonos_cb_t cb, void *ctx)
     S.q = xQueueCreate(16, sizeof(cmd_t));
     S.groups = heap_caps_calloc(SX_MAX_GROUPS, sizeof(sx_group_t), MALLOC_CAP_SPIRAM);
     S.parsed = heap_caps_calloc(SX_MAX_GROUPS, sizeof(sx_group_t), MALLOC_CAP_SPIRAM);
-    if (!S.groups || !S.parsed) {
+    S.plan = heap_caps_calloc(1, sizeof(sp_plan_t), MALLOC_CAP_SPIRAM);
+    if (!S.groups || !S.parsed || !S.plan) {
         ESP_LOGE(TAG, "out of memory");
         return;
     }
@@ -574,6 +753,40 @@ void sonos_core_select_group(const char *uuid)
     xSemaphoreGive(S.mu);
     send_cmd(CMD_SELECT);
 }
+
+static int cmp_speaker(const void *a, const void *b)
+{
+    const sonos_speaker_t *x = a, *y = b;
+    int d = strcasecmp(x->name, y->name);
+    return d ? d : strcmp(x->uuid, y->uuid);
+}
+
+int sonos_core_get_speakers(sonos_speaker_t *out, int max)
+{
+    if (!S.mu) return 0;
+    int n = 0;
+    xSemaphoreTake(S.mu, portMAX_DELAY);
+    for (int i = 0; i < S.ngroups; i++)
+        for (int m = 0; m < S.groups[i].member_count && n < max; m++) {
+            const sx_member_t *mem = &S.groups[i].members[m];
+            sonos_speaker_t *o = &out[n++];
+            memset(o, 0, sizeof(*o));
+            snprintf(o->uuid, sizeof(o->uuid), "%s", mem->uuid);
+            snprintf(o->name, sizeof(o->name), "%s", mem->name);
+            o->in_group = i == S.sel;
+            const caps_t *c = caps_locked(mem->uuid);
+            if (c) { o->line_in = c->line_in; o->tv = c->tv; }
+        }
+    xSemaphoreGive(S.mu);
+    qsort(out, (size_t)n, sizeof(*out), cmp_speaker);
+    return n;
+}
+
+void sonos_core_probe_inputs(void) { send_cmd(CMD_PROBE); }
+void sonos_core_toggle_speaker(const char *uuid) { send_cmd_arg(CMD_TOGGLE, uuid, 0); }
+void sonos_core_group_all(void) { send_cmd(CMD_GROUP_ALL); }
+void sonos_core_group_only(const char *uuid) { send_cmd_arg(CMD_GROUP_ONLY, uuid, 0); }
+void sonos_core_set_input(sonos_input_t input, const char *uuid) { send_cmd_arg(CMD_INPUT, uuid, input); }
 
 void sonos_core_get_now(sonos_now_t *out)
 {
