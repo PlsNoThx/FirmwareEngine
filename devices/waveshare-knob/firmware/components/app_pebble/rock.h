@@ -17,12 +17,11 @@
 #define ROCK_NOISE  64           /* side of the noise volume the stones are cut from */
 
 typedef enum {
-    ROCK_GRANITE,
     ROCK_MARBLE,
     ROCK_SANDSTONE,
     ROCK_OBSIDIAN,
-    ROCK_JADE,
-    ROCK_LAPIS,
+    ROCK_DALMATIAN,
+    ROCK_CATSEYE,
     ROCK_WIREFRAME,
     ROCK_LOOKS,
 } rock_look_t;

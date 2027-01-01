@@ -230,7 +230,7 @@ void rock_init(rock_t *k, uint32_t seed)
 {
     build_mesh(k);
     build_noise(k);
-    k->look = ROCK_GRANITE;
+    k->look = ROCK_MARBLE;
     rock_new(k, seed);
 }
 
@@ -374,7 +374,7 @@ bool rock_load(rock_t *k, const rock_save_t *s)
 const char *rock_look_name(int look)
 {
     static const char *const names[ROCK_LOOKS] = {
-        "granite", "marble", "sandstone", "obsidian", "jade", "lapis", "wireframe"};
+        "marble", "sandstone", "obsidian", "dalmatian", "cat's eye", "wireframe"};
     return look >= 0 && look < ROCK_LOOKS ? names[look] : "";
 }
 
@@ -400,14 +400,6 @@ static rgb_t stone(const rock_t *k, int x, int y, int z)
     int u = x >> 3, v = y >> 3, w = z >> 3;               /* 32 noise texels per radius */
     int big = vol(k, u, v, w), fine = vol(k, u * 3 + 17, v * 3 + 5, w * 3 + 29);
     switch (k->look) {
-    case ROCK_GRANITE: {
-        int a = vol(k, (x >> 1) + 7, (y >> 1) + 31, (z >> 1) + 3);
-        rgb_t c = mix((rgb_t){132, 126, 122}, (rgb_t){172, 166, 160}, big);
-        if (a < 78) c = (rgb_t){38, 36, 40};                       /* mica */
-        else if (a > 190) c = (rgb_t){228, 224, 214};              /* quartz */
-        else if (fine > 176) c = (rgb_t){188, 128, 112};           /* feldspar */
-        return c;
-    }
     case ROCK_MARBLE: {
         int slow = vol(k, u >> 1, v >> 1, w >> 1);
         int t = (x + y / 2 + (slow - 128) * 2 + (big - 128) / 3) & 255;
@@ -431,16 +423,19 @@ static rgb_t stone(const rock_t *k, int x, int y, int z)
         if (t < 20) c = mix(c, (rgb_t){128, 114, 150}, (10 - (t < 10 ? 10 - t : t - 10)) * 20);
         return c;
     }
-    case ROCK_JADE: {
-        int slow = vol(k, (u >> 1) + 9, v >> 1, w >> 1);
-        rgb_t c = mix((rgb_t){20, 82, 52}, (rgb_t){104, 178, 118}, (slow - 78) * 5 / 2);
-        return mix(c, (rgb_t){172, 218, 166}, (big - 158) * 3);
-    }
-    default: {   /* lapis: deep blue, white calcite, gold pyrite */
-        rgb_t c = mix((rgb_t){16, 30, 104}, (rgb_t){42, 74, 176}, (big - 60) * 2);
-        c = mix(c, (rgb_t){190, 198, 224}, (big - 196) * 6);
-        if (vol(k, (x >> 1) + 40, (y >> 1) + 12, (z >> 1) + 51) > 206) c = (rgb_t){232, 190, 84};
+    case ROCK_DALMATIAN: {   /* cream jasper, black spots, a few rusty ones */
+        rgb_t c = mix((rgb_t){198, 184, 158}, (rgb_t){232, 224, 204}, (big - 70) * 2);
+        c = mix(c, (rgb_t){168, 150, 128}, (fine - 170) * 4);
+        int spot = vol(k, x >> 2, y >> 2, z >> 2);
+        int rust = vol(k, (x >> 2) + 27, (y >> 2) + 43, (z >> 2) + 11);
+        if (rust > 198) c = mix(c, (rgb_t){150, 92, 56}, (rust - 198) * 32);
+        if (spot > 188) c = mix(c, (rgb_t){30, 28, 28}, (spot - 188) * 40);
         return c;
+    }
+    default: {   /* cat's eye: honey, with fine fibres that carry the slit of light */
+        rgb_t c = mix((rgb_t){92, 62, 16}, (rgb_t){172, 128, 40}, (big - 60) * 2);
+        int fibre = vol(k, x >> 5, y >> 1, z >> 1);
+        return mix(c, (rgb_t){206, 170, 72}, (fibre - 150) * 3);
     }
     }
 }
@@ -490,7 +485,7 @@ static void ground(const rock_t *k, uint16_t *px, float low, float scale)
     }
 }
 
-typedef struct { float x, y, z, u, v, w, lit, gloss; } corner_t;
+typedef struct { float x, y, z, u, v, w, lit, gloss, eye; } corner_t;
 
 static void triangle(rock_t *k, uint16_t *px, const corner_t *a, const corner_t *b, const corner_t *c)
 {
@@ -519,7 +514,17 @@ static void triangle(rock_t *k, uint16_t *px, const corner_t *a, const corner_t 
                             (int)(wa * a->w + wb * b->w + wc * c->w));
             int lit = (int)(wa * a->lit + wb * b->lit + wc * c->lit);
             int gloss = (int)(wa * a->gloss + wb * b->gloss + wc * c->gloss);
-            px[y * ROCK_W + x] = pack(((s.r * lit) >> 8) + gloss, ((s.g * lit) >> 8) + gloss, ((s.b * lit) >> 8) + gloss);
+            int r = 0, g = 0, bl = 0;
+            if (k->look == ROCK_CATSEYE) {                   /* the slit: a soft glow, a hot core */
+                float off = fabsf(wa * a->eye + wb * b->eye + wc * c->eye);
+                float glow = clampf(1 - off / 0.28f, 0, 1), core = clampf(1 - off / 0.08f, 0, 1);
+                float power = 0.55f + 0.45f * rock_roundness(k);
+                r = (int)((110 * glow * glow + 150 * core) * power);
+                g = (int)((100 * glow * glow + 150 * core) * power);
+                bl = (int)((45 * glow * glow + 105 * core) * power);
+            }
+            px[y * ROCK_W + x] = pack(((s.r * lit) >> 8) + gloss + r, ((s.g * lit) >> 8) + gloss + g,
+                                      ((s.b * lit) >> 8) + gloss + bl);
         }
     }
 }
@@ -537,7 +542,7 @@ void rock_draw(rock_t *k, uint16_t *px)
     static const float sun[3] = {-0.48f, 0.62f, 0.62f};      /* up, left, in front */
     static const float half[3] = {-0.266f, 0.344f, 0.900f};  /* between the sun and the eye */
     /* shine of the rough stone and of the polished sphere, per look */
-    static const uint8_t SHINE[ROCK_LOOKS][2] = {{30, 120}, {50, 190}, {0, 45}, {150, 235}, {80, 200}, {50, 170}, {0, 0}};
+    static const uint8_t SHINE[ROCK_LOOKS][2] = {{50, 190}, {0, 45}, {150, 235}, {35, 160}, {40, 110}, {0, 0}};
 
     memset(px, 0, ROCK_W * ROCK_H * sizeof *px);
     memset(k->z, 0, sizeof k->z);
@@ -585,6 +590,8 @@ void rock_draw(rock_t *k, uint16_t *px)
         float soften = round * round;                           /* crisp facets early, smooth later */
         float shine = lerpf(SHINE[k->look][0], SHINE[k->look][1], round * round);
         corner_t co[3];
+        /* cat's eye: the slit stands nearly upright and sways as the stone rolls */
+        float tilt = 0.45f * sinf(k->sway * 0.6f) + 0.18f, fx = cosf(tilt), fy = sinf(tilt);
         for (int f = 0; f < ROCK_FACES; f++) {
             const uint16_t *v = k->face[f];
             face_normal(k->pos[v[0]], k->pos[v[1]], k->pos[v[2]], n);
@@ -603,6 +610,7 @@ void rock_draw(rock_t *k, uint16_t *px)
                     .x = CX + k->pos[i][0] * scale, .y = cy - k->pos[i][1] * scale, .z = k->pos[i][2],
                     .u = k->dir[i][0] * k->r[i] * 256 + k->grain[0], .v = k->dir[i][1] * k->r[i] * 256 + k->grain[1], .w = k->dir[i][2] * k->r[i] * 256 + k->grain[2],
                     .lit = 62 + 226 * clampf(d, 0, 1) + 26 * rim * rim,
+                    .eye = m[0] * fx + m[1] * fy + 0.2f,
                     .gloss = shine * h8 * h8 + (k->look == ROCK_OBSIDIAN ? 70 * rim * rim : 0),   /* glassy edge */
                 };
             }
