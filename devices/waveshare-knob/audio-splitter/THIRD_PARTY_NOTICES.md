@@ -67,3 +67,6 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
 THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGE.
 ```
+
+The words in `main/voice.h` were spoken by the "slt" voice of
+[CMU Flite](https://github.com/festvox/flite) (BSD-style license).

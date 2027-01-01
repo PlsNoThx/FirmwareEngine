@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS main.c hub.c dac_audio.c
+    SRCS main.c hub.c dac_audio.c clips.c
     INCLUDE_DIRS . ../config
     REQUIRES btstack bt esp_phy esp_timer esp_driver_i2s esp_driver_gpio esp_driver_uart nvs_flash
              app_update esp_app_format)

@@ -3,9 +3,13 @@
  * ESP32 (../../audio-splitter). This app is only the remote: it talks to that
  * chip over the wires between the two (protocol: see hub.c there).
  *
- * Status page: phone and speakers. Tap for the menu (find speakers, resync, jack
- * delay, jack volume, forget speakers, Bluetooth on/off). The audio chip only
- * searches when asked: its radio would otherwise drown weak Wi-Fi. Turn to move, tap to choose, swipe down to go back.
+ * Status page, with the same gestures as Sonos:
+ *   turn              volume of both Bluetooth speakers
+ *   tap               play / pause (the menu while no phone is connected)
+ *   swipe left/right  next / previous track
+ *   swipe up          menu
+ * In the menu: turn to move, tap to choose, swipe down to go back. The audio chip
+ * only searches for speakers when asked: its radio would otherwise drown weak Wi-Fi.
  * The serial port and timer exist only while the app is open.
  *
  * Knob OS carries a copy of that chip's firmware. If the chip runs another
@@ -33,12 +37,19 @@
 #define LOST_MS 3000
 #define SPEAKERS 2
 
-typedef enum { P_STATUS, P_MENU, P_DELAY, P_VOLUME, P_FORGET, P_UPDATE } page_t;
-typedef enum { M_FIND, M_RESYNC, M_DELAY, M_VOLUME, M_FORGET, M_BT_OFF, M_BT_ON, M_UPDATE, M_COUNT } item_t;
+typedef enum { P_STATUS, P_MENU, P_DELAY, P_VOLUME, P_FORGET, P_UPDATE,
+               P_LEVELS, P_LEVEL, P_SPLIT, P_CLIPS } page_t;
+typedef enum { M_FIND, M_LEVEL, M_SPLIT, M_CLIPS, M_RESYNC, M_DELAY, M_VOLUME, M_FORGET, M_BT_OFF, M_BT_ON, M_UPDATE, M_COUNT } item_t;
 static const char *const ITEM_NAMES[M_COUNT] = {
-    "Find speakers", "Resync speakers", "Jack delay", "Jack volume", "Forget speakers",
+    "Find speakers", "Speaker volume", "Stereo split", "Test sounds", "Resync speakers", "Jack delay", "Jack volume", "Forget speakers",
     "Bluetooth off", "Bluetooth on", "Update audio chip",
 };
+/* in the order of the audio chip's clips.h, which counts from 1 */
+#define CLIP_NAMES "Left and right\nSync clicks\nBass to treble\nShort tune"
+#define BOTH SPEAKERS      /* which speaker: 0, 1 or both */
+#define SPLITS 3           /* off, speaker 1 left, speaker 1 right */
+#define DIAL_TICKS 51      /* the volume gauge, as in Sonos: a tick every 2% */
+#define TURN_MS 1500       /* our own value counts this long after a turn */
 #define RADIO_OFF 2        /* the status line's "scanning" field */
 #define RESTART_MS 15000   /* how long the audio chip may take to come back */
 
@@ -49,14 +60,14 @@ static volatile int s_percent;
 static volatile bool s_cancel;
 
 static struct {
-    lv_obj_t *root, *page, *menu, *big;
+    lv_obj_t *root, *page, *menu, *big, *dial;
     lv_obj_t *phone, *speaker[SPEAKERS], *hint;
     lv_timer_t *timer;
     page_t cur;
     int menu_sel;
     item_t items[M_COUNT];  /* what the open menu lists */
     int n_items;
-    char line[200];
+    char line[240];
     size_t len;
     int64_t asked_ms, heard_ms, entered_ms;
     /* last status from the audio chip */
@@ -64,6 +75,12 @@ static struct {
     int phone_state, scanning, delay, volume, state[SPEAKERS];
     char name[SPEAKERS][32];
     char version[32];   /* empty: too old to be updated from here */
+    int split, clip, vol[SPEAKERS], playing;   /* vol, playing: -1 = can't be controlled */
+    /* what is being set here */
+    int level_of;           /* P_LEVEL: 0, 1 or BOTH */
+    char levels[128];       /* P_LEVELS: the rows on screen */
+    int64_t turned_ms, split_ms, flash_ms;
+    const char *flash;      /* shown for a moment after next / previous */
     int64_t sent_ms;
 } S;
 
@@ -148,7 +165,75 @@ static bool parse(char *line)
         strlcpy(S.name[i], field(&p), sizeof S.name[i]);
     }
     strlcpy(S.version, field(&p), sizeof S.version);
+    int split = atoi(field(&p));
+    if (now_ms() - S.split_ms > TURN_MS) S.split = split >= 0 && split < SPLITS ? split : 0;
+    S.clip = atoi(field(&p));
+    for (int i = 0; i < SPEAKERS; i++) {
+        const char *v = field(&p);
+        if (now_ms() - S.turned_ms > TURN_MS) S.vol[i] = *v ? atoi(v) : -1;
+    }
+    const char *playing = field(&p);
+    S.playing = *playing ? atoi(playing) : -1;
     return true;
+}
+
+static bool connected(int i) { return S.state[i] >= 3; }
+
+/* The level of speaker `of`, or the louder one's for BOTH; -1 if not known. */
+static int level(int of)
+{
+    if (of != BOTH) return connected(of) ? S.vol[of] : -1;
+    int v = -1;
+    for (int i = 0; i < SPEAKERS; i++)
+        if (connected(i) && S.vol[i] > v) v = S.vol[i];
+    return v;
+}
+
+static void change_level(int of, int delta)
+{
+    static int64_t last;
+    int64_t now = now_ms();
+    int step = delta * (now - last < 40 ? 4 : 2);   /* spinning fast moves faster */
+    last = now;
+    char cmd[32];   /* sent even if the level is unknown: the speaker may still take it */
+    snprintf(cmd, sizeof cmd, "bt %d %d", of, step);
+    send(cmd);
+    S.turned_ms = now;
+    for (int i = 0; i < SPEAKERS; i++) {
+        if ((of != BOTH && of != i) || S.vol[i] < 0) continue;
+        S.vol[i] += step;
+        if (S.vol[i] < 0) S.vol[i] = 0;
+        if (S.vol[i] > 100) S.vol[i] = 100;
+    }
+    if (level(of) == 0 || level(of) == 100) knob_haptic_click();
+}
+
+static void set_dial(int v) { knob_ui_dial_light(S.dial, 0, v < 0 ? -1 : v * (DIAL_TICKS - 1) / 100); }
+
+static const char *speaker_name(int i) { return S.name[i][0] ? S.name[i] : i ? "Speaker 2" : "Speaker 1"; }
+
+/* "L" or "R" in split mode, else "". */
+static const char *side(int i) { return !S.split ? "" : (i == 0) == (S.split == 1) ? "L" : "R"; }
+
+/* Speaker volume, as in Sonos: both, then each one, with its level. */
+static void refresh_levels(void)
+{
+    char text[sizeof S.levels];
+    size_t n = 0;
+    for (int row = 0; row <= SPEAKERS; row++) {
+        int of = row ? row - 1 : BOTH, v = level(of);
+        char num[12] = "-";
+        if (v >= 0) snprintf(num, sizeof num, "%d", v);
+        const char *name = of == BOTH ? "Both speakers" : speaker_name(of);
+        int len = strlen(name);
+        if (len > 20) for (len = 20; (name[len] & 0xC0) == 0x80; len--) {}   /* never half a letter */
+        n += snprintf(text + n, sizeof text - n, "%s%.*s   %s", row ? "\n" : "", len, name, num);
+    }
+    if (!strcmp(text, S.levels)) return;
+    strcpy(S.levels, text);
+    uint32_t sel = lv_roller_get_selected(S.menu);
+    lv_roller_set_options(S.menu, text, LV_ROLLER_MODE_NORMAL);
+    lv_roller_set_selected(S.menu, sel, LV_ANIM_OFF);
 }
 
 static void refresh(void)
@@ -158,38 +243,65 @@ static void refresh(void)
         if (lost || !S.known) {
             lv_label_set_text(S.phone, lost ? "No answer from\nthe audio chip" : "Connecting...");
             for (int i = 0; i < SPEAKERS; i++) lv_label_set_text(S.speaker[i], "");
+            set_dial(-1);
             lv_label_set_text(S.hint, lost ? "is its firmware flashed?" : "");
             return;
         }
         if (S.scanning == RADIO_OFF) {
             lv_label_set_text(S.phone, "Bluetooth off");
             for (int i = 0; i < SPEAKERS; i++) lv_label_set_text(S.speaker[i], "");
+            set_dial(-1);
             lv_label_set_text(S.hint, "tap to turn it on");
             return;
         }
-        static const char *phone[] = {"No phone", "Phone connected", "Playing"};
-        lv_label_set_text(S.phone, phone[S.phone_state >= 0 && S.phone_state <= 2 ? S.phone_state : 0]);
+        set_dial(level(BOTH));
+        int64_t now = now_ms();
+        if (S.turned_ms && now - S.turned_ms < 1200 && level(BOTH) >= 0) lv_label_set_text_fmt(S.phone, "Volume %d", level(BOTH));
+        else if (S.flash && now - S.flash_ms < 700) lv_label_set_text(S.phone, S.flash);
+        else if (S.clip) lv_label_set_text(S.phone, "Test sound");
+        else if (S.phone_state == 0) lv_label_set_text(S.phone, "No phone");
+        else if (S.playing >= 0) lv_label_set_text(S.phone, S.playing ? LV_SYMBOL_PLAY "  Playing" : LV_SYMBOL_PAUSE "  Paused");
+        else lv_label_set_text(S.phone, S.phone_state == 2 ? "Playing" : "Phone connected");
         bool empty = false;
         for (int i = 0; i < SPEAKERS; i++) {
             /* 0 empty, 1 idle, 2 connecting, 3 connected, 4 streaming */
-            const char *name = S.name[i][0] ? S.name[i] : "Speaker";
             if (S.state[i] == 0) {
                 empty = true;
                 lv_label_set_text(S.speaker[i], S.scanning ? "searching..." : "empty");
             } else {
-                lv_label_set_text_fmt(S.speaker[i], "%s%s", name,
+                lv_label_set_text_fmt(S.speaker[i], "%s%s%s%s", side(i), S.split ? "  " : "", speaker_name(i),
                                       S.state[i] >= 3 ? "  " LV_SYMBOL_OK : S.state[i] == 2 ? " ..." : " (off)");
             }
             lv_obj_set_style_text_color(S.speaker[i], lv_color_hex(S.state[i] >= 3 ? KNOB_UI_FG : KNOB_UI_DIM), 0);
         }
-        if (update_offered() && S.phone_state != 2) lv_label_set_text(S.hint, "update ready, tap for options");
+        if (update_offered() && S.phone_state != 2) lv_label_set_text(S.hint, S.phone_state ? "update ready, swipe up" : "update ready, tap for options");
         else if (S.scanning) lv_label_set_text(S.hint, S.phone_state == 2 ? "pause to find speakers"
-                                               : empty ? "put speakers in pairing mode" : "tap for options");
+                                               : empty ? "put speakers in pairing mode" : "");
+        else if (S.phone_state) lv_label_set_text(S.hint, "swipe up for options");
         else lv_label_set_text(S.hint, empty ? "tap to find speakers" : "tap for options");
     } else if (S.cur == P_DELAY) {
         if (S.known) lv_label_set_text_fmt(S.big, "%d ms", S.delay);
     } else if (S.cur == P_VOLUME) {
         if (S.known) lv_label_set_text_fmt(S.big, "%d%%", S.volume);
+    } else if (S.cur == P_LEVELS) {
+        refresh_levels();
+    } else if (S.cur == P_LEVEL) {
+        int v = level(S.level_of);
+        set_dial(v);
+        if (v >= 0) lv_label_set_text_fmt(S.big, "%d", v);
+        else lv_label_set_text(S.big, "-");
+        lv_label_set_text(S.speaker[0], S.level_of == BOTH ? "Both speakers" : speaker_name(S.level_of));
+        lv_label_set_text(S.hint, v >= 0 ? "tap when done"
+                                  : S.level_of == BOTH || connected(S.level_of) ? "can't be set from here" : "not connected");
+    } else if (S.cur == P_SPLIT) {
+        for (int i = 0; i < SPEAKERS; i++)
+            lv_label_set_text_fmt(S.speaker[i], "%s", S.state[i] ? speaker_name(i) : i ? "Speaker 2" : "Speaker 1");
+        lv_label_set_text(S.phone, S.split == 0 ? "both sides" : S.split == 1 ? "left" : "right");
+        lv_label_set_text(S.big, S.split == 0 ? "both sides" : S.split == 1 ? "right" : "left");
+    } else if (S.cur == P_CLIPS) {
+        lv_label_set_text(S.hint, S.phone_state == 2 ? "pause the phone first"
+                                  : S.clip < 0 ? "calling the speakers..."
+                                  : S.clip > 0 ? "playing, tap to stop" : "tap to play");
     } else if (S.cur == P_UPDATE) {
         if (s_update == U_SENDING) {
             lv_label_set_text_fmt(S.big, "%d%%", s_percent);
@@ -225,6 +337,7 @@ static void fill_menu(char *text, size_t size)
         S.items[S.n_items++] = M_BT_ON;
     } else {
         if (ours) S.items[S.n_items++] = M_FIND;
+        for (item_t i = M_LEVEL; ours && i <= M_CLIPS; i++) S.items[S.n_items++] = i;
         for (item_t i = M_RESYNC; i <= M_FORGET; i++) S.items[S.n_items++] = i;
         if (ours) S.items[S.n_items++] = M_BT_OFF;
     }
@@ -245,6 +358,7 @@ static void show(page_t page)
 
     switch (page) {
     case P_STATUS:
+        S.dial = knob_ui_dial(S.page, 270, DIAL_TICKS, 5);
         knob_ui_title(S.page, "Audio share", ACCENT);
         S.phone = knob_ui_text(S.page, "", false, -60);
         lv_obj_set_style_text_align(S.phone, LV_TEXT_ALIGN_CENTER, 0);
@@ -252,7 +366,7 @@ static void show(page_t page)
         S.hint = knob_ui_hint(S.page, "", 120);
         break;
     case P_MENU: {
-        char text[160];
+        char text[256];
         fill_menu(text, sizeof text);
         S.menu = knob_ui_menu(S.page, text, 3);
         lv_roller_set_selected(S.menu, S.menu_sel < S.n_items ? S.menu_sel : 0, LV_ANIM_OFF);
@@ -267,6 +381,34 @@ static void show(page_t page)
     case P_FORGET:
         knob_ui_text(S.page, "Forget both\nspeakers?", false, -10);
         knob_ui_hint(S.page, "tap to forget, swipe down to keep", 100);
+        break;
+    case P_LEVELS:
+        knob_ui_title(S.page, "Speaker volume", ACCENT);
+        S.levels[0] = 0;
+        S.menu = knob_ui_menu(S.page, "-", 3);
+        refresh_levels();
+        lv_roller_set_selected(S.menu, S.level_of == BOTH ? 0 : S.level_of + 1, LV_ANIM_OFF);
+        knob_ui_hint(S.page, "tap to set", 120);
+        break;
+    case P_LEVEL:
+        S.dial = knob_ui_dial(S.page, 270, DIAL_TICKS, 5);
+        knob_ui_title(S.page, "Speaker volume", ACCENT);
+        S.big = knob_ui_text(S.page, "", true, -10);
+        S.speaker[0] = line_label(40);
+        S.hint = knob_ui_hint(S.page, "", 120);
+        break;
+    case P_SPLIT:
+        knob_ui_title(S.page, "Stereo split", ACCENT);
+        S.speaker[0] = line_label(-62);
+        S.phone = knob_ui_hint(S.page, "", -36);
+        S.speaker[1] = line_label(18);
+        S.big = knob_ui_hint(S.page, "", 44);
+        S.hint = knob_ui_hint(S.page, "turn to change", 120);
+        break;
+    case P_CLIPS:
+        knob_ui_title(S.page, "Test sounds", ACCENT);
+        S.menu = knob_ui_menu(S.page, CLIP_NAMES, 3);
+        S.hint = knob_ui_hint(S.page, "", 120);
         break;
     case P_UPDATE:
         knob_ui_title(S.page, "Audio chip", ACCENT);
@@ -324,9 +466,25 @@ static void leave(void)
     if (S.timer) lv_timer_delete(S.timer);
     S.timer = NULL;
     S.page = NULL;
+    if (S.cur == P_CLIPS && s_update != U_SENDING) send("clip 0");
     s_cancel = true;   /* the audio chip gives up by itself and keeps its version */
     while (s_update == U_SENDING) vTaskDelay(pdMS_TO_TICKS(10));
     uart_driver_delete(LINK_UART);
+}
+
+static void open_menu(void)
+{
+    S.menu_sel = 0;
+    show(P_MENU);
+}
+
+static void skip(const char *cmd, const char *symbol)
+{
+    if (S.playing < 0) return;
+    send(cmd);
+    S.flash = symbol;
+    S.flash_ms = now_ms();
+    refresh();
 }
 
 static bool input(const knob_input_t *in)
@@ -334,8 +492,18 @@ static bool input(const knob_input_t *in)
     if (s_update == U_SENDING) return true;   /* don't leave halfway by accident */
     switch (in->kind) {
     case KNOB_IN_ROTATE:
-        if (S.cur == P_MENU) {
+        if (S.cur == P_MENU || S.cur == P_LEVELS || (S.cur == P_CLIPS && !S.clip)) {
             knob_ui_menu_step(S.menu, in->delta);
+        } else if (S.cur == P_STATUS || S.cur == P_LEVEL) {
+            if (S.known && S.scanning != RADIO_OFF) change_level(S.cur == P_LEVEL ? S.level_of : BOTH, in->delta);
+            refresh();
+        } else if (S.cur == P_SPLIT) {
+            S.split = (S.split + (in->delta > 0 ? 1 : SPLITS - 1)) % SPLITS;
+            S.split_ms = now_ms();
+            char cmd[20];
+            snprintf(cmd, sizeof cmd, "split %d", S.split);
+            send(cmd);
+            refresh();
         } else if (S.cur == P_DELAY || S.cur == P_VOLUME) {
             const char *cmd = S.cur == P_DELAY ? (in->delta > 0 ? "delay+" : "delay-")
                                                : (in->delta > 0 ? "vol+" : "vol-");
@@ -343,12 +511,32 @@ static bool input(const knob_input_t *in)
         }
         return true;
     case KNOB_IN_TAP:
-        if (S.cur == P_STATUS) {
-            show(P_MENU);
+        if (S.cur == P_STATUS && S.known && S.playing >= 0) {
+            knob_haptic_click();
+            send("play");
+            S.playing = !S.playing;
+            refresh();
+        } else if (S.cur == P_STATUS) {
+            open_menu();
+        } else if (S.cur == P_LEVEL) {
+            show(P_LEVELS);
+        } else if (S.cur == P_LEVELS) {
+            uint32_t row = lv_roller_get_selected(S.menu);
+            S.level_of = row ? (int)row - 1 : BOTH;
+            show(P_LEVEL);
+        } else if (S.cur == P_CLIPS) {
+            char cmd[20];
+            S.clip = S.clip || S.phone_state == 2 ? 0 : -(int)(lv_roller_get_selected(S.menu) + 1);
+            snprintf(cmd, sizeof cmd, "clip %d", -S.clip);
+            send(cmd);
+            refresh();
         } else if (S.cur == P_MENU) {
             S.menu_sel = lv_roller_get_selected(S.menu);
             switch (S.items[S.menu_sel < S.n_items ? S.menu_sel : 0]) {
             case M_FIND: send("find"); show(P_STATUS); break;
+            case M_LEVEL: S.level_of = BOTH; show(P_LEVELS); break;
+            case M_SPLIT: show(P_SPLIT); break;
+            case M_CLIPS: show(P_CLIPS); break;
             case M_RESYNC: send("resync"); show(P_STATUS); break;
             case M_DELAY: show(P_DELAY); break;
             case M_VOLUME: show(P_VOLUME); break;
@@ -366,9 +554,20 @@ static bool input(const knob_input_t *in)
             show(P_MENU);
         }
         return true;
+    case KNOB_IN_SWIPE_LEFT:
+        if (S.cur == P_STATUS) skip("next", LV_SYMBOL_NEXT);
+        return true;
+    case KNOB_IN_SWIPE_RIGHT:
+        if (S.cur == P_STATUS) skip("prev", LV_SYMBOL_PREV);
+        return true;
+    case KNOB_IN_SWIPE_UP:
+        if (S.cur == P_STATUS) open_menu();
+        return true;
     case KNOB_IN_SWIPE_DOWN:
     case KNOB_IN_LONG_PRESS:
         if (S.cur == P_STATUS) return false; /* home */
+        if (S.cur == P_CLIPS) send("clip 0");
+        if (S.cur == P_LEVEL) { show(P_LEVELS); return true; }
         show(S.cur == P_MENU || S.cur == P_UPDATE ? P_STATUS : P_MENU);
         return true;
     default:
