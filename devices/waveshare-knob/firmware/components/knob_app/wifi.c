@@ -1,12 +1,15 @@
 /*
  * wifi.c - station mode, started lazily the first time an app needs it.
  * Credentials: NVS namespace "wifi" (keys ssid/pass) if set, else the
- * CONFIG_KNOB_WIFI_SSID / CONFIG_KNOB_WIFI_PASSWORD build defaults.
+ * CONFIG_KNOB_WIFI_SSID / CONFIG_KNOB_WIFI_PASSWORD build defaults. Networks
+ * joined before are kept too (key "known"), and tried in turn when the current
+ * one isn't there.
  */
 #include <stdlib.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+#include "freertos/task.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -26,16 +29,78 @@ static int s_retry;
 static volatile bool s_scanning;
 static char s_ssid[33];
 
+#define KNOWN_MAX 8
+#define TRIES_EACH 3   /* failed joins before moving to the next known network */
+static struct {
+    uint8_t n;
+    struct { char ssid[33]; char pass[65]; } net[KNOWN_MAX];   /* most recent first */
+} s_known;
+static bool s_known_loaded;
+
+static int known_find(const char *ssid)
+{
+    for (int i = 0; i < s_known.n; i++) {
+        if (!strcmp(s_known.net[i].ssid, ssid)) return i;
+    }
+    return -1;
+}
+
+static void known_remove(const char *ssid)
+{
+    int i = known_find(ssid);
+    if (i < 0) return;
+    memmove(&s_known.net[i], &s_known.net[i + 1], (s_known.n - i - 1) * sizeof s_known.net[0]);
+    s_known.n--;
+}
+
+/* Put a network at the front, dropping the oldest if full. */
+static void known_add(const char *ssid, const char *pass)
+{
+    if (!ssid[0]) return;
+    known_remove(ssid);
+    if (s_known.n == KNOWN_MAX) s_known.n--;
+    memmove(&s_known.net[1], &s_known.net[0], s_known.n * sizeof s_known.net[0]);
+    memset(&s_known.net[0], 0, sizeof s_known.net[0]);
+    strlcpy(s_known.net[0].ssid, ssid, sizeof s_known.net[0].ssid);
+    strlcpy(s_known.net[0].pass, pass, sizeof s_known.net[0].pass);
+    s_known.n++;
+}
+
+static void make_config(wifi_config_t *cfg, const char *ssid, const char *pass)
+{
+    memset(cfg, 0, sizeof *cfg);
+    strlcpy((char *)cfg->sta.ssid, ssid, sizeof cfg->sta.ssid);
+    strlcpy((char *)cfg->sta.password, pass, sizeof cfg->sta.password);
+    cfg->sta.threshold.authmode = pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    cfg->sta.pmf_cfg.capable = true;
+    strlcpy(s_ssid, ssid, sizeof s_ssid);
+}
+
+/* The current network keeps failing: point the driver at the next known one. */
+static void try_next_known(void)
+{
+    if (!s_known.n) return;
+    int i = (known_find(s_ssid) + 1) % s_known.n;   /* -1 (unknown) starts at 0 */
+    if (!strcmp(s_known.net[i].ssid, s_ssid)) return;
+    ESP_LOGI(TAG, "trying %s", s_known.net[i].ssid);
+    wifi_config_t cfg;
+    make_config(&cfg, s_known.net[i].ssid, s_known.net[i].pass);
+    esp_wifi_set_config(WIFI_IF_STA, &cfg);
+}
+
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        if (s_ssid[0]) esp_wifi_connect();
+        if (s_ssid[0] && !s_scanning) esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(s_events, BIT_CONNECTED);
         s_ip[0] = 0;
         s_retry++;
         /* Never give up (the driver paces retries), but not while a scan runs. */
-        if (s_ssid[0] && !s_scanning) esp_wifi_connect();
+        if (s_ssid[0] && !s_scanning) {
+            if (s_retry % TRIES_EACH == 0) try_next_known();
+            esp_wifi_connect();
+        }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *ev = data;
         snprintf(s_ip, sizeof s_ip, IPSTR, IP2STR(&ev->ip_info.ip));
@@ -47,21 +112,41 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 
 static void load_credentials(wifi_config_t *cfg)
 {
-    memset(cfg, 0, sizeof *cfg);
-    strlcpy((char *)cfg->sta.ssid, CONFIG_KNOB_WIFI_SSID, sizeof cfg->sta.ssid);
-    strlcpy((char *)cfg->sta.password, CONFIG_KNOB_WIFI_PASSWORD, sizeof cfg->sta.password);
+    char ssid[33] = "", pass[65] = "";
+    strlcpy(ssid, CONFIG_KNOB_WIFI_SSID, sizeof ssid);
+    strlcpy(pass, CONFIG_KNOB_WIFI_PASSWORD, sizeof pass);
     nvs_handle_t h;
     if (nvs_open("wifi", NVS_READONLY, &h) == ESP_OK) {
-        size_t n = sizeof cfg->sta.ssid;
-        if (nvs_get_str(h, "ssid", (char *)cfg->sta.ssid, &n) == ESP_OK) {
-            n = sizeof cfg->sta.password;
-            if (nvs_get_str(h, "pass", (char *)cfg->sta.password, &n) != ESP_OK) cfg->sta.password[0] = 0;
+        size_t n = sizeof ssid;
+        if (nvs_get_str(h, "ssid", ssid, &n) == ESP_OK) {
+            n = sizeof pass;
+            if (nvs_get_str(h, "pass", pass, &n) != ESP_OK) pass[0] = 0;
+        }
+        if (!s_known_loaded) {
+            n = sizeof s_known;
+            if (nvs_get_blob(h, "known", &s_known, &n) != ESP_OK || n != sizeof s_known ||
+                s_known.n > KNOWN_MAX) {
+                memset(&s_known, 0, sizeof s_known);
+            }
         }
         nvs_close(h);
     }
-    cfg->sta.threshold.authmode = cfg->sta.password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
-    strlcpy(s_ssid, (const char *)cfg->sta.ssid, sizeof s_ssid);
-    cfg->sta.pmf_cfg.capable = true;
+    s_known_loaded = true;
+    if (ssid[0] && known_find(ssid) < 0) known_add(ssid, pass);   /* saved before there was a list */
+    make_config(cfg, ssid, pass);
+}
+
+static esp_err_t save(const char *ssid, const char *pass)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("wifi", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    nvs_set_str(h, "ssid", ssid);
+    nvs_set_str(h, "pass", pass);
+    nvs_set_blob(h, "known", &s_known, sizeof s_known);
+    err = nvs_commit(h);
+    nvs_close(h);
+    return err;
 }
 
 void knob_wifi_init(void)
@@ -108,25 +193,54 @@ bool knob_wifi_is_connected(void)
 
 const char *knob_wifi_ip(void) { return s_ip; }
 
-esp_err_t knob_wifi_set_credentials(const char *ssid, const char *password)
+static void load_once(void)
 {
-    nvs_handle_t h;
-    esp_err_t err = nvs_open("wifi", NVS_READWRITE, &h);
-    if (err != ESP_OK) return err;
-    nvs_set_str(h, "ssid", ssid);
-    nvs_set_str(h, "pass", password ? password : "");
-    err = nvs_commit(h);
-    nvs_close(h);
-    if (s_started) {
+    if (!s_known_loaded) {
         wifi_config_t cfg;
         load_credentials(&cfg);
+    }
+}
+
+/* Point the driver at a network and connect, starting Wi-Fi if needed. */
+static void use(const char *ssid, const char *pass)
+{
+    s_retry = 0;
+    if (s_started) {
+        wifi_config_t cfg;
+        make_config(&cfg, ssid, pass);
         esp_wifi_disconnect();
         esp_wifi_set_config(WIFI_IF_STA, &cfg);
         esp_wifi_connect();
     } else {
-        wifi_start();
+        wifi_start();   /* reads what was just saved */
     }
+}
+
+esp_err_t knob_wifi_set_credentials(const char *ssid, const char *password)
+{
+    const char *pass = password ? password : "";
+    load_once();
+    known_add(ssid, pass);
+    esp_err_t err = save(ssid, pass);
+    use(ssid, pass);
     return err;
+}
+
+bool knob_wifi_is_known(const char *ssid)
+{
+    load_once();
+    return known_find(ssid) >= 0;
+}
+
+void knob_wifi_join_known(const char *ssid)
+{
+    load_once();
+    int i = known_find(ssid);
+    if (i < 0) return;
+    char name[33], pass[65];
+    strlcpy(name, s_known.net[i].ssid, sizeof name);
+    strlcpy(pass, s_known.net[i].pass, sizeof pass);
+    knob_wifi_set_credentials(name, pass);
 }
 
 const char *knob_wifi_ssid(void)
@@ -140,34 +254,36 @@ const char *knob_wifi_ssid(void)
 
 void knob_wifi_forget(void)
 {
-    nvs_handle_t h;
-    if (nvs_open("wifi", NVS_READWRITE, &h) == ESP_OK) {
-        /* An empty saved name means "none", even if the build has a default. */
-        nvs_set_str(h, "ssid", "");
-        nvs_set_str(h, "pass", "");
-        nvs_commit(h);
-        nvs_close(h);
+    load_once();
+    known_remove(s_ssid);
+    /* fall back to another known network; an empty saved name means "none",
+     * even if the build has a default */
+    char name[33] = "", pass[65] = "";
+    if (s_known.n) {
+        strlcpy(name, s_known.net[0].ssid, sizeof name);
+        strlcpy(pass, s_known.net[0].pass, sizeof pass);
     }
-    s_ssid[0] = 0;
-    if (s_started) {
-        wifi_config_t cfg = {0};
-        esp_wifi_disconnect();
-        esp_wifi_set_config(WIFI_IF_STA, &cfg);
-    }
+    save(name, pass);
+    if (s_started) use(name, pass);
+    else strlcpy(s_ssid, name, sizeof s_ssid);
 }
 
 int knob_wifi_scan(knob_wifi_ap_t *out, int max)
 {
+    s_scanning = true;   /* before starting, so nothing tries to connect under us */
     wifi_start();
-    s_scanning = true;
     if (!knob_wifi_is_connected()) esp_wifi_disconnect();   /* stop a connect attempt so the scan can run */
     wifi_scan_config_t sc = {.show_hidden = false};
-    esp_err_t err = esp_wifi_scan_start(&sc, true);
+    esp_err_t err = ESP_FAIL;
+    for (int i = 0; i < 4 && err != ESP_OK; i++) {
+        if (i) vTaskDelay(pdMS_TO_TICKS(500));   /* a join may still be winding down */
+        err = esp_wifi_scan_start(&sc, true);
+    }
     uint16_t n = 0;
     wifi_ap_record_t *recs = NULL;
     if (err == ESP_OK) {
         esp_wifi_scan_get_ap_num(&n);
-        if (n > 40) n = 40;
+        if (n > 60) n = 60;
         recs = calloc(n ? n : 1, sizeof *recs);
         if (recs && esp_wifi_scan_get_ap_records(&n, recs) != ESP_OK) n = 0;
     } else {
@@ -192,5 +308,5 @@ int knob_wifi_scan(knob_wifi_ap_t *out, int max)
         count++;
     }
     free(recs);
-    return count;
+    return err == ESP_OK ? count : -1;
 }

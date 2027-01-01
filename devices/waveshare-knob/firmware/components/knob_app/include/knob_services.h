@@ -27,7 +27,10 @@ const char *knob_wifi_ip(void);
 esp_err_t knob_wifi_set_credentials(const char *ssid, const char *password);
 /* The network the knob is set to join ("" if none). */
 const char *knob_wifi_ssid(void);
-/* Forget the saved network and disconnect. */
+/* Networks joined before are remembered, with their passwords. */
+bool knob_wifi_is_known(const char *ssid);
+void knob_wifi_join_known(const char *ssid);
+/* Forget the current network; falls back to another remembered one. */
 void knob_wifi_forget(void);
 
 typedef struct {
@@ -36,7 +39,7 @@ typedef struct {
     bool secure;
 } knob_wifi_ap_t;
 /* Scan for networks (blocking, ~2-3 s; call from your own task). Strongest
- * first, one entry per name. Returns the count. */
+ * first, one entry per name. Returns the count, or -1 if the scan failed. */
 int knob_wifi_scan(knob_wifi_ap_t *out, int max);
 
 /* ---- Bluetooth LE devices (NimBLE central) ---- */

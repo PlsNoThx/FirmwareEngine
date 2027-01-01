@@ -41,7 +41,9 @@ static struct {
 } S;
 
 /* Async scans write here from their own tasks; -1 = still scanning. */
-static knob_wifi_ap_t s_aps[16];
+#define MAX_APS 30
+static knob_wifi_ap_t s_aps[MAX_APS];
+static volatile bool s_scan_failed;
 static volatile int s_ap_count = -1;
 static volatile bool s_wifi_scanning;
 static knob_ble_dev_t s_devs[16];
@@ -57,8 +59,9 @@ static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 /* ---------------- background scans ---------------- */
 static void wifi_scan_task(void *arg)
 {
-    int n = knob_wifi_scan(s_aps, 16);
-    s_ap_count = n;
+    int n = knob_wifi_scan(s_aps, MAX_APS);
+    s_scan_failed = n < 0;
+    s_ap_count = n < 0 ? 0 : n;
     s_wifi_scanning = false;
     vTaskDelete(NULL);
 }
@@ -154,7 +157,7 @@ static void build_wifi(void)
 /* Options: networks, then "Scan again", then "Forget <current>" if any. */
 static void wifi_fill_menu(void)
 {
-    char opts[16 * 40 + 80] = "";
+    char opts[MAX_APS * 40 + 80] = "";
     const char *cur = knob_wifi_ssid();
     for (int i = 0; i < s_ap_count; i++) {
         strlcat(opts, s_aps[i].ssid, sizeof opts);
@@ -171,6 +174,8 @@ static void wifi_fill_menu(void)
         S.text = NULL;
     }
     set_menu(opts, 0);
+    if (s_scan_failed) lv_label_set_text(S.hint, "Scan failed, try again");
+    else if (!s_ap_count) lv_label_set_text(S.hint, "None found (2.4 GHz only)");
 }
 
 static void wifi_tap(void)
@@ -180,7 +185,12 @@ static void wifi_tap(void)
     if (sel < s_ap_count) {
         knob_wifi_ap_t *ap = &s_aps[sel];
         strlcpy(S.target_ssid, ap->ssid, sizeof S.target_ssid);
-        if (ap->secure) {
+        /* a remembered network needs no typing, unless it's the one that's failing */
+        bool failing = !strcmp(ap->ssid, knob_wifi_ssid()) && !knob_wifi_is_connected();
+        if (ap->secure && knob_wifi_is_known(ap->ssid) && !failing) {
+            knob_wifi_join_known(ap->ssid);
+            show(P_JOIN);
+        } else if (ap->secure) {
             show(P_KEYS);
         } else {
             knob_wifi_set_credentials(ap->ssid, "");
