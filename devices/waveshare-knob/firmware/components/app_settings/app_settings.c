@@ -71,7 +71,11 @@ static void start_wifi_scan(void)
     if (s_wifi_scanning) return;
     s_wifi_scanning = true;
     s_ap_count = -1;
-    xTaskCreate(wifi_scan_task, "wifi_scan", 4096, NULL, 4, NULL);
+    if (xTaskCreate(wifi_scan_task, "wifi_scan", 4096, NULL, 4, NULL) != pdPASS) {
+        s_scan_failed = true;
+        s_ap_count = 0;
+        s_wifi_scanning = false;
+    }
 }
 
 static void ble_scan_task(void *arg)

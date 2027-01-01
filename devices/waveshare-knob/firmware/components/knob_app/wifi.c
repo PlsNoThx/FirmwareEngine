@@ -11,6 +11,8 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include "esp_event.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_random.h"
@@ -21,6 +23,7 @@
 static const char *TAG = "knob_wifi";
 
 #define BIT_CONNECTED BIT0
+#define BIT_STARTED   BIT1   /* the station is up and can scan */
 
 static EventGroupHandle_t s_events;
 static esp_netif_t *s_netif;
@@ -93,7 +96,10 @@ static void try_next_known(void)
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_STOP) {
+        xEventGroupClearBits(s_events, BIT_STARTED);
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        xEventGroupSetBits(s_events, BIT_STARTED);
         if (s_ssid[0] && !s_scanning && !s_direct) esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(s_events, BIT_CONNECTED);
@@ -275,23 +281,49 @@ int knob_wifi_scan(knob_wifi_ap_t *out, int max)
 {
     s_scanning = true;   /* before starting, so nothing tries to connect under us */
     wifi_start();
-    if (!knob_wifi_is_connected()) esp_wifi_disconnect();   /* stop a connect attempt so the scan can run */
-    wifi_scan_config_t sc = {.show_hidden = false};
-    esp_err_t err = ESP_FAIL;
-    for (int i = 0; i < 4 && err != ESP_OK; i++) {
-        if (i) vTaskDelay(pdMS_TO_TICKS(500));   /* a join may still be winding down */
-        err = esp_wifi_scan_start(&sc, true);
-    }
+    xEventGroupWaitBits(s_events, BIT_STARTED, pdFALSE, pdTRUE, pdMS_TO_TICKS(3000));
+    /* stop a connect attempt so the scan can run; with no network there is none */
+    if (!knob_wifi_is_connected() && s_ssid[0]) esp_wifi_disconnect();
+    if (!knob_ble_running()) esp_wifi_set_ps(WIFI_PS_NONE);   /* awake to listen */
+
+    /* Try until something is heard: quick first, then longer on each channel,
+     * and last just listening for beacons. */
     uint16_t n = 0;
     wifi_ap_record_t *recs = NULL;
-    if (err == ESP_OK) {
-        esp_wifi_scan_get_ap_num(&n);
-        if (n > 60) n = 60;
-        recs = calloc(n ? n : 1, sizeof *recs);
-        if (recs && esp_wifi_scan_get_ap_records(&n, recs) != ESP_OK) n = 0;
-    } else {
-        ESP_LOGW(TAG, "scan failed: %s", esp_err_to_name(err));
+    esp_err_t err = ESP_FAIL;
+    for (int attempt = 0; attempt < 4 && !n; attempt++) {
+        if (attempt) vTaskDelay(pdMS_TO_TICKS(500));
+        wifi_scan_config_t sc = {.show_hidden = false};
+        if (attempt == 1 || attempt == 2) {
+            sc.scan_time.active.min = 150;
+            sc.scan_time.active.max = 400;
+        } else if (attempt == 3) {
+            sc.scan_type = WIFI_SCAN_TYPE_PASSIVE;
+            sc.scan_time.passive = 400;
+        }
+        int64_t t0 = esp_timer_get_time();
+        err = esp_wifi_scan_start(&sc, true);
+        uint16_t found = 0;
+        esp_err_t got = ESP_FAIL;
+        if (err == ESP_OK) {
+            esp_wifi_scan_get_ap_num(&found);
+            n = found > 60 ? 60 : found;
+            if (n) {
+                recs = calloc(n, sizeof *recs);
+                got = recs ? esp_wifi_scan_get_ap_records(&n, recs) : ESP_ERR_NO_MEM;
+                if (got != ESP_OK) n = 0;
+            }
+        }
+        ESP_LOGW(TAG, "scan %d: %s, %u networks, records %s, %d ms, free internal %u", attempt + 1,
+                 esp_err_to_name(err), found, found ? esp_err_to_name(got) : "-",
+                 (int)((esp_timer_get_time() - t0) / 1000),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        if (!n) {
+            free(recs);
+            recs = NULL;
+        }
     }
+    esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     s_scanning = false;
     if (!knob_wifi_is_connected() && s_ssid[0]) esp_wifi_connect();
 
