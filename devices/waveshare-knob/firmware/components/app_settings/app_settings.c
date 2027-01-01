@@ -435,7 +435,7 @@ static void build_haptics(void)
 }
 
 static const uint16_t IDLE_OPTS[] = {KNOB_LOCK_IDLE_NEVER, KNOB_LOCK_IDLE_SCREEN_OFF, 300, 1800};
-enum { LOCK_BOOT, LOCK_WAKE, LOCK_IDLE, LOCK_ZONES, LOCK_CODE };
+enum { LOCK_BOOT, LOCK_WAKE, LOCK_IDLE, LOCK_ZONES, LOCK_CLICKS, LOCK_CODE };
 
 static void build_lock(int sel)
 {
@@ -445,9 +445,10 @@ static void build_lock(int sel)
     if (idle == KNOB_LOCK_IDLE_NEVER) strlcpy(t, "never", sizeof t);
     else if (idle == KNOB_LOCK_IDLE_SCREEN_OFF) strlcpy(t, "screen off", sizeof t);
     else fmt_secs(idle, t, sizeof t);
-    snprintf(opts, sizeof opts, "Power on: %s\nAfter Sleep: %s\nIdle: %s\nZones: %d\n%s",
+    snprintf(opts, sizeof opts, "Power on: %s\nAfter Sleep: %s\nIdle: %s\nZones: %d\nClicks per zone: %d\n%s",
              knob_lock_at_power_on() ? "ask" : "no", knob_lock_after_sleep() ? "ask" : "no",
-             t, knob_lock_zones(), knob_lock_has_code() ? "Change code" : "Set code");
+             t, knob_lock_zones(), knob_lock_clicks_per_zone(),
+             knob_lock_has_code() ? "Change code" : "Set code");
     set_menu(opts, sel);
     S.hint = knob_ui_hint(S.page, knob_lock_has_code() ? "tap to change" : "no code yet: won't lock", 104);
 }
@@ -484,6 +485,11 @@ static void lock_tap(void)
             return;
         }
         knob_lock_set_zones_pref(zones);
+        break;
+    }
+    case LOCK_CLICKS: {
+        int n = knob_lock_clicks_per_zone();
+        knob_lock_set_clicks_per_zone(n >= 5 ? 2 : n + 1);   /* the code stays the same */
         break;
     }
     default:

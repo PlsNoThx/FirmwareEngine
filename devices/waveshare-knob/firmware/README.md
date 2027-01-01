@@ -15,7 +15,7 @@ to come back.
 
 ## Lock
 
-Off until you turn it on in Settings > Lock, which has five rows:
+Off until you turn it on in Settings > Lock, which has six rows:
 
 | Row | Choices |
 |---|---|
@@ -23,11 +23,13 @@ Off until you turn it on in Settings > Lock, which has five rows:
 | After Sleep | ask / no (waking from the ring's Sleep) |
 | Idle | never / screen off / 5 min / 30 min (screen off never happens if Settings > Screen has "Off after never") |
 | Zones | 6 / 12 (changing it asks for a new code) |
+| Clicks per zone | 2 to 5, default 3 (the code stays the same) |
 | Set code / Change code | enter the new code twice; swipe down or hold to cancel |
 
-The lock splits the rim into zones, one knob click each, around the favicon from ianquimby.com.
+The lock splits the rim into zones, a few knob clicks each, around the favicon from ianquimby.com.
 Turn to the first zone, reverse direction to enter it, turn to the second, reverse again, turn to
-the third and stop for a moment (a tap also enters the lit zone). Three dots fill as zones go in.
+the third and stop for a moment (a tap also enters the lit zone).
+Turning back less than one zone's worth of clicks does nothing. Three dots fill as zones go in.
 There is no default code: turning the lock on asks for one, and nothing locks without it. Five
 wrong tries pause the dial for 30 seconds. It keeps casual hands out, not a determined person
 with a USB cable.

@@ -1,10 +1,11 @@
 /*
  * lock.c - combination lock, shown when Settings > Lock asks for it.
  *
- * The rim is split into 6 or 12 zones, one knob click each. Turn to the first
- * zone of the code, reverse direction (that enters it), turn to the second,
- * reverse again, turn to the third and stop. A tap enters the lit zone at any
- * point.
+ * The rim is split into 6 or 12 zones, each a few knob clicks wide (Settings >
+ * Lock), so the lit zone moves slowly. Turn to the first zone of the code,
+ * reverse direction (that enters it), turn to the second, reverse again, turn to
+ * the third and stop. A tap enters the lit zone at any point. Turning back less
+ * than one zone's worth does nothing.
  *
  * The same dial sets a new code from Settings (enter it twice). There is no
  * default code: until one is set, nothing locks.
@@ -45,8 +46,10 @@ static struct {
     lv_obj_t *overlay, *arcs[MAX_ZONES], *dots[CODE_LEN], *hint, *center;
     int zones;
     int pos;                    /* lit zone, 0 = top */
+    int per_zone;               /* knob clicks to move one zone */
+    int acc;                    /* clicks towards the next zone, signed */
     int dir;                    /* last turn direction: +1, -1, 0 */
-    int moved;                  /* clicks since the last entry */
+    int moved;                  /* zones moved since the last entry */
     int64_t last_turn_ms;
     uint8_t entered[CODE_LEN];
     int n_entered;
@@ -191,6 +194,7 @@ static void open_lock(lock_mode_t mode, int zones)
     L.active = true;
     L.mode = mode;
     L.zones = zones;
+    L.per_zone = knob_lock_clicks_per_zone();
     build();
     show_state();
 }
@@ -254,9 +258,27 @@ static void enter_number(void)
     if (L.n_entered >= CODE_LEN) return;
     L.entered[L.n_entered++] = (uint8_t)L.pos;
     L.moved = 0;
+    L.acc = 0;
     knob_haptic_effect(10);   /* double click: zone taken */
     show_state();
     if (L.n_entered == CODE_LEN) finish_entry();
+}
+
+/* One knob click. The lit zone moves once enough of them add up. */
+static void turn_click(int sign)
+{
+    if (L.acc * sign < 0) L.acc = 0;   /* changed direction: start counting again */
+    L.acc += sign;
+    if (abs(L.acc) < L.per_zone) return;
+    L.acc = 0;
+    /* Reversing direction enters the zone you stopped on. */
+    if (L.dir && sign != L.dir && L.moved > 0) enter_number();
+    if (!L.active || now_ms() < L.cooldown_until_ms) return;
+    L.dir = sign;
+    L.moved++;
+    L.pos = (L.pos + sign + L.zones) % L.zones;
+    knob_haptic_click();
+    show_state();
 }
 
 bool knob_lock_active(void) { return L.active; }
@@ -270,15 +292,8 @@ void knob_lock_input(const knob_input_t *in)
     switch (in->kind) {
     case KNOB_IN_ROTATE: {
         int sign = in->delta > 0 ? 1 : -1;
-        /* Reversing direction enters the zone you stopped on. */
-        if (L.dir && sign != L.dir && L.moved > 0) enter_number();
-        if (!L.active) return;
-        L.dir = sign;
-        L.moved += abs(in->delta);
-        L.pos = ((L.pos + in->delta) % L.zones + L.zones) % L.zones;
         L.last_turn_ms = now_ms();
-        knob_haptic_click();
-        show_state();
+        for (int i = abs(in->delta); i > 0 && L.active; i--) turn_click(sign);
         break;
     }
     case KNOB_IN_TAP:

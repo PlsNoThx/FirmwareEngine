@@ -3,7 +3,7 @@
 #include "knob_internal.h"
 
 static bool s_loaded;
-static uint8_t s_haptics = 1, s_lock_boot, s_lock_wake, s_zones = 6;
+static uint8_t s_haptics = 1, s_lock_boot, s_lock_wake, s_zones = 6, s_clicks = 3;
 static uint16_t s_lock_idle = KNOB_LOCK_IDLE_NEVER;
 static uint16_t s_dim = CONFIG_KNOB_DIM_SECONDS, s_off = CONFIG_KNOB_OFF_SECONDS;
 
@@ -23,6 +23,7 @@ static void load(void)
     nvs_get_u8(h, "lock_wake", &s_lock_wake);
     nvs_get_u16(h, "lock_idle", &s_lock_idle);
     nvs_get_u8(h, "lock_zones", &s_zones);
+    nvs_get_u8(h, "lock_clicks", &s_clicks);
     nvs_get_u16(h, "dim_s", &s_dim);
     nvs_get_u16(h, "off_s", &s_off);
     nvs_close(h);
@@ -62,6 +63,8 @@ uint16_t knob_lock_idle_after(void) { load(); return s_lock_idle; }
 void knob_lock_set_idle_after(uint16_t s) { load(); s_lock_idle = s; save_u16("lock_idle", s); }
 int knob_lock_zones_pref(void) { load(); return s_zones == 12 ? 12 : 6; }
 void knob_lock_set_zones_pref(int zones) { load(); s_zones = (uint8_t)zones; save_u8("lock_zones", s_zones); }
+int knob_lock_clicks_per_zone(void) { load(); return s_clicks >= 2 && s_clicks <= 5 ? s_clicks : 3; }
+void knob_lock_set_clicks_per_zone(int n) { load(); s_clicks = (uint8_t)n; save_u8("lock_clicks", s_clicks); }
 
 void knob_screen_get_timeouts(uint16_t *dim_s, uint16_t *off_s)
 {
