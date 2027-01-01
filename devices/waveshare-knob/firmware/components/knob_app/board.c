@@ -45,7 +45,7 @@ static const char *TAG = "knob_board";
 #define PIN_ENC_A       8
 #define PIN_ENC_B       7
 #define LCD_RES         360
-#define LVGL_BUF_LINES  40
+#define LVGL_BUF_LINES  24    /* two of these sit in internal RAM */
 
 static i2c_master_bus_handle_t s_i2c;
 static i2c_master_dev_handle_t s_touch;

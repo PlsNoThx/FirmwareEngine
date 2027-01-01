@@ -35,6 +35,7 @@
 #include "esp_sntp.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "cJSON.h"
@@ -673,14 +674,22 @@ static void enter(lv_obj_t *root)
         s_job_go = xSemaphoreCreateBinary();
         s_job_done = xSemaphoreCreateBinary();
         TaskHandle_t helper = NULL;
-        if (s_job_go && s_job_done && xTaskCreatePinnedToCore(helper_task, "muninn_draw2", 8192, NULL, 4, &helper, 0) == pdPASS) {
+        if (s_job_go && s_job_done && xTaskCreatePinnedToCoreWithCaps(helper_task, "muninn_draw2", 8192, NULL, 4, &helper, 0, MALLOC_CAP_SPIRAM) == pdPASS) {
             globe_set_runner(two_cores);
         }
-        xTaskCreatePinnedToCore(render_task, "muninn_draw", 8192, NULL, 4, &s_render_task, 1);
+        xTaskCreatePinnedToCoreWithCaps(render_task, "muninn_draw", 8192, NULL, 4, &s_render_task, 1, MALLOC_CAP_SPIRAM);
     }
     /* HTTPS needs room: the net task also fetches pins from inside the open stream. */
     if (!s_net_task) xTaskCreate(net_task, "muninn_net", 16384, NULL, 5, &s_net_task);
-    if (!s_send_task) xTaskCreate(send_task, "muninn_send", 12288, NULL, 5, &s_send_task);
+    if (!s_send_task) xTaskCreateWithCaps(send_task, "muninn_send", 12288, NULL, 5, &s_send_task, MALLOC_CAP_SPIRAM);
+    /* A task that couldn't be created leaves a NULL handle, and notifying NULL aborts. */
+    if (!s_net_task || !s_render_task) {
+        s_shown = false;
+        lv_obj_clean(root);
+        s_root = s_canvas = s_pair = s_code_lbl = s_pair_hint = s_top = s_bottom = NULL;
+        knob_ui_placeholder(root, LV_SYMBOL_GPS, "Muninn", "Not enough memory. Restart the knob.", ACCENT);
+        return;
+    }
     ui_update();
     xTaskNotifyGive(s_net_task);
     kick_render();
