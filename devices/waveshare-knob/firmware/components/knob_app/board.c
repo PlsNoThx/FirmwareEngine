@@ -22,6 +22,7 @@
 #include "esp_sleep.h"
 #include "esp_wifi.h"
 #include "esp_lvgl_port.h"
+#include "knob_fonts.h"
 #include "esp_timer.h"
 #include "nvs.h"
 
@@ -204,6 +205,7 @@ static lv_display_t *display_init(void)
     port_cfg.task_stack = 12288;      /* apps build their UI on this stack */
     port_cfg.task_affinity = 1;      /* keep Wi-Fi/BT on core 0 */
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
+    knob_fonts_init();
 
     const lvgl_port_display_cfg_t disp_cfg = {
         .io_handle = io,

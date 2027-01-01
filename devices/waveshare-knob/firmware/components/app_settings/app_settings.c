@@ -229,10 +229,18 @@ static const char KEYCHARS[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     "0123456789"
     " !@#$%^&*()-_=+.,:;?/'\"~`[]{}<>|\\";
+/* Accented letters, a group of their own. Each is more than one byte. */
+static const char *const ACCENTS[] = {
+    "ñ", "Ñ", "á", "é", "í", "ó", "ú", "ü", "Á", "É", "Í", "Ó", "Ú", "Ü", "ç", "Ç",
+    "à", "è", "ì", "ò", "ù", "â", "ê", "î", "ô", "û", "ã", "õ", "ä", "ö", "å", "ø", "æ", "ß",
+    "¿", "¡", "€", "£",
+};
+#define ASCII_N  ((int)sizeof(KEYCHARS) - 1)
+#define ACCENT_N ((int)(sizeof ACCENTS / sizeof ACCENTS[0]))
 #define KEY_DONE 0
 #define KEY_DEL  1
-#define KEY_N    (2 + (int)sizeof(KEYCHARS) - 1)
-static const int KEY_GROUPS[] = {2, 2 + 26, 2 + 52, 2 + 62};
+#define KEY_N    (2 + ASCII_N + ACCENT_N)
+static const int KEY_GROUPS[] = {2, 2 + 26, 2 + 52, 2 + 62, 2 + ASCII_N};
 
 static int key_wrap(int k) { return ((k % KEY_N) + KEY_N) % KEY_N; }
 
@@ -240,6 +248,7 @@ static void key_label(int k, char *buf, size_t n)
 {
     if (k == KEY_DONE) snprintf(buf, n, LV_SYMBOL_OK);
     else if (k == KEY_DEL) snprintf(buf, n, LV_SYMBOL_BACKSPACE);
+    else if (k - 2 >= ASCII_N) snprintf(buf, n, "%s", ACCENTS[k - 2 - ASCII_N]);
     else if (KEYCHARS[k - 2] == ' ') snprintf(buf, n, "space");
     else snprintf(buf, n, "%c", KEYCHARS[k - 2]);
 }
@@ -256,6 +265,7 @@ static void keys_update(void)
     /* Show the end of what's typed if it's long. */
     size_t len = strlen(S.typed);
     const char *tail = len > 16 ? S.typed + len - 16 : S.typed;
+    while (((unsigned char)*tail & 0xC0) == 0x80) tail++;   /* not mid-letter */
     lv_label_set_text(S.text, len ? tail : " ");
 }
 
@@ -278,6 +288,13 @@ static void build_keys(void)
     keys_update();
 }
 
+static void typed_delete(void)
+{
+    size_t len = strlen(S.typed);
+    while (len && ((unsigned char)S.typed[--len] & 0xC0) == 0x80) { }
+    S.typed[len] = 0;
+}
+
 static void keys_tap(void)
 {
     int k = key_wrap(S.key);
@@ -288,10 +305,11 @@ static void keys_tap(void)
         return;
     }
     if (k == KEY_DEL) {
-        if (len) S.typed[len - 1] = 0;
-    } else if (len < sizeof S.typed - 1) {
-        S.typed[len] = KEYCHARS[k - 2];
-        S.typed[len + 1] = 0;
+        typed_delete();
+    } else {
+        char one[2] = { k - 2 < ASCII_N ? KEYCHARS[k - 2] : 0, 0 };
+        const char *c = k - 2 < ASCII_N ? one : ACCENTS[k - 2 - ASCII_N];
+        if (len + strlen(c) < sizeof S.typed) strlcat(S.typed, c, sizeof S.typed);
     }
     keys_update();
 }
