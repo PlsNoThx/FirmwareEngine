@@ -1,21 +1,21 @@
 /*
- * lock.c - combination lock shown once at boot.
+ * lock.c - combination lock, shown when Settings > Lock asks for it.
  *
- * Works like a padlock dial: numbers 0-39 round the edge, a marker at the top.
- * Turn to the first number, reverse direction (that enters it), turn to the
- * second, reverse again, turn to the third and stop (or tap). A tap enters the
- * number under the marker at any point. Turning clockwise moves the dial
- * clockwise, so the numbers under the marker count down, as on a real lock.
+ * The rim is split into 6 or 12 zones, one knob click each. Turn to the first
+ * zone of the code, reverse direction (that enters it), turn to the second,
+ * reverse again, turn to the third and stop. A tap enters the lit zone at any
+ * point.
  *
- * The same dial sets a new combination from Settings (enter it twice).
+ * The same dial sets a new code from Settings (enter it twice). There is no
+ * default code: until one is set, nothing locks.
  *
  * This keeps casual hands out; it is not security. Anyone with a USB cable
  * can reflash the knob or read its flash.
  */
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "nvs.h"
 
@@ -25,91 +25,82 @@ extern const lv_image_dsc_t knob_wallpaper;   /* wallpaper_img.c */
 
 static const char *TAG = "knob_lock";
 
-#define NUMS          40
-#define DEG_PER_NUM   (360 / NUMS)
-#define COMBO_LEN     3
+#define MAX_ZONES     12
+#define CODE_LEN      3
 #define FINAL_PAUSE_MS 1500
 #define MAX_TRIES     5
 #define COOLDOWN_MS   30000
 
 typedef enum { MODE_UNLOCK, MODE_SET_FIRST, MODE_SET_CONFIRM } lock_mode_t;
 
+/* As stored: how many zones the code was set on, then the zones, 0 = top. */
+typedef struct {
+    uint8_t zones;
+    uint8_t zone[CODE_LEN];
+} code_t;
+
 static struct {
     bool active;
     lock_mode_t mode;
-    lv_obj_t *overlay, *scale, *num, *dots[COMBO_LEN], *hint, *center;
-    int pos;                    /* unbounded dial position; number = pos mod 40 */
-    int32_t shown_x10;          /* animated rotation, tenths of a degree */
+    lv_obj_t *overlay, *arcs[MAX_ZONES], *dots[CODE_LEN], *hint, *center;
+    int zones;
+    int pos;                    /* lit zone, 0 = top */
     int dir;                    /* last turn direction: +1, -1, 0 */
-    int moved;                  /* detents since the last entry */
+    int moved;                  /* clicks since the last entry */
     int64_t last_turn_ms;
-    uint8_t entered[COMBO_LEN];
+    uint8_t entered[CODE_LEN];
     int n_entered;
-    uint8_t first_try[COMBO_LEN];   /* set mode: the first of the two entries */
+    uint8_t first_try[CODE_LEN];    /* set mode: the first of the two entries */
     int wrong;
     int64_t cooldown_until_ms;
+    void (*done)(void);         /* set mode: tell Settings it's over */
 } L;
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
-static int current_number(void) { return ((L.pos % NUMS) + NUMS) % NUMS; }
 
-/* ---------------- stored combination ---------------- */
-static bool load_combo(uint8_t out[COMBO_LEN])
+/* ---------------- stored code ---------------- */
+static bool load_code(code_t *out)
 {
     nvs_handle_t h;
-    if (nvs_open("knob", NVS_READONLY, &h) == ESP_OK) {
-        size_t n = COMBO_LEN;
-        esp_err_t err = nvs_get_blob(h, "combo", out, &n);
-        nvs_close(h);
-        if (err == ESP_OK && n == COMBO_LEN) return true;
-    }
-    /* Build default, e.g. "10-20-30" */
-    const char *s = CONFIG_KNOB_LOCK_DEFAULT_COMBO;
-    for (int i = 0; i < COMBO_LEN; i++) {
-        out[i] = (uint8_t)(strtol(s, (char **)&s, 10) % NUMS);
-        while (*s == '-' || *s == ' ') s++;
-    }
-    return false;
+    if (nvs_open("knob", NVS_READONLY, &h) != ESP_OK) return false;
+    size_t n = sizeof *out;
+    esp_err_t err = nvs_get_blob(h, "zcode", out, &n);
+    nvs_close(h);
+    return err == ESP_OK && n == sizeof *out && (out->zones == 6 || out->zones == 12);
 }
 
-static void save_combo(const uint8_t c[COMBO_LEN])
+static void save_code(const uint8_t zone[CODE_LEN])
 {
+    code_t c = {.zones = (uint8_t)L.zones};
+    memcpy(c.zone, zone, CODE_LEN);
     nvs_handle_t h;
     if (nvs_open("knob", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_blob(h, "combo", c, COMBO_LEN);
+        nvs_set_blob(h, "zcode", &c, sizeof c);
         nvs_commit(h);
         nvs_close(h);
     }
 }
 
+bool knob_lock_has_code(void)
+{
+    code_t c;
+    return load_code(&c);
+}
+
+int knob_lock_zones(void)
+{
+    code_t c;
+    return load_code(&c) ? c.zones : knob_lock_zones_pref();
+}
+
 /* ---------------- drawing ---------------- */
-static void set_rotation_x10(void *var, int32_t v)
-{
-    L.shown_x10 = v;
-    int32_t deg = (2700 - v) / 10;   /* number 0 at the top (270 deg) */
-    deg %= 360;
-    if (deg < 0) deg += 360;
-    lv_scale_set_rotation(L.scale, deg);
-}
-
-static void animate_dial(void)
-{
-    int32_t target = L.pos * DEG_PER_NUM * 10;
-    lv_anim_delete(&L.shown_x10, set_rotation_x10);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, &L.shown_x10);
-    lv_anim_set_exec_cb(&a, set_rotation_x10);
-    lv_anim_set_values(&a, L.shown_x10, target);
-    lv_anim_set_duration(&a, 120);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    lv_anim_start(&a);
-}
-
 static void show_state(void)
 {
-    lv_label_set_text_fmt(L.num, "%d", current_number());
-    for (int i = 0; i < COMBO_LEN; i++) {
+    for (int i = 0; i < L.zones; i++) {
+        bool lit = i == L.pos;
+        lv_obj_set_style_arc_color(L.arcs[i], lv_color_hex(lit ? 0xFFFFFF : 0x2E2E2E), LV_PART_MAIN);
+    }
+    for (int i = 0; i < CODE_LEN; i++) {
         bool on = i < L.n_entered;
         lv_obj_set_style_bg_opa(L.dots[i], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     }
@@ -151,37 +142,20 @@ static void build(void)
     lv_image_set_src(L.center, &knob_wallpaper);
     lv_obj_center(L.center);
 
-    /* The dial: just ticks round the edge, a longer one every 5. No numbers. */
-    L.scale = lv_scale_create(L.overlay);
-    lv_obj_set_size(L.scale, 350, 350);
-    lv_obj_center(L.scale);
-    lv_scale_set_mode(L.scale, LV_SCALE_MODE_ROUND_INNER);
-    lv_scale_set_range(L.scale, 0, NUMS);
-    lv_scale_set_total_tick_count(L.scale, NUMS + 1);
-    lv_scale_set_major_tick_every(L.scale, 5);
-    lv_scale_set_angle_range(L.scale, 360);
-    lv_scale_set_label_show(L.scale, false);
-    lv_obj_set_style_length(L.scale, 6, LV_PART_ITEMS);
-    lv_obj_set_style_length(L.scale, 14, LV_PART_INDICATOR);
-    lv_obj_set_style_line_width(L.scale, 2, LV_PART_ITEMS);
-    lv_obj_set_style_line_width(L.scale, 2, LV_PART_INDICATOR);
-    lv_obj_set_style_line_color(L.scale, lv_color_hex(0x4A4A4A), LV_PART_ITEMS);
-    lv_obj_set_style_line_color(L.scale, lv_color_hex(0x9A9A9A), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_width(L.scale, 0, LV_PART_MAIN);
-
-    /* Marker: a small dot at the top, the number under it just inside. */
-    lv_obj_t *mark = lv_obj_create(L.overlay);
-    lv_obj_remove_style_all(mark);
-    lv_obj_set_size(mark, 6, 6);
-    lv_obj_set_style_radius(mark, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(mark, lv_color_white(), 0);
-    lv_obj_set_style_bg_opa(mark, LV_OPA_COVER, 0);
-    lv_obj_align(mark, LV_ALIGN_TOP_MID, 0, 26);
-
-    L.num = lv_label_create(L.overlay);
-    lv_obj_set_style_text_font(L.num, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(L.num, lv_color_white(), 0);
-    lv_obj_align(L.num, LV_ALIGN_TOP_MID, 0, 38);
+    /* The zones: one arc each round the edge, the first centred at the top. */
+    int step = 360 / L.zones;
+    int gap = L.zones == 6 ? 6 : 5;
+    for (int i = 0; i < L.zones; i++) {
+        lv_obj_t *a = lv_arc_create(L.overlay);
+        lv_obj_remove_style_all(a);
+        lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(a, 344, 344);
+        lv_obj_center(a);
+        int mid = 270 + i * step;
+        lv_arc_set_bg_angles(a, (mid - step / 2 + gap / 2) % 360, (mid + step / 2 - gap / 2) % 360);
+        lv_obj_set_style_arc_width(a, 16, LV_PART_MAIN);
+        L.arcs[i] = a;
+    }
 
     /* Progress: three small rings that fill as numbers go in. */
     lv_obj_t *row = lv_obj_create(L.overlay);
@@ -190,7 +164,7 @@ static void build(void)
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(row, 10, 0);
     lv_obj_align(row, LV_ALIGN_BOTTOM_MID, 0, -44);
-    for (int i = 0; i < COMBO_LEN; i++) {
+    for (int i = 0; i < CODE_LEN; i++) {
         lv_obj_t *d = lv_obj_create(row);
         lv_obj_remove_style_all(d);
         lv_obj_set_size(d, 8, 8);
@@ -207,46 +181,49 @@ static void build(void)
     lv_obj_align(L.hint, LV_ALIGN_BOTTOM_MID, 0, -62);
 }
 
-static void open_lock(lock_mode_t mode)
+static void open_lock(lock_mode_t mode, int zones)
 {
+    if (L.overlay) {   /* locking on top of an unfinished code change */
+        lv_anim_delete(L.center, NULL);
+        lv_obj_delete(L.overlay);
+    }
     memset(&L, 0, sizeof L);
     L.active = true;
     L.mode = mode;
+    L.zones = zones;
     build();
-    set_rotation_x10(NULL, 0);
     show_state();
 }
 
 static void close_lock(void)
 {
-    lv_anim_delete(&L.shown_x10, set_rotation_x10);
     lv_anim_delete(L.center, NULL);
-    /* Fade the dial away to reveal the launcher underneath. */
+    /* Fade the dial away to reveal what's underneath. */
     lv_obj_fade_out(L.overlay, 300, 0);
     lv_obj_delete_delayed(L.overlay, 320);
     L.overlay = NULL;
     L.active = false;
+    if (L.done) L.done();
 }
 
 /* ---------------- logic ---------------- */
 static void finish_entry(void)
 {
     if (L.mode == MODE_UNLOCK) {
-        uint8_t want[COMBO_LEN];
-        load_combo(want);
-        if (!memcmp(want, L.entered, COMBO_LEN)) {
+        code_t want;
+        if (!load_code(&want) || !memcmp(want.zone, L.entered, CODE_LEN)) {
             ESP_LOGI(TAG, "unlocked");
             knob_haptic_buzz();
             close_lock();
             return;
         }
-        ESP_LOGI(TAG, "wrong combination");
+        ESP_LOGI(TAG, "wrong code");
         if (++L.wrong >= MAX_TRIES) {
             L.wrong = 0;
             L.cooldown_until_ms = now_ms() + COOLDOWN_MS;
         }
     } else if (L.mode == MODE_SET_FIRST) {
-        memcpy(L.first_try, L.entered, COMBO_LEN);
+        memcpy(L.first_try, L.entered, CODE_LEN);
         L.mode = MODE_SET_CONFIRM;
         L.n_entered = 0;
         L.moved = 0;
@@ -255,9 +232,9 @@ static void finish_entry(void)
         show_state();
         return;
     } else {   /* MODE_SET_CONFIRM */
-        if (!memcmp(L.first_try, L.entered, COMBO_LEN)) {
-            save_combo(L.entered);
-            ESP_LOGI(TAG, "new combination saved");
+        if (!memcmp(L.first_try, L.entered, CODE_LEN)) {
+            save_code(L.entered);
+            ESP_LOGI(TAG, "new code saved");
             knob_haptic_buzz();
             close_lock();
             return;
@@ -274,12 +251,12 @@ static void finish_entry(void)
 
 static void enter_number(void)
 {
-    if (L.n_entered >= COMBO_LEN) return;
-    L.entered[L.n_entered++] = (uint8_t)current_number();
+    if (L.n_entered >= CODE_LEN) return;
+    L.entered[L.n_entered++] = (uint8_t)L.pos;
     L.moved = 0;
-    knob_haptic_effect(10);   /* double click: number taken */
+    knob_haptic_effect(10);   /* double click: zone taken */
     show_state();
-    if (L.n_entered == COMBO_LEN) finish_entry();
+    if (L.n_entered == CODE_LEN) finish_entry();
 }
 
 bool knob_lock_active(void) { return L.active; }
@@ -293,15 +270,14 @@ void knob_lock_input(const knob_input_t *in)
     switch (in->kind) {
     case KNOB_IN_ROTATE: {
         int sign = in->delta > 0 ? 1 : -1;
-        /* Reversing direction enters the number you stopped on. */
+        /* Reversing direction enters the zone you stopped on. */
         if (L.dir && sign != L.dir && L.moved > 0) enter_number();
         if (!L.active) return;
         L.dir = sign;
         L.moved += abs(in->delta);
-        L.pos -= in->delta;          /* clockwise turn: numbers at the top count down */
+        L.pos = ((L.pos + in->delta) % L.zones + L.zones) % L.zones;
         L.last_turn_ms = now_ms();
         knob_haptic_click();
-        animate_dial();
         show_state();
         break;
     }
@@ -320,8 +296,8 @@ void knob_lock_input(const knob_input_t *in)
 void knob_lock_tick(void)
 {
     if (!L.active) return;
-    /* The last number goes in when you stop turning. */
-    if (L.n_entered == COMBO_LEN - 1 && L.moved > 0 && now_ms() - L.last_turn_ms > FINAL_PAUSE_MS) {
+    /* The last zone goes in when you stop turning. */
+    if (L.n_entered == CODE_LEN - 1 && L.moved > 0 && now_ms() - L.last_turn_ms > FINAL_PAUSE_MS) {
         enter_number();
     }
     if (L.active && L.cooldown_until_ms && now_ms() >= L.cooldown_until_ms) {
@@ -330,12 +306,28 @@ void knob_lock_tick(void)
     }
 }
 
-void knob_lock_boot(void)
+static void engage(void)
 {
-    if (knob_lock_enabled()) open_lock(MODE_UNLOCK);
+    code_t c;
+    if (L.active && L.mode == MODE_UNLOCK) return;   /* keep the count of wrong tries */
+    if (load_code(&c)) open_lock(MODE_UNLOCK, c.zones);
 }
 
-void knob_lock_change_combination(void)
+void knob_lock_boot(void)
 {
-    open_lock(MODE_SET_FIRST);
+    bool woke = esp_reset_reason() == ESP_RST_DEEPSLEEP;
+    if (woke ? knob_lock_after_sleep() : knob_lock_at_power_on()) engage();
+}
+
+void knob_lock_idle(uint32_t idle_s, bool screen_off)
+{
+    uint16_t after = knob_lock_idle_after();
+    if (after == KNOB_LOCK_IDLE_NEVER) return;
+    if (after == KNOB_LOCK_IDLE_SCREEN_OFF ? screen_off : idle_s >= after) engage();
+}
+
+void knob_lock_set_code(int zones, void (*done)(void))
+{
+    open_lock(MODE_SET_FIRST, zones);
+    L.done = done;
 }
