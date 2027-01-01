@@ -13,7 +13,7 @@
 // The audio is also SBC-decoded and played on the 3.5 mm jack (see
 // dac_audio.c), held back by a saved delay so it lines up with the speakers.
 //
-// All outputs hang off one timeline: incoming frames wait in a ~150 ms FIFO
+// All outputs hang off one timeline: incoming frames wait in a ~220 ms FIFO
 // and a pacer releases them at a steady rate to the speakers and the AUX
 // decoder, so the AUX-vs-speakers offset doesn't depend on how the playing
 // app bursts its packets. The pacer follows the source's clock (a few hundred
@@ -36,14 +36,19 @@
 
 #include "btstack.h"
 #include "btstack_tlv.h"
+#include "chip_ota.h"
 #include "dac_audio.h"
 #include "splitter_config.h"
 #include "hci_dump.h"
 #include "hci_dump_embedded_stdout.h"
 #include "driver/gpio.h"
 #include "driver/uart.h"
+#include "esp_app_desc.h"
+#include "esp_app_format.h"
 #include "esp_bt.h"
 #include "esp_heap_caps.h"
+#include "esp_ota_ops.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -56,8 +61,18 @@ static inline uint64_t time_us_64(void) { return (uint64_t)esp_timer_get_time();
 #define QUEUE_PACKETS 10 // per speaker (~70 frames, ~200 ms of slack)
 #define INQUIRY_DURATION 8
 #define RETRY_MS 3000
-#define RETRY_WHILE_PLAYING_MS 15000
+// Paging a speaker that isn't there takes the radio for up to 2 s, which is
+// audible on the one that is playing: do it rarely. It can still connect to us.
+#define RETRY_WHILE_PLAYING_MS 30000
 #define PAGE_TIMEOUT_SLOTS 3200 // 2 s
+// The controller's transmit buffers are shared by all links. Without a limit, a
+// speaker with a bad link fills them all with its retries and silences the other.
+#define MAX_IN_FLIGHT 3 // packets handed to the radio per speaker (~60 ms)
+// Largest media payload that still fits one 2-DH5 radio packet (679 bytes, less
+// L2CAP 4, RTP 12 and SBC 1). Bigger ones spill into a second, mostly empty one.
+#define RADIO_PAYLOAD_MAX 662
+#define PHONE_POLL_SLOTS 16 // ask the phone for audio at least every 10 ms
+#define ROLE_TRIES 3
 #if MAX_SPEAKERS < 1 || MAX_SPEAKERS > 2
 #error "MAX_SPEAKERS must be 1 or 2"
 #endif
@@ -74,8 +89,8 @@ static inline uint64_t time_us_64(void) { return (uint64_t)esp_timer_get_time();
 // a pacer releases them at a steady real-time rate to the speakers and to the
 // AUX decoder at the same moment, so both outputs see one timeline and the
 // AUX-vs-speakers offset no longer depends on the app.
-#define JITTER_MS 150      // FIFO level the pacer aims for (covers phone gaps)
-#define FIFO_FRAMES 128    // ~371 ms of SBC frames
+#define JITTER_MS 220      // FIFO level the pacer aims for (covers phone gaps)
+#define FIFO_FRAMES 192    // ~557 ms of SBC frames
 #define FRAME_BYTES_MAX 120 // bitpool 53 joint stereo = 119 bytes
 #define PACE_TICK_MS 2
 #define FRAME_UNITS (128ull * 1000000ull * 1000000ull) // samples x 1e12 per SBC frame
@@ -93,7 +108,7 @@ static uint8_t source_caps[MAX_SPEAKERS][4];
 static uint8_t source_config[MAX_SPEAKERS][4];
 // The source's bitpool sets the bitrate on every link (SOURCE_MIN/MAX_BITPOOL
 // in splitter_config.h). 53 is SBC "high quality" (~330 kbit/s per link); the
-// ESP32's radio carries three such links on the bench. macOS lowers the
+// ESP32's radio can't carry three such links to real earbuds. macOS lowers the
 // bitpool when its radio is busy, and low-bitpool joint-stereo SBC sounds
 // hollow and crackly, hence the minimum.
 static uint8_t sink_caps[4] = SBC_CAPS;
@@ -170,9 +185,11 @@ static bool shared_drop_mode = false; // drop for all speakers when one is full
 static bool auto_resync_mode = true;  // resync in quiet gaps
 static bool stall_resync_mode = false; // a stall makes a resync due at once
 static bool scanning;
+static bool updating; // receiving new firmware; ends in a restart
 // The HCI packet log prints every packet at 115200 baud: while audio streams
 // that stalls BTstack and starves the speakers, so it's switched off on play.
 static bool hci_log_on;
+static int tx_level = -1; // index into tx_levels, -1 = controller default
 static btstack_timer_source_t manager_timer, stats_timer;
 static btstack_packet_callback_registration_t hci_callback;
 static uint8_t sdp_source_buffer[150], sdp_sink_buffer[150];
@@ -270,8 +287,18 @@ static void spk_add_frame(spk_t *b, const uint8_t *frame, int len) {
 // fuller packets use the radio more efficiently.
 static int complete_packets(const spk_t *b) { return b->q_count - (b->tail_open ? 1 : 0); }
 
+static hci_connection_t *acl_link(const bd_addr_t a) {
+    return hci_connection_for_bd_addr_and_type(a, BD_ADDR_TYPE_ACL);
+}
+
+static int in_flight(const spk_t *b) {
+    const hci_connection_t *c = acl_link(b->addr);
+    return c ? c->num_packets_sent : 0;
+}
+
+// Called for every release and whenever the radio reports packets delivered.
 static void spk_kick(spk_t *b) {
-    if (b->state == B_STREAMING && complete_packets(b) > 0 && !b->send_pending) {
+    if (b->state == B_STREAMING && complete_packets(b) > 0 && !b->send_pending && in_flight(b) < MAX_IN_FLIGHT) {
         b->send_pending = true;
         a2dp_source_stream_endpoint_request_can_send_now(b->a2dp_cid, b->local_seid);
     }
@@ -664,10 +691,64 @@ static void connect_spk(int i) {
     }
 }
 
+// One radio can only time three links well if it is the master of all of them.
+// As a slave of one device it must keep switching to that device's clock, and
+// loses slots on the others. So: refuse role switches, and where a device
+// connected as our master anyway, ask for the role back a few times.
+typedef struct { uint16_t handle; uint8_t tries; bool unlocked; } role_fix_t;
+
+static void fix_role(const bd_addr_t a, role_fix_t *f) {
+    const hci_connection_t *c = acl_link(a);
+    if (!c || c->state != OPEN) { memset(f, 0, sizeof *f); return; }
+    if (f->handle != c->con_handle) *f = (role_fix_t){.handle = c->con_handle};
+    if (c->role == HCI_ROLE_MASTER) {
+        if (f->unlocked && hci_can_send_command_packet_now()) {
+            hci_send_cmd(&hci_write_link_policy_settings, c->con_handle, LM_LINK_POLICY_DISABLE_ALL_LM_MODES);
+            f->unlocked = false;
+        }
+    } else if (!f->unlocked) {
+        if (!hci_can_send_command_packet_now()) return;
+        hci_send_cmd(&hci_write_link_policy_settings, c->con_handle, LM_LINK_POLICY_ENABLE_ROLE_SWITCH);
+        f->unlocked = true;
+    } else if (f->tries < ROLE_TRIES) {
+        f->tries++;
+        printf("%s is the radio master; asking to take over (%d/%d)\n", bd_addr_to_str(a), f->tries, ROLE_TRIES);
+        gap_request_role(a, HCI_ROLE_MASTER);
+    }
+}
+
+static void tend_links(void) {
+    static role_fix_t phone_fix, spk_fix[MAX_SPEAKERS];
+    static uint16_t polled; // phone link whose poll interval is set
+    bool all_here = true;
+    for (int i = 0; i < MAX_SPEAKERS; i++) {
+        if (spks[i].state >= B_CONNECTED) fix_role(spks[i].addr, &spk_fix[i]);
+        else if (spks[i].state != B_EMPTY) all_here = false;
+    }
+    if (phone.connected) {
+        fix_role(phone.addr, &phone_fix);
+        // A slave may only send when the master polls it; the default allows
+        // 25 ms between polls. Same request as ESP-IDF's esp_bt_gap_set_qos().
+        const hci_connection_t *c = acl_link(phone.addr);
+        if (c && c->role == HCI_ROLE_MASTER && polled != c->con_handle) {
+            polled = c->con_handle;
+            gap_qos_set(c->con_handle, HCI_SERVICE_TYPE_NO_TRAFFIC, 0, 0, PHONE_POLL_SLOTS * 625, 0xffffffff);
+        }
+    } else {
+        polled = 0;
+    }
+    // Listening for new devices takes radio time every second or so: stop while
+    // playing, but let a speaker that dropped out come back by itself.
+    gap_discoverable_control(!phone.streaming);
+    gap_connectable_control(!phone.streaming || !all_here);
+}
+
 static void manager(btstack_timer_source_t *t) {
+    if (updating) return;
     btstack_run_loop_set_timer(t, 1000);
     btstack_run_loop_add_timer(t);
     aux_steer();
+    tend_links();
     uint32_t now = btstack_run_loop_get_time_ms();
     if (resyncing && now - resync_started_ms > 3000) {
         for (int i = 0; i < MAX_SPEAKERS; i++) spks[i].pausing = false;
@@ -734,12 +815,20 @@ static void hci_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
         if (btstack_event_state_get_state(packet) != HCI_STATE_WORKING) return;
         gap_local_bd_addr(addr);
         printf("Bluetooth up. Pair your phone or computer with '" DEVICE_NAME "' (%s).\n", bd_addr_to_str(addr));
+        // Earbuds need the margin (bodies and pockets block 2.4 GHz); power
+        // control still turns it down on strong links.
+        esp_bredr_tx_power_set(ESP_PWR_LVL_N0, ESP_PWR_LVL_P9);
+        tx_level = 3;
         load_spks();
         load_aux_settings();
         blink(1); // "ready"
         btstack_run_loop_set_timer_handler(&manager_timer, manager);
         btstack_run_loop_set_timer(&manager_timer, 100);
         btstack_run_loop_add_timer(&manager_timer);
+        break;
+
+    case HCI_EVENT_NUMBER_OF_COMPLETED_PACKETS:
+        for (int i = 0; i < MAX_SPEAKERS; i++) spk_kick(&spks[i]);
         break;
 
     case HCI_EVENT_PIN_CODE_REQUEST:
@@ -864,7 +953,7 @@ static void source_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
         spks[i].a2dp_cid = a2dp_subevent_stream_established_get_a2dp_cid(packet);
         spks[i].local_seid = a2dp_subevent_stream_established_get_local_seid(packet);
         spks[i].max_payload = btstack_min(a2dp_max_media_payload_size(spks[i].a2dp_cid, spks[i].local_seid),
-                                           SBC_STORAGE_SIZE - 1);
+                                           RADIO_PAYLOAD_MAX);
         spks[i].state = B_CONNECTED;
         save_spk(i);
         printf("Speaker %d: ready, max packet payload %d bytes.\n", i + 1, spks[i].max_payload);
@@ -1005,7 +1094,8 @@ static void sink_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet,
 // (their RX 48 / TX 38). One text line per command: "?", "resync", "forget",
 // "delay+", "delay-", "vol+", "vol-". Every command is answered with one line:
 // S <phone 0..2> <scanning> <delay ms> <volume %> <state 1> <name 1> <state 2> <name 2>
-// separated by tabs; state is spk_state_t.
+// separated by tabs; state is spk_state_t. A last field holds our version.
+// "ota <bytes>" starts a firmware update instead (chip_ota.h).
 #define LINK_UART UART_NUM_1
 #define LINK_RX_PIN 18
 #define LINK_TX_PIN 23
@@ -1028,7 +1118,7 @@ static void set_name(spk_t *b, const char *name) {
 static void request_names(void) {
     static uint32_t last_ms;
     uint32_t now = btstack_run_loop_get_time_ms();
-    if (now - last_ms < 5000) return;
+    if (phone.streaming || now - last_ms < 5000) return;
     for (int i = 0; i < MAX_SPEAKERS; i++)
         if (spks[i].state >= B_CONNECTED && !spks[i].name[0]) {
             last_ms = now;
@@ -1038,13 +1128,13 @@ static void request_names(void) {
 }
 
 static void link_reply(void) {
-    char line[160];
+    char line[200];
     int n = snprintf(line, sizeof line, "S\t%d\t%d\t%lu\t%u",
                      phone.streaming ? 2 : phone.connected ? 1 : 0, scanning,
                      (unsigned long)aux_delay_ms, dac_audio_get_gain());
     for (int i = 0; i < MAX_SPEAKERS; i++)
         n += snprintf(line + n, sizeof line - n, "\t%d\t%s", spks[i].state, spks[i].name);
-    line[n++] = '\n';
+    n += snprintf(line + n, sizeof line - n, "\t%s\n", esp_app_get_description()->version);
     uart_write_bytes(LINK_UART, line, n);
 }
 
@@ -1054,7 +1144,78 @@ static void link_volume(int step) {
     save_setting(TLV_TAG_AUX_GAIN, dac_audio_get_gain());
 }
 
+static int ota_read(void *ctx, uint8_t *buf, int len, int ms) {
+    (void)ctx;
+    return uart_read_bytes(LINK_UART, buf, len, pdMS_TO_TICKS(ms));
+}
+static void ota_write(void *ctx, const void *buf, int len) { (void)ctx; uart_write_bytes(LINK_UART, buf, len); }
+static void ota_flush(void *ctx) { (void)ctx; uart_flush_input(LINK_UART); }
+
+typedef struct { const esp_partition_t *slot; esp_ota_handle_t handle; } ota_t;
+
+static bool ota_store(void *ctx, const uint8_t *data, int len) {
+    ota_t *o = ctx;
+    if (!o->handle) {
+        esp_app_desc_t desc;
+        const size_t at = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
+        if (len < (int)(at + sizeof desc)) return false;
+        memcpy(&desc, data + at, sizeof desc);
+        if (desc.magic_word != ESP_APP_DESC_MAGIC_WORD ||
+            strncmp(desc.project_name, esp_app_get_description()->project_name, sizeof desc.project_name))
+            return false;
+        if (esp_ota_begin(o->slot, OTA_WITH_SEQUENTIAL_WRITES, &o->handle) != ESP_OK) return false;
+    }
+    return esp_ota_write(o->handle, data, len) == ESP_OK;
+}
+
+// Has its own task: Bluetooth shuts down meanwhile, and flash writes block.
+static void ota_task(void *arg) {
+    static uint8_t frame[CHIP_OTA_FRAME];
+    const chip_ota_io_t io = {ota_read, ota_write, ota_flush, NULL};
+    ota_t o = {.slot = esp_ota_get_next_update_partition(NULL)};
+    vTaskDelay(pdMS_TO_TICKS(500)); // let Bluetooth say goodbye
+    bool ok = chip_ota_receive(&io, (uint32_t)(uintptr_t)arg, frame, ota_store, &o) &&
+              esp_ota_end(o.handle) == ESP_OK && // checks the image
+              esp_ota_set_boot_partition(o.slot) == ESP_OK;
+    printf("Update %s; restarting.\n", ok ? "installed" : "failed");
+    for (int i = 0; i < 3; i++) {
+        uart_write_bytes(LINK_UART, ok ? "O done\n" : "O fail\n", 7);
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    esp_restart(); // also after a failure: the running version starts afresh
+}
+
+static void start_update(const char *bytes) {
+    char *end;
+    unsigned long size = strtoul(bytes, &end, 10);
+    const esp_partition_t *slot = esp_ota_get_next_update_partition(NULL);
+    if (*end || !slot || size < CHIP_OTA_BLOCK || size > slot->size) {
+        uart_write_bytes(LINK_UART, "O fail\n", 7);
+        return;
+    }
+    printf("Receiving an update (%lu bytes)...\n", size);
+    if (xTaskCreatePinnedToCore(ota_task, "ota", 5120, (void *)(uintptr_t)size, 5, NULL, 0) != pdPASS) {
+        uart_write_bytes(LINK_UART, "O fail\n", 7);
+        return;
+    }
+    updating = true;
+    hci_power_control(HCI_POWER_OFF);
+}
+
+// A new version is kept once Bluetooth is up and the screen chip can reach us
+// (so it could be replaced again); until then a restart brings the old one back.
+static void confirm_version(void) {
+    static bool done;
+    if (done || hci_get_state() != HCI_STATE_WORKING) return;
+    done = true;
+    esp_ota_img_states_t st;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
+        st == ESP_OTA_IMG_PENDING_VERIFY)
+        esp_ota_mark_app_valid_cancel_rollback();
+}
+
 static void link_command(const char *cmd) {
+    if (!strncmp(cmd, "ota ", 4)) { start_update(cmd + 4); return; }
     if (!strcmp(cmd, "resync")) resync();
     else if (!strcmp(cmd, "forget")) forget_all();
     else if (!strcmp(cmd, "delay+")) set_aux_delay((int32_t)aux_delay_ms + 10);
@@ -1063,6 +1224,7 @@ static void link_command(const char *cmd) {
     else if (!strcmp(cmd, "vol-")) link_volume(-10);
     else if (strcmp(cmd, "?")) return; // noise on the line
     else request_names();
+    confirm_version();
     link_reply();
 }
 
@@ -1071,7 +1233,7 @@ static void link_poll(btstack_timer_source_t *t) {
     static size_t len;
     uint8_t c;
     // Bounded, so a noisy line can't hold up the audio.
-    for (int i = 0; i < 64 && uart_read_bytes(LINK_UART, &c, 1, 0) == 1; i++) {
+    for (int i = 0; i < 64 && !updating && uart_read_bytes(LINK_UART, &c, 1, 0) == 1; i++) {
         if (c == '\n') {
             line[len] = 0;
             len = 0;
@@ -1080,6 +1242,7 @@ static void link_poll(btstack_timer_source_t *t) {
             line[len++] = (char)c;
         }
     }
+    if (updating) return; // ota_task has the port now
     btstack_run_loop_set_timer(t, LINK_POLL_MS);
     btstack_run_loop_add_timer(t);
 }
@@ -1088,7 +1251,7 @@ static void link_init(void) {
     const uart_config_t cfg = {.baud_rate = 115200, .data_bits = UART_DATA_8_BITS,
                                .parity = UART_PARITY_DISABLE, .stop_bits = UART_STOP_BITS_1,
                                .source_clk = UART_SCLK_DEFAULT};
-    ESP_ERROR_CHECK(uart_driver_install(LINK_UART, 256, 256, 0, NULL, 0));
+    ESP_ERROR_CHECK(uart_driver_install(LINK_UART, 1536, 256, 0, NULL, 0));
     ESP_ERROR_CHECK(uart_param_config(LINK_UART, &cfg));
     ESP_ERROR_CHECK(uart_set_pin(LINK_UART, LINK_TX_PIN, LINK_RX_PIN, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
     btstack_run_loop_set_timer_handler(&link_timer, link_poll);
@@ -1162,7 +1325,6 @@ static void button_poll(btstack_timer_source_t *t) {
 // DACs swing from, which can be heard as a buzz on some setups.
 static const esp_power_level_t tx_levels[] = {ESP_PWR_LVL_N0, ESP_PWR_LVL_P3, ESP_PWR_LVL_P6, ESP_PWR_LVL_P9};
 static const char *tx_names[] = {"0 dBm", "+3 dBm", "+6 dBm", "+9 dBm"};
-static int tx_level = -1; // -1 = controller default
 
 static void cycle_tx_power(void) {
     tx_level = (tx_level + 1) % 4;
@@ -1170,19 +1332,25 @@ static void cycle_tx_power(void) {
     printf("Bluetooth TX power max %s%s\n", tx_names[tx_level], e == ESP_OK ? "" : " (failed)");
 }
 
+// 'M' = we are master (good), 'S' = slave, '-' = not connected.
+static char role_char(const bd_addr_t a) {
+    const hci_connection_t *c = acl_link(a);
+    return !c ? '-' : c->role == HCI_ROLE_MASTER ? 'M' : 'S';
+}
+
 // Max gaps and queue depth are since the previous report.
 static void print_status(void) {
-    printf("status: source %s, in %lu pkts, bad %lu, max gap %lu ms, bitpool %u-%u",
+    printf("status: source %s, in %lu pkts, bad %lu, max gap %lu ms, bitpool %u-%u, role %c",
            phone.streaming ? "playing" : phone.connected ? "connected" : "-",
            (unsigned long)phone.packets_in, (unsigned long)phone.bad_packets, (unsigned long)phone.max_gap_ms,
-           phone.bitpool_min, phone.bitpool_max);
+           phone.bitpool_min, phone.bitpool_max, phone.connected ? role_char(phone.addr) : '-');
     phone.max_gap_ms = 0;
     phone.bitpool_min = phone.bitpool_max = 0;
     for (int i = 0; i < MAX_SPEAKERS; i++) {
         spk_t *b = &spks[i];
-        printf(" | Speaker %d %s, sent %lu, dropped %lu, max gap %lu ms, max queue %u", i + 1,
+        printf(" | Speaker %d %s, sent %lu, dropped %lu, max gap %lu ms, max queue %u, in flight %d, role %c", i + 1,
                spk_state_names[b->state], (unsigned long)b->packets_sent, (unsigned long)b->frames_dropped,
-               (unsigned long)b->max_gap_ms, b->max_queue);
+               (unsigned long)b->max_gap_ms, b->max_queue, in_flight(b), role_char(b->addr));
         b->max_gap_ms = 0;
         b->max_queue = 0;
     }
@@ -1289,7 +1457,10 @@ void hub_main(void) {
     sbc_dec = btstack_sbc_decoder_bluedroid_init_instance(&sbc_dec_state);
     sbc_dec->configure(&sbc_dec_state, SBC_MODE_STANDARD, aux_pcm, NULL);
 
+    // Stay master on every link (see fix_role); no sniff mode either.
     hci_set_master_slave_policy(0);
+    gap_set_allow_role_switch(false);
+    gap_set_default_link_policy_settings(LM_LINK_POLICY_DISABLE_ALL_LM_MODES);
     gap_set_page_timeout(PAGE_TIMEOUT_SLOTS);
     hci_set_inquiry_mode(INQUIRY_MODE_RSSI_AND_EIR);
     l2cap_init();

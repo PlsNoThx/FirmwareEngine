@@ -4,7 +4,8 @@ Firmware for the knob's **second** chip (ESP32-U4WDH). It takes Bluetooth audio
 from one phone or computer and plays it on two Bluetooth speakers or headphones,
 plus the 3.5 mm jack. It is a port of
 [bluetooth-a2dp-splitter](https://github.com/maheshsaiganesh/bluetooth-a2dp-splitter)
-(MIT, taken at commit 61a9017). **Not yet tried on a knob.**
+(MIT, taken at commit 61a9017). First run on a knob (AirPods + Pixel Buds): both
+played, but choppy; the changes since then have not been tried yet.
 
 It needs [BTstack](https://github.com/bluekitchen/btstack), which is free for
 personal use only; anything commercial needs a license from BlueKitchen.
@@ -22,9 +23,19 @@ Keep that file. To restore it:
 
     esptool.py --chip esp32 write_flash 0 knob-esp32-factory.bin
 
-## 2. Flash
+## 2. Flash over USB (once)
 
     esptool.py --chip esp32 write_flash 0 knob_audio_share_full.bin
+
+Coming from the version without Wi-Fi updates, this keeps the pairings instead:
+
+    esptool.py --chip esp32 write_flash 0x1000 bootloader.bin 0x8000 partition-table.bin \
+        0xf000 ota_data_initial.bin 0x20000 knob_audio_share.bin
+
+After that it updates without a cable: Knob OS brings this firmware along in its
+own Wi-Fi update. If the chip runs another version, **Share** > tap > **Update
+audio chip** sends it over (about a minute, music stops). The chip keeps its old
+version until the new one has started Bluetooth and heard from the screen chip.
 
 ## 3. Use
 
@@ -41,6 +52,23 @@ resync, set the jack's delay and volume, and forget the speakers.
 The serial console (115200 baud) shows status; `f` forgets the speakers, `+` and
 `-` move the jack's delay. See the top of `main/hub.c`.
 
+## If it breaks up
+
+Disconnect the headphones from the phone itself, so they only talk to the knob.
+Then look at the console's `status:` line (every 5 s for the first 10 minutes
+after a restart, or press `s`):
+
+| Shows | Means |
+| --- | --- |
+| `role S` on any link | that device runs the radio timing; the knob should be `M` on all |
+| `dropped` rising, `max queue 10` | the link to that speaker is too slow |
+| `starved` rising | the phone's audio arrives late |
+| all quiet but still choppy | the problem is in the headphones' own buffering |
+
+To trade quality for reliability, build with a lower bitrate:
+`idf.py -DSPLITTER_DEFINES="SOURCE_MAX_BITPOOL=35" build`.
+
 ## Build
 
     ./build.sh merged    # ESP-IDF 5.4; fetches BTstack 1.6.2
+    cc -pthread -o /tmp/t test/test_chip_ota.c && /tmp/t    # update transfer, on a computer

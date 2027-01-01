@@ -4,3 +4,4 @@ sdkconfig
 sdkconfig.old
 sdkconfig.secrets
 dependencies.lock
+components/app_share/audio_chip.bin

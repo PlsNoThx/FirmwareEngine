@@ -4,7 +4,7 @@ name: Knob firmware
 on:
   push:
     branches: [claude/laughing-lovelace-ujz6bj, claude/project-thread-y21xfq]
-    paths: [devices/waveshare-knob/firmware/**, .github/workflows/knob-firmware.yml]
+    paths: [devices/waveshare-knob/firmware/**, devices/waveshare-knob/audio-splitter/**, .github/workflows/knob-firmware.yml]
   workflow_dispatch:
 permissions:
   contents: write
@@ -25,6 +25,9 @@ jobs:
         run: |
           echo "$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}" > version.txt
           . "$IDF_PATH/export.sh"
+          # The second chip's firmware travels inside Knob OS (Share app)
+          (cd ../audio-splitter && sh ./build.sh)
+          cp ../audio-splitter/build/knob_audio_share.bin components/app_share/audio_chip.bin
           idf.py build
           # One file with everything, for the first install over USB (address 0x0)
           idf.py merge-bin -o knob_os_full.bin
