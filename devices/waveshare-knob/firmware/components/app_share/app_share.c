@@ -1,0 +1,248 @@
+/*
+ * app_share - controls Bluetooth audio sharing, which runs on the knob's second
+ * ESP32 (../../audio-splitter). This app is only the remote: it talks to that
+ * chip over the wires between the two (protocol: see hub.c there).
+ *
+ * Status page: phone and speakers. Tap for the menu (resync, jack delay, jack
+ * volume, forget speakers). Turn to move, tap to choose, swipe down to go back.
+ * The serial port and timer exist only while the app is open.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "driver/uart.h"
+#include "esp_timer.h"
+#include "knob_app.h"
+#include "knob_ui.h"
+
+#define ACCENT 0x5B8CC0
+#define LINK_UART UART_NUM_1
+#define TX_PIN 38
+#define RX_PIN 48
+#define POLL_MS 100
+#define ASK_MS 1000
+#define LOST_MS 3000
+#define SPEAKERS 2
+
+typedef enum { P_STATUS, P_MENU, P_DELAY, P_VOLUME, P_FORGET } page_t;
+enum { M_RESYNC, M_DELAY, M_VOLUME, M_FORGET };
+#define MENU_ITEMS "Resync speakers\nJack delay\nJack volume\nForget speakers"
+
+static struct {
+    lv_obj_t *root, *page, *menu, *big;
+    lv_obj_t *phone, *speaker[SPEAKERS], *hint;
+    lv_timer_t *timer;
+    page_t cur;
+    int menu_sel;
+    char line[160];
+    size_t len;
+    int64_t asked_ms, heard_ms, entered_ms;
+    /* last status from the audio chip */
+    bool known;
+    int phone_state, scanning, delay, volume, state[SPEAKERS];
+    char name[SPEAKERS][32];
+} S;
+
+static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+
+static void send(const char *cmd)
+{
+    uart_write_bytes(LINK_UART, cmd, strlen(cmd));
+    uart_write_bytes(LINK_UART, "\n", 1);
+}
+
+/* The next tab-separated field; empty once the line is used up. */
+static const char *field(char **p)
+{
+    const char *f = *p ? strsep(p, "\t") : "";
+    return f ? f : "";
+}
+
+static bool parse(char *line)
+{
+    char *p = line;
+    if (strcmp(field(&p), "S")) return false;
+    S.phone_state = atoi(field(&p));
+    S.scanning = atoi(field(&p));
+    S.delay = atoi(field(&p));
+    S.volume = atoi(field(&p));
+    for (int i = 0; i < SPEAKERS; i++) {
+        S.state[i] = atoi(field(&p));
+        strlcpy(S.name[i], field(&p), sizeof S.name[i]);
+    }
+    return true;
+}
+
+static void refresh(void)
+{
+    bool lost = now_ms() - (S.known ? S.heard_ms : S.entered_ms) > LOST_MS;
+    if (S.cur == P_STATUS) {
+        if (lost || !S.known) {
+            lv_label_set_text(S.phone, lost ? "No answer from\nthe audio chip" : "Connecting...");
+            for (int i = 0; i < SPEAKERS; i++) lv_label_set_text(S.speaker[i], "");
+            lv_label_set_text(S.hint, lost ? "is its firmware flashed?" : "");
+            return;
+        }
+        static const char *phone[] = {"No phone", "Phone connected", "Playing"};
+        lv_label_set_text(S.phone, phone[S.phone_state >= 0 && S.phone_state <= 2 ? S.phone_state : 0]);
+        bool empty = false;
+        for (int i = 0; i < SPEAKERS; i++) {
+            /* 0 empty, 1 idle, 2 connecting, 3 connected, 4 streaming */
+            const char *name = S.name[i][0] ? S.name[i] : "Speaker";
+            if (S.state[i] == 0) {
+                empty = true;
+                lv_label_set_text(S.speaker[i], S.scanning ? "searching..." : "empty");
+            } else {
+                lv_label_set_text_fmt(S.speaker[i], "%s%s", name,
+                                      S.state[i] >= 3 ? "  " LV_SYMBOL_OK : S.state[i] == 2 ? " ..." : " (off)");
+            }
+            lv_obj_set_style_text_color(S.speaker[i], lv_color_hex(S.state[i] >= 3 ? KNOB_UI_FG : KNOB_UI_DIM), 0);
+        }
+        lv_label_set_text(S.hint, empty && S.phone_state == 2 ? "pause to find speakers"
+                                  : empty ? "put speakers in pairing mode" : "tap for options");
+    } else if (S.cur == P_DELAY) {
+        if (S.known) lv_label_set_text_fmt(S.big, "%d ms", S.delay);
+    } else if (S.cur == P_VOLUME) {
+        if (S.known) lv_label_set_text_fmt(S.big, "%d%%", S.volume);
+    }
+}
+
+static lv_obj_t *line_label(int y)
+{
+    lv_obj_t *l = knob_ui_text(S.page, "", false, y);
+    lv_obj_set_width(l, 290);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    return l;
+}
+
+static void show(page_t page)
+{
+    S.cur = page;
+    if (S.page) lv_obj_delete(S.page);
+    S.page = lv_obj_create(S.root);
+    lv_obj_remove_style_all(S.page);
+    lv_obj_set_size(S.page, 360, 360);
+    lv_obj_remove_flag(S.page, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    switch (page) {
+    case P_STATUS:
+        knob_ui_title(S.page, "Audio share", ACCENT);
+        S.phone = knob_ui_text(S.page, "", false, -60);
+        lv_obj_set_style_text_align(S.phone, LV_TEXT_ALIGN_CENTER, 0);
+        for (int i = 0; i < SPEAKERS; i++) S.speaker[i] = line_label(5 + i * 40);
+        S.hint = knob_ui_hint(S.page, "", 120);
+        break;
+    case P_MENU:
+        S.menu = knob_ui_menu(S.page, MENU_ITEMS, 3);
+        lv_roller_set_selected(S.menu, S.menu_sel, LV_ANIM_OFF);
+        break;
+    case P_DELAY:
+    case P_VOLUME:
+        knob_ui_title(S.page, page == P_DELAY ? "Jack delay" : "Jack volume", ACCENT);
+        S.big = knob_ui_text(S.page, "...", true, 0);
+        knob_ui_hint(S.page, page == P_DELAY ? "match it to the speakers" : "turn to change", 100);
+        break;
+    case P_FORGET:
+        knob_ui_text(S.page, "Forget both\nspeakers?", false, -10);
+        knob_ui_hint(S.page, "tap to forget, swipe down to keep", 100);
+        break;
+    }
+    refresh();
+}
+
+static void poll_cb(lv_timer_t *t)
+{
+    uint8_t c;
+    for (int i = 0; i < 256 && uart_read_bytes(LINK_UART, &c, 1, 0) == 1; i++) {
+        if (c == '\n') {
+            S.line[S.len] = 0;
+            S.len = 0;
+            if (parse(S.line)) {
+                S.known = true;
+                S.heard_ms = now_ms();
+            }
+        } else if (S.len < sizeof S.line - 1) {
+            S.line[S.len++] = (char)c;
+        }
+    }
+    if (now_ms() - S.asked_ms >= ASK_MS) {
+        S.asked_ms = now_ms();
+        send("?");
+    }
+    refresh();
+}
+
+static void enter(lv_obj_t *root)
+{
+    memset(&S, 0, sizeof S);
+    S.root = root;
+    S.entered_ms = now_ms();
+
+    const uart_config_t cfg = {.baud_rate = 115200, .data_bits = UART_DATA_8_BITS,
+                               .parity = UART_PARITY_DISABLE, .stop_bits = UART_STOP_BITS_1,
+                               .source_clk = UART_SCLK_DEFAULT};
+    ESP_ERROR_CHECK(uart_driver_install(LINK_UART, 512, 0, 0, NULL, 0));
+    ESP_ERROR_CHECK(uart_param_config(LINK_UART, &cfg));
+    ESP_ERROR_CHECK(uart_set_pin(LINK_UART, TX_PIN, RX_PIN, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
+
+    show(P_STATUS);
+    S.timer = lv_timer_create(poll_cb, POLL_MS, NULL);
+}
+
+static void leave(void)
+{
+    if (S.timer) lv_timer_delete(S.timer);
+    S.timer = NULL;
+    S.page = NULL;
+    uart_driver_delete(LINK_UART);
+}
+
+static bool input(const knob_input_t *in)
+{
+    switch (in->kind) {
+    case KNOB_IN_ROTATE:
+        if (S.cur == P_MENU) {
+            knob_ui_menu_step(S.menu, in->delta);
+        } else if (S.cur == P_DELAY || S.cur == P_VOLUME) {
+            const char *cmd = S.cur == P_DELAY ? (in->delta > 0 ? "delay+" : "delay-")
+                                               : (in->delta > 0 ? "vol+" : "vol-");
+            for (int i = 0; i < abs(in->delta) && i < 5; i++) send(cmd);
+        }
+        return true;
+    case KNOB_IN_TAP:
+        if (S.cur == P_STATUS) {
+            show(P_MENU);
+        } else if (S.cur == P_MENU) {
+            S.menu_sel = lv_roller_get_selected(S.menu);
+            if (S.menu_sel == M_RESYNC) { send("resync"); show(P_STATUS); }
+            else if (S.menu_sel == M_DELAY) show(P_DELAY);
+            else if (S.menu_sel == M_VOLUME) show(P_VOLUME);
+            else show(P_FORGET);
+        } else if (S.cur == P_FORGET) {
+            send("forget");
+            show(P_STATUS);
+        } else {
+            show(P_MENU);
+        }
+        return true;
+    case KNOB_IN_SWIPE_DOWN:
+    case KNOB_IN_LONG_PRESS:
+        if (S.cur == P_STATUS) return false; /* home */
+        show(S.cur == P_MENU ? P_STATUS : P_MENU);
+        return true;
+    default:
+        return false;
+    }
+}
+
+const knob_app_t app_share = {
+    .id = "share",
+    .name = "Share",
+    .icon = LV_SYMBOL_AUDIO,
+    .needs = 0,
+    .accent_rgb = ACCENT,
+    .enter = enter,
+    .input = input,
+    .leave = leave,
+};

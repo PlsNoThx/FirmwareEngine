@@ -41,6 +41,7 @@
 #include "hci_dump.h"
 #include "hci_dump_embedded_stdout.h"
 #include "driver/gpio.h"
+#include "driver/uart.h"
 #include "esp_bt.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -124,8 +125,10 @@ typedef struct {
     uint8_t max_queue;
     bool pausing; // pause sent, waiting for STREAM_SUSPENDED
     bool saved;   // has streamed before (remembered in flash)
+    char name[32]; // for the knob screen, empty until asked
 } spk_t;
 static spk_t spks[MAX_SPEAKERS];
+static void set_name(spk_t *b, const char *name);
 // The last device found by a scan that turned out not to be usable; skipped
 // by later scans so it isn't retried every few seconds (until reboot).
 static bd_addr_t rejected_addr;
@@ -771,12 +774,21 @@ static void hci_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, 
             if (spks[i].state != B_EMPTY) continue;
             printf("Found '%s' at %s -> speaker %d\n", name[0] ? name : "?", bd_addr_to_str(addr), i + 1);
             bd_addr_copy(spks[i].addr, addr);
+            set_name(&spks[i], name);
             spks[i].state = B_IDLE;
             gap_inquiry_stop();
             scanning = false;
             connect_spk(i);
             break;
         }
+        break;
+    }
+
+    case HCI_EVENT_REMOTE_NAME_REQUEST_COMPLETE: {
+        if (hci_event_remote_name_request_complete_get_status(packet) != ERROR_CODE_SUCCESS) break;
+        hci_event_remote_name_request_complete_get_bd_addr(packet, addr);
+        int i = spk_for_addr(addr);
+        if (i >= 0) set_name(&spks[i], hci_event_remote_name_request_complete_get_remote_name(packet));
         break;
     }
 
@@ -986,6 +998,102 @@ static void sink_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet,
     default:
         break;
     }
+}
+
+// --- knob screen link -------------------------------------------------------
+// Knob OS on the ESP32-S3 controls this chip over the wires between them
+// (their RX 48 / TX 38). One text line per command: "?", "resync", "forget",
+// "delay+", "delay-", "vol+", "vol-". Every command is answered with one line:
+// S <phone 0..2> <scanning> <delay ms> <volume %> <state 1> <name 1> <state 2> <name 2>
+// separated by tabs; state is spk_state_t.
+#define LINK_UART UART_NUM_1
+#define LINK_RX_PIN 18
+#define LINK_TX_PIN 23
+#define LINK_POLL_MS 50
+
+static btstack_timer_source_t link_timer;
+
+// The screen font is ASCII only.
+static void set_name(spk_t *b, const char *name) {
+    size_t n = 0;
+    for (const uint8_t *p = (const uint8_t *)name; *p && n < sizeof b->name - 1; p++) {
+        if (p[0] == 0xE2 && p[1] == 0x80 && p[2] == 0x99) { b->name[n++] = '\''; p += 2; } // curly apostrophe
+        else if (*p >= 0x20 && *p < 0x7f) b->name[n++] = (char)*p;
+        else if (*p >= 0xC0) b->name[n++] = '?';
+    }
+    b->name[n] = 0;
+}
+
+// Speakers reconnected from flash have no name yet: ask, one at a time.
+static void request_names(void) {
+    static uint32_t last_ms;
+    uint32_t now = btstack_run_loop_get_time_ms();
+    if (now - last_ms < 5000) return;
+    for (int i = 0; i < MAX_SPEAKERS; i++)
+        if (spks[i].state >= B_CONNECTED && !spks[i].name[0]) {
+            last_ms = now;
+            gap_remote_name_request(spks[i].addr, 0, 0);
+            return;
+        }
+}
+
+static void link_reply(void) {
+    char line[160];
+    int n = snprintf(line, sizeof line, "S\t%d\t%d\t%lu\t%u",
+                     phone.streaming ? 2 : phone.connected ? 1 : 0, scanning,
+                     (unsigned long)aux_delay_ms, dac_audio_get_gain());
+    for (int i = 0; i < MAX_SPEAKERS; i++)
+        n += snprintf(line + n, sizeof line - n, "\t%d\t%s", spks[i].state, spks[i].name);
+    line[n++] = '\n';
+    uart_write_bytes(LINK_UART, line, n);
+}
+
+static void link_volume(int step) {
+    int v = (int)dac_audio_get_gain() + step;
+    dac_audio_set_gain(v < 10 ? 10 : (unsigned)v);
+    save_setting(TLV_TAG_AUX_GAIN, dac_audio_get_gain());
+}
+
+static void link_command(const char *cmd) {
+    if (!strcmp(cmd, "resync")) resync();
+    else if (!strcmp(cmd, "forget")) forget_all();
+    else if (!strcmp(cmd, "delay+")) set_aux_delay((int32_t)aux_delay_ms + 10);
+    else if (!strcmp(cmd, "delay-")) set_aux_delay((int32_t)aux_delay_ms - 10);
+    else if (!strcmp(cmd, "vol+")) link_volume(10);
+    else if (!strcmp(cmd, "vol-")) link_volume(-10);
+    else if (strcmp(cmd, "?")) return; // noise on the line
+    else request_names();
+    link_reply();
+}
+
+static void link_poll(btstack_timer_source_t *t) {
+    static char line[16];
+    static size_t len;
+    uint8_t c;
+    // Bounded, so a noisy line can't hold up the audio.
+    for (int i = 0; i < 64 && uart_read_bytes(LINK_UART, &c, 1, 0) == 1; i++) {
+        if (c == '\n') {
+            line[len] = 0;
+            len = 0;
+            link_command(line);
+        } else if (len < sizeof line - 1) {
+            line[len++] = (char)c;
+        }
+    }
+    btstack_run_loop_set_timer(t, LINK_POLL_MS);
+    btstack_run_loop_add_timer(t);
+}
+
+static void link_init(void) {
+    const uart_config_t cfg = {.baud_rate = 115200, .data_bits = UART_DATA_8_BITS,
+                               .parity = UART_PARITY_DISABLE, .stop_bits = UART_STOP_BITS_1,
+                               .source_clk = UART_SCLK_DEFAULT};
+    ESP_ERROR_CHECK(uart_driver_install(LINK_UART, 256, 256, 0, NULL, 0));
+    ESP_ERROR_CHECK(uart_param_config(LINK_UART, &cfg));
+    ESP_ERROR_CHECK(uart_set_pin(LINK_UART, LINK_TX_PIN, LINK_RX_PIN, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
+    btstack_run_loop_set_timer_handler(&link_timer, link_poll);
+    btstack_run_loop_set_timer(&link_timer, LINK_POLL_MS);
+    btstack_run_loop_add_timer(&link_timer);
 }
 
 // --- BOOT button and LED -----------------------------------------------------
@@ -1230,6 +1338,8 @@ void hub_main(void) {
     btstack_run_loop_set_timer_handler(&button_timer, button_poll);
     btstack_run_loop_set_timer(&button_timer, BUTTON_POLL_MS);
     btstack_run_loop_add_timer(&button_timer);
+
+    link_init();
 
     btstack_run_loop_set_timer_handler(&pace_timer, pace_tick);
     btstack_run_loop_set_timer(&pace_timer, PACE_TICK_MS);

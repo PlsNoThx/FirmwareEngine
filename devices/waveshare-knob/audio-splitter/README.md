@@ -35,6 +35,9 @@ For the 3.5 mm jack, the S3 chip must be running a Knob OS that hands the DAC
 over (this branch or later). The two Bluetooth outputs work without it. The jack
 is line level: powered speakers or an amplifier are the safe choice.
 
+With that Knob OS, the **Share** app shows the phone and speakers, and can
+resync, set the jack's delay and volume, and forget the speakers.
+
 The serial console (115200 baud) shows status; `f` forgets the speakers, `+` and
 `-` move the jack's delay. See the top of `main/hub.c`.
 
