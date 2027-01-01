@@ -108,3 +108,13 @@ The code builds but has not run on the knob yet. First flash, check:
 - [ ] Touch lands where the finger is (if mirrored, swap/invert x/y in `touch_read_raw`).
 - [ ] One knob click moves one app, clockwise moves forward (else *Reverse knob direction* in menuconfig > Knob OS).
 - [ ] Haptic click is felt. Battery voltage in Settings looks right (about 3.7-4.2 V).
+
+## Maps (directions from an iPhone)
+
+Open **Maps** on the knob, then pick **Knob** in iPhone Settings > Bluetooth, accept the pairing and
+turn on **Share System Notifications**. Start a route in Google Maps and lock the phone. The knob
+shows the text of the latest navigation notification (Google Maps, Apple Maps or Waze) and also
+puts it on the knob.local page, to see what each app really sends. No app is needed on the phone,
+and there is no map: iOS only shares notification text. Swipe up to forget the phone.
+
+Parser test on a computer: see the top of `test/test_ancs_parse.c`.

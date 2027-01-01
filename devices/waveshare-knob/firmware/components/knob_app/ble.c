@@ -12,6 +12,9 @@
 #include "host/util/util.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
+#include "host/ble_store.h"
+#include "services/gap/ble_svc_gap.h"
+#include "services/gatt/ble_svc_gatt.h"
 #include "knob_internal.h"
 
 static const char *TAG = "knob_ble";
@@ -44,7 +47,13 @@ static void host_task(void *arg)
     nimble_port_freertos_deinit();
 }
 
-static bool ble_start(void)
+void ble_store_config_init(void);   /* NimBLE has no header for it */
+
+bool knob_ble_running(void) { return s_started; }
+
+uint8_t knob_ble_own_addr_type(void) { return s_own_addr_type; }
+
+bool knob_ble_host_start(void)
 {
     if (!s_ev) s_ev = xEventGroupCreate();
     if (!s_started) {
@@ -53,6 +62,17 @@ static bool ble_start(void)
             return false;
         }
         ble_hs_cfg.sync_cb = on_sync;
+        /* Bond without a passkey (the knob has no keyboard), so a phone reconnects by itself. */
+        ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
+        ble_hs_cfg.sm_bonding = 1;
+        ble_hs_cfg.sm_sc = 1;
+        ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+        ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+        ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
+        ble_svc_gap_init();
+        ble_svc_gatt_init();
+        ble_svc_gap_device_name_set("Knob");
+        ble_store_config_init();
         nimble_port_freertos_init(host_task);
         s_started = true;
     }
@@ -97,7 +117,7 @@ static int gap_cb(struct ble_gap_event *ev, void *arg)
 
 int knob_ble_scan(knob_ble_dev_t *out, int max, uint32_t ms)
 {
-    if (!ble_start()) return 0;
+    if (!knob_ble_host_start()) return 0;
     s_nfound = 0;
     xEventGroupClearBits(s_ev, BIT_SCAN_DONE);
     struct ble_gap_disc_params p = {

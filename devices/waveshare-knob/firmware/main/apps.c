@@ -6,6 +6,7 @@
  */
 #include "knob_app.h"
 
+extern const knob_app_t app_maps;
 extern const knob_app_t app_sonos;
 extern const knob_app_t app_muninn;
 extern const knob_app_t app_meshtastic;
@@ -17,6 +18,7 @@ const knob_app_t *const knob_apps[] = {
     &app_muninn,
     &app_meshtastic,
     &app_espresso,
+    &app_maps,
     &app_settings,
 };
 
