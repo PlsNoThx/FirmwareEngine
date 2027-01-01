@@ -504,7 +504,7 @@ static void update_refresh(void)
             snprintf(hint, sizeof hint, "tap for direct mode,\nor join a network in\nSettings > Wi-Fi");
         } else {
             big = "Tap to update";
-            snprintf(hint, sizeof hint, "%s\n%s\n\nbuild %s\nfree %uk/%uk  tap %u\n%s",
+            snprintf(hint, sizeof hint, "%s\n%s\n\nupdate %s\nfree %uk/%uk  tap %u\n%s",
                      s_serving ? "iPad: knob.local" : "web page off", knob_wifi_ip(),
                      esp_app_get_description()->version,
                      (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
@@ -537,7 +537,7 @@ static void about_update(void)
     if (knob_on_usb()) snprintf(bat, sizeof bat, LV_SYMBOL_CHARGE " plugged in (%.2f V)", knob_battery_volts());
     else if (pct >= 0) snprintf(bat, sizeof bat, "%.2f V, %d%%", knob_battery_volts(), pct);
     else snprintf(bat, sizeof bat, "%.2f V", knob_battery_volts());
-    snprintf(buf, sizeof buf, "Knob OS\nbuild %s\n\nIP  %s\nBattery  %s",
+    snprintf(buf, sizeof buf, "Knob OS\nupdate %s\n\nIP  %s\nBattery  %s",
              esp_app_get_description()->version, ip[0] ? ip : "connecting...", bat);
     lv_label_set_text(S.hint, buf);
 }

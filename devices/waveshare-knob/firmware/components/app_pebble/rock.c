@@ -14,7 +14,8 @@
 #define BAND_X1   235
 #define BAND_Y0   ((int)GROUND - 8)
 #define BAND_Y1   ((int)GROUND + 24)
-#define CONTACT   0.24f                  /* how high above the ground still gets ground down */
+#define CONTACT   0.18f                  /* how high above the ground still gets ground down */
+#define SMOOTH    0.025f                 /* nothing sticks out farther (2 px): call it a sphere */
 
 /* ---- numbers ---- */
 
@@ -249,10 +250,11 @@ void rock_init(rock_t *k, uint32_t seed)
 
 float rock_roundness(const rock_t *k) { return clampf((float)k->worn / ROCK_FULL, 0, 1); }
 
-/* The harder the stone, the longer it takes: two turns per point of Mohs
+/* The harder the stone, the slower it wears. The figures go as twice the Mohs
  * hardness (marble 3, obsidian 5.5, dalmatian 7, cat's eye / chrysoberyl 8.5),
- * except sandstone, whose loosely held grains rub off fastest. Wireframe is the
- * control at ten. */
+ * except sandstone, whose loosely held grains rub off fastest; wireframe is the
+ * control. They set the pace of wear, not a count: a rock is done when it is
+ * round, typically after rather more turns than this. */
 int rock_turns(int look)
 {
     static const uint8_t turns[ROCK_LOOKS] = {6, 5, 11, 14, 17, 10};
@@ -293,35 +295,53 @@ static void chip(rock_t *k, int dir)
     }
 }
 
-/* One detent's worth of grinding: whatever touches the ground loses the most. */
+/* How far the worst bump still sticks out past the sphere. */
+static float bump(const float *r)
+{
+    float most = 0;
+    for (int i = 0; i < ROCK_VERTS; i++)
+        if (r[i] - 1 > most) most = r[i] - 1;
+    return most;
+}
+
+/* One detent's worth of grinding. Only what touches the ground is worn, so the
+ * rock gets round no faster than it is rolled over its bumps. */
 static void wear(rock_t *k, int dir)
 {
     if (k->worn >= ROCK_FULL) return;
-    uint32_t clicks = (uint32_t)rock_turns(k->look) * ROCK_TURN;
-    k->worn += (ROCK_FULL + clicks - 1) / clicks;           /* rounded up: exact count to the sphere */
-    if (k->worn > ROCK_FULL) k->worn = ROCK_FULL;
-    float pace = 10.0f / rock_turns(k->look);               /* soft stone loses more per click */
-    float left = 1 - rock_roundness(k);
+    float pace = 23.0f / rock_turns(k->look);               /* soft stone loses more per click */
     float low = support(k), ground_off = 0;
     for (int i = 0; i < ROCK_VERTS; i++) {
         float y = (k->m[3] * k->dir[i][0] + k->m[4] * k->dir[i][1] + k->m[5] * k->dir[i][2]) * k->r[i];
         float w = clampf((-y - (low - CONTACT)) / CONTACT, 0, 1);
+        if (w <= 0) continue;
         float mean = 0;
         for (int n = 0; n < k->nnear[i]; n++) mean += k->r[k->near[i][n]];
         mean /= k->nnear[i];
         float r = k->r[i];
-        float off = (r - 1) * 0.022f * pace * w;
-        if (r > mean) off += (r - mean) * 0.014f * pace;           /* sharp points go first */
-        r -= off;
-        /* the ceiling that guarantees a perfect sphere on the last click */
-        float cap = 1 + (k->r0[i] - 1) * powf(left, 0.45f);
-        if (r > cap) r = cap;
+        float off = (r - 1) * 0.05f + 0.025f;                /* a share, plus a little so it finishes */
+        if (r > mean) off += (r - mean) * 0.025f;            /* sharp points go first */
+        r -= fminf(off * w * pace, fmaxf(0.045f, (r - 1) * 0.25f));   /* no bump vanishes in one click */
         if (r < 1) r = 1;
         ground_off += k->r[i] - r;
         k->r[i] = r;
     }
     int n = (int)(ground_off * 12) + 1;
     for (int i = 0; i < n && i < 4; i++) chip(k, dir);
+
+    /* Progress is read off the shape. The square root keeps it moving evenly
+     * with the rolling, as the last bumps are the slowest to go. */
+    float left = bump(k->r);
+    if (left < SMOOTH) {
+        for (int i = 0; i < ROCK_VERTS; i++) k->r[i] = 1;
+        k->worn = ROCK_FULL;
+        return;
+    }
+    float first = bump(k->r0);
+    float done = (1 - sqrtf(left / first)) / (1 - sqrtf(SMOOTH / first));
+    uint32_t worn = (uint32_t)(clampf(done, 0, 0.99f) * ROCK_FULL);
+    if (worn > k->worn) k->worn = worn;
+    if (!k->worn) k->worn = 1;                              /* touched, so worth keeping */
 }
 
 /* Keep rounding errors from skewing the matrix. */
@@ -355,8 +375,9 @@ bool rock_animate(rock_t *k, float frames)
         k->pending -= a;
         k->sway += fabsf(a);
         spin(k->m, 2, -a);                                  /* roll sideways */
-        spin(k->m, 1, a * (0.25f + 0.5f * sinf(k->sway * 0.23f)));  /* and wander, */
-        spin(k->m, 0, fabsf(a) * 0.35f * sinf(k->sway * 0.41f));    /* so every side wears */
+        /* ...while its heading wanders at random, so every side gets its turn underneath */
+        spin(k->m, 1, a * 3 * (vnoise(k->sway * 0.5f, 0.5f, 0.5f, k->seed, 0) - 0.5f));
+        spin(k->m, 0, a * 3 * (vnoise(k->sway * 0.5f, 0.5f, 0.5f, k->seed + 1, 0) - 0.5f));
         square(k->m);
         k->travel -= a * scale_of(k);                       /* the ground slides past, the other way */
         moving = true;

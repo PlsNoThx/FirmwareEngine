@@ -329,6 +329,69 @@ static void status_cb(lv_timer_t *t)
     if (!s_current) update_status();
 }
 
+/* ---------------- update after a restart ---------------- */
+/* The download needs more memory than a busy knob has, so it restarts and runs
+ * here, before any app. Ends in another restart either way. */
+#define BOOT_WIFI_MS   60000
+#define BOOT_RESULT_MS 6000
+
+static lv_obj_t *s_boot_big, *s_boot_hint;
+
+static void boot_update_cb(lv_timer_t *t)
+{
+    static int64_t start_ms, end_ms;
+    static bool started;
+    int64_t now = esp_timer_get_time() / 1000;
+    if (!start_ms) start_ms = now;
+    knob_activity();
+    if (end_ms) {
+        if (now - end_ms > BOOT_RESULT_MS) esp_restart();
+        return;
+    }
+    if (!started) {
+        if (knob_wifi_is_connected()) {
+            started = true;
+            knob_update_boot_start();
+        } else if (now - start_ms > BOOT_WIFI_MS) {
+            lv_label_set_text(s_boot_big, "No Wi-Fi");
+            lv_label_set_text(s_boot_hint, "restarting");
+            end_ms = now;
+        }
+        return;
+    }
+    switch (knob_update_state()) {
+    case KNOB_UPDATE_INSTALLING:
+        lv_label_set_text_fmt(s_boot_big, "%d%%", knob_update_percent());
+        lv_label_set_text(s_boot_hint, "keep it powered");
+        break;
+    case KNOB_UPDATE_DONE:   /* update.c restarts into the new build */
+        lv_label_set_text(s_boot_big, "Done");
+        lv_label_set_text(s_boot_hint, "restarting");
+        break;
+    case KNOB_UPDATE_CURRENT:
+        lv_label_set_text(s_boot_big, "Up to date");
+        lv_label_set_text(s_boot_hint, "restarting");
+        end_ms = now;
+        break;
+    case KNOB_UPDATE_FAILED:
+        lv_label_set_text(s_boot_big, "Failed");
+        lv_label_set_text(s_boot_hint, knob_update_error());
+        end_ms = now;
+        break;
+    default:
+        break;
+    }
+}
+
+static void boot_update_screen(lv_obj_t *scr)
+{
+    knob_ui_title(scr, "Update", 0x8A8A8A);
+    s_boot_big = knob_ui_text(scr, "Checking", true, -10);
+    s_boot_hint = knob_ui_hint(scr, "joining Wi-Fi", 60);
+    knob_wifi_wait_connected(0);   /* starts Wi-Fi */
+    lv_timer_create(boot_update_cb, 200, NULL);
+}
+
 void knob_os_start(const knob_app_t *const *apps, size_t count)
 {
     esp_err_t err = nvs_flash_init();
@@ -351,6 +414,16 @@ void knob_os_start(const knob_app_t *const *apps, size_t count)
 
     knob_wifi_init();
     knob_board_init();
+
+    if (knob_update_boot_requested()) {
+        lvgl_port_lock(0);
+        lv_obj_t *screen = lv_screen_active();
+        lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
+        boot_update_screen(screen);
+        lvgl_port_unlock();
+        knob_board_backlight_dim(false, 0);
+        return;
+    }
 
     for (size_t i = 0; i < s_count; i++) {
         if (s_apps[i]->init) s_apps[i]->init();
