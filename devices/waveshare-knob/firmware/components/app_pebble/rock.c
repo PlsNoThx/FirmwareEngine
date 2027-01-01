@@ -517,9 +517,11 @@ static void ground(const rock_t *k, uint16_t *px, float low, float scale)
 enum { A_Z, A_U, A_V, A_W, A_LIT, A_GLOSS, A_EYE, ATTRS };
 typedef struct { float x, y, a[ATTRS]; } corner_t;
 
-static inline int32_t fixed(float v)     /* 20.12 */
+/* 20.12. The limit is above any value a corner can have, so it only bites on the
+ * gradients of hair-thin slivers, and leaves room to add a few steps in 32 bits. */
+static inline int32_t fixed(float v)
 {
-    return (int32_t)(clampf(v, -500000, 500000) * 4096);
+    return (int32_t)(clampf(v, -100000, 100000) * 4096);
 }
 
 /* Fill one triangle, row by row, with integer steps along each row. With step 2
