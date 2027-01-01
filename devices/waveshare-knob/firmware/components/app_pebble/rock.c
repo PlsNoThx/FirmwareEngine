@@ -8,7 +8,7 @@
 #define REACH_PX  118.0f                 /* a rough rock's longest point is drawn no farther out */
 #define GROUND    234.0f                 /* picture row the rock rolls on */
 #define CX        (ROCK_W / 2.0f)
-#define STEP      (PI_F / 15.0f)         /* roll per detent: 12 degrees */
+#define STEP      (2 * PI_F / ROCK_TURN) /* roll per detent */
 #define CONTACT   0.24f                  /* how high above the ground still gets ground down */
 
 /* ---- numbers ---- */
@@ -166,7 +166,7 @@ void rock_new(rock_t *k, uint32_t seed)
     uint32_t s = seed;
     for (int i = 0; i < 4; i++) next(&s);    /* small seeds start out alike */
     k->seed = seed;
-    k->clicks = 0;
+    k->worn = 0;
     k->pending = k->travel = k->sway = 0;
     memset(k->chip, 0, sizeof k->chip);
     for (int i = 0; i < 3; i++) k->grain[i] = (int)(next(&s) & 2047);
@@ -242,7 +242,17 @@ void rock_init(rock_t *k, uint32_t seed)
     rock_new(k, seed);
 }
 
-float rock_roundness(const rock_t *k) { return clampf((float)k->clicks / ROCK_CLICKS, 0, 1); }
+float rock_roundness(const rock_t *k) { return clampf((float)k->worn / ROCK_FULL, 0, 1); }
+
+/* The harder the stone, the longer it takes: two turns per point of Mohs
+ * hardness (marble 3, obsidian 5.5, dalmatian 7, cat's eye / chrysoberyl 8.5),
+ * except sandstone, whose loosely held grains rub off fastest. Wireframe is the
+ * control at ten. */
+int rock_turns(int look)
+{
+    static const uint8_t turns[ROCK_LOOKS] = {6, 5, 11, 14, 17, 10};
+    return look >= 0 && look < ROCK_LOOKS ? turns[look] : 10;
+}
 
 /* Pixels per unit: the rough rock is drawn small enough to fit, and grows into view as it wears. */
 static float scale_of(const rock_t *k)
@@ -281,8 +291,11 @@ static void chip(rock_t *k, int dir)
 /* One detent's worth of grinding: whatever touches the ground loses the most. */
 static void wear(rock_t *k, int dir)
 {
-    if (k->clicks >= ROCK_CLICKS) return;
-    k->clicks++;
+    if (k->worn >= ROCK_FULL) return;
+    uint32_t clicks = (uint32_t)rock_turns(k->look) * ROCK_TURN;
+    k->worn += (ROCK_FULL + clicks - 1) / clicks;           /* rounded up: exact count to the sphere */
+    if (k->worn > ROCK_FULL) k->worn = ROCK_FULL;
+    float pace = 10.0f / rock_turns(k->look);               /* soft stone loses more per click */
     float left = 1 - rock_roundness(k);
     float low = support(k), ground_off = 0;
     for (int i = 0; i < ROCK_VERTS; i++) {
@@ -292,8 +305,8 @@ static void wear(rock_t *k, int dir)
         for (int n = 0; n < k->nnear[i]; n++) mean += k->r[k->near[i][n]];
         mean /= k->nnear[i];
         float r = k->r[i];
-        float off = (r - 1) * 0.022f * w;
-        if (r > mean) off += (r - mean) * 0.014f;           /* sharp points go first */
+        float off = (r - 1) * 0.022f * pace * w;
+        if (r > mean) off += (r - mean) * 0.014f * pace;           /* sharp points go first */
         r -= off;
         /* the ceiling that guarantees a perfect sphere on the last click */
         float cap = 1 + (k->r0[i] - 1) * powf(left, 0.45f);
@@ -340,7 +353,7 @@ bool rock_animate(rock_t *k)
         spin(k->m, 1, a * (0.25f + 0.5f * sinf(k->sway * 0.23f)));  /* and wander, */
         spin(k->m, 0, fabsf(a) * 0.35f * sinf(k->sway * 0.41f));    /* so every side wears */
         square(k->m);
-        k->travel += a * scale_of(k);
+        k->travel -= a * scale_of(k);                       /* the ground slides past, the other way */
         moving = true;
     }
     for (int i = 0; i < ROCK_CHIPS; i++) {
@@ -360,7 +373,7 @@ void rock_save(const rock_t *k, rock_save_t *s)
 {
     memset(s, 0, sizeof *s);
     s->seed = k->seed;
-    s->clicks = (uint16_t)k->clicks;
+    s->worn = k->worn;
     s->look = (uint8_t)k->look;
     memcpy(s->m, k->m, sizeof s->m);
     for (int i = 0; i < ROCK_VERTS; i++) s->r[i] = (uint16_t)lroundf(k->r[i] * 20000);
@@ -368,9 +381,9 @@ void rock_save(const rock_t *k, rock_save_t *s)
 
 bool rock_load(rock_t *k, const rock_save_t *s)
 {
-    if (s->look >= ROCK_LOOKS || s->clicks > ROCK_CLICKS) return false;
+    if (s->look >= ROCK_LOOKS || s->worn > ROCK_FULL) return false;
     rock_new(k, s->seed);
-    k->clicks = s->clicks;
+    k->worn = s->worn;
     k->look = s->look;
     memcpy(k->m, s->m, sizeof k->m);
     for (int i = 0; i < ROCK_VERTS; i++) k->r[i] = s->r[i] / 20000.0f;
