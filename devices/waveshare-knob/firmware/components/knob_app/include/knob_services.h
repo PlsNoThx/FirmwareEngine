@@ -154,6 +154,8 @@ uint16_t knob_lock_idle_after(void);        /* one of those, or seconds idle */
 void knob_lock_set_idle_after(uint16_t s);
 int knob_lock_zones_pref(void);             /* 6 or 12; used until a code exists */
 void knob_lock_set_zones_pref(int zones);
+int knob_lock_clicks_per_zone(void);        /* knob clicks to move one zone, 2..5 */
+void knob_lock_set_clicks_per_zone(int n);
 
 /* ---- Lock ---- */
 bool knob_lock_has_code(void);
