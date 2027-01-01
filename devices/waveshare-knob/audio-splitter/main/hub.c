@@ -36,14 +36,19 @@
 
 #include "btstack.h"
 #include "btstack_tlv.h"
+#include "chip_ota.h"
 #include "dac_audio.h"
 #include "splitter_config.h"
 #include "hci_dump.h"
 #include "hci_dump_embedded_stdout.h"
 #include "driver/gpio.h"
 #include "driver/uart.h"
+#include "esp_app_desc.h"
+#include "esp_app_format.h"
 #include "esp_bt.h"
 #include "esp_heap_caps.h"
+#include "esp_ota_ops.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -180,6 +185,7 @@ static bool shared_drop_mode = false; // drop for all speakers when one is full
 static bool auto_resync_mode = true;  // resync in quiet gaps
 static bool stall_resync_mode = false; // a stall makes a resync due at once
 static bool scanning;
+static bool updating; // receiving new firmware; ends in a restart
 // The HCI packet log prints every packet at 115200 baud: while audio streams
 // that stalls BTstack and starves the speakers, so it's switched off on play.
 static bool hci_log_on;
@@ -738,6 +744,7 @@ static void tend_links(void) {
 }
 
 static void manager(btstack_timer_source_t *t) {
+    if (updating) return;
     btstack_run_loop_set_timer(t, 1000);
     btstack_run_loop_add_timer(t);
     aux_steer();
@@ -1087,7 +1094,8 @@ static void sink_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet,
 // (their RX 48 / TX 38). One text line per command: "?", "resync", "forget",
 // "delay+", "delay-", "vol+", "vol-". Every command is answered with one line:
 // S <phone 0..2> <scanning> <delay ms> <volume %> <state 1> <name 1> <state 2> <name 2>
-// separated by tabs; state is spk_state_t.
+// separated by tabs; state is spk_state_t. A last field holds our version.
+// "ota <bytes>" starts a firmware update instead (chip_ota.h).
 #define LINK_UART UART_NUM_1
 #define LINK_RX_PIN 18
 #define LINK_TX_PIN 23
@@ -1120,13 +1128,13 @@ static void request_names(void) {
 }
 
 static void link_reply(void) {
-    char line[160];
+    char line[200];
     int n = snprintf(line, sizeof line, "S\t%d\t%d\t%lu\t%u",
                      phone.streaming ? 2 : phone.connected ? 1 : 0, scanning,
                      (unsigned long)aux_delay_ms, dac_audio_get_gain());
     for (int i = 0; i < MAX_SPEAKERS; i++)
         n += snprintf(line + n, sizeof line - n, "\t%d\t%s", spks[i].state, spks[i].name);
-    line[n++] = '\n';
+    n += snprintf(line + n, sizeof line - n, "\t%s\n", esp_app_get_description()->version);
     uart_write_bytes(LINK_UART, line, n);
 }
 
@@ -1136,7 +1144,78 @@ static void link_volume(int step) {
     save_setting(TLV_TAG_AUX_GAIN, dac_audio_get_gain());
 }
 
+static int ota_read(void *ctx, uint8_t *buf, int len, int ms) {
+    (void)ctx;
+    return uart_read_bytes(LINK_UART, buf, len, pdMS_TO_TICKS(ms));
+}
+static void ota_write(void *ctx, const void *buf, int len) { (void)ctx; uart_write_bytes(LINK_UART, buf, len); }
+static void ota_flush(void *ctx) { (void)ctx; uart_flush_input(LINK_UART); }
+
+typedef struct { const esp_partition_t *slot; esp_ota_handle_t handle; } ota_t;
+
+static bool ota_store(void *ctx, const uint8_t *data, int len) {
+    ota_t *o = ctx;
+    if (!o->handle) {
+        esp_app_desc_t desc;
+        const size_t at = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
+        if (len < (int)(at + sizeof desc)) return false;
+        memcpy(&desc, data + at, sizeof desc);
+        if (desc.magic_word != ESP_APP_DESC_MAGIC_WORD ||
+            strncmp(desc.project_name, esp_app_get_description()->project_name, sizeof desc.project_name))
+            return false;
+        if (esp_ota_begin(o->slot, OTA_WITH_SEQUENTIAL_WRITES, &o->handle) != ESP_OK) return false;
+    }
+    return esp_ota_write(o->handle, data, len) == ESP_OK;
+}
+
+// Has its own task: Bluetooth shuts down meanwhile, and flash writes block.
+static void ota_task(void *arg) {
+    static uint8_t frame[CHIP_OTA_FRAME];
+    const chip_ota_io_t io = {ota_read, ota_write, ota_flush, NULL};
+    ota_t o = {.slot = esp_ota_get_next_update_partition(NULL)};
+    vTaskDelay(pdMS_TO_TICKS(500)); // let Bluetooth say goodbye
+    bool ok = chip_ota_receive(&io, (uint32_t)(uintptr_t)arg, frame, ota_store, &o) &&
+              esp_ota_end(o.handle) == ESP_OK && // checks the image
+              esp_ota_set_boot_partition(o.slot) == ESP_OK;
+    printf("Update %s; restarting.\n", ok ? "installed" : "failed");
+    for (int i = 0; i < 3; i++) {
+        uart_write_bytes(LINK_UART, ok ? "O done\n" : "O fail\n", 7);
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    esp_restart(); // also after a failure: the running version starts afresh
+}
+
+static void start_update(const char *bytes) {
+    char *end;
+    unsigned long size = strtoul(bytes, &end, 10);
+    const esp_partition_t *slot = esp_ota_get_next_update_partition(NULL);
+    if (*end || !slot || size < CHIP_OTA_BLOCK || size > slot->size) {
+        uart_write_bytes(LINK_UART, "O fail\n", 7);
+        return;
+    }
+    printf("Receiving an update (%lu bytes)...\n", size);
+    if (xTaskCreatePinnedToCore(ota_task, "ota", 5120, (void *)(uintptr_t)size, 5, NULL, 0) != pdPASS) {
+        uart_write_bytes(LINK_UART, "O fail\n", 7);
+        return;
+    }
+    updating = true;
+    hci_power_control(HCI_POWER_OFF);
+}
+
+// A new version is kept once Bluetooth is up and the screen chip can reach us
+// (so it could be replaced again); until then a restart brings the old one back.
+static void confirm_version(void) {
+    static bool done;
+    if (done || hci_get_state() != HCI_STATE_WORKING) return;
+    done = true;
+    esp_ota_img_states_t st;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
+        st == ESP_OTA_IMG_PENDING_VERIFY)
+        esp_ota_mark_app_valid_cancel_rollback();
+}
+
 static void link_command(const char *cmd) {
+    if (!strncmp(cmd, "ota ", 4)) { start_update(cmd + 4); return; }
     if (!strcmp(cmd, "resync")) resync();
     else if (!strcmp(cmd, "forget")) forget_all();
     else if (!strcmp(cmd, "delay+")) set_aux_delay((int32_t)aux_delay_ms + 10);
@@ -1145,6 +1224,7 @@ static void link_command(const char *cmd) {
     else if (!strcmp(cmd, "vol-")) link_volume(-10);
     else if (strcmp(cmd, "?")) return; // noise on the line
     else request_names();
+    confirm_version();
     link_reply();
 }
 
@@ -1153,7 +1233,7 @@ static void link_poll(btstack_timer_source_t *t) {
     static size_t len;
     uint8_t c;
     // Bounded, so a noisy line can't hold up the audio.
-    for (int i = 0; i < 64 && uart_read_bytes(LINK_UART, &c, 1, 0) == 1; i++) {
+    for (int i = 0; i < 64 && !updating && uart_read_bytes(LINK_UART, &c, 1, 0) == 1; i++) {
         if (c == '\n') {
             line[len] = 0;
             len = 0;
@@ -1162,6 +1242,7 @@ static void link_poll(btstack_timer_source_t *t) {
             line[len++] = (char)c;
         }
     }
+    if (updating) return; // ota_task has the port now
     btstack_run_loop_set_timer(t, LINK_POLL_MS);
     btstack_run_loop_add_timer(t);
 }
@@ -1170,7 +1251,7 @@ static void link_init(void) {
     const uart_config_t cfg = {.baud_rate = 115200, .data_bits = UART_DATA_8_BITS,
                                .parity = UART_PARITY_DISABLE, .stop_bits = UART_STOP_BITS_1,
                                .source_clk = UART_SCLK_DEFAULT};
-    ESP_ERROR_CHECK(uart_driver_install(LINK_UART, 256, 256, 0, NULL, 0));
+    ESP_ERROR_CHECK(uart_driver_install(LINK_UART, 1536, 256, 0, NULL, 0));
     ESP_ERROR_CHECK(uart_param_config(LINK_UART, &cfg));
     ESP_ERROR_CHECK(uart_set_pin(LINK_UART, LINK_TX_PIN, LINK_RX_PIN, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
     btstack_run_loop_set_timer_handler(&link_timer, link_poll);

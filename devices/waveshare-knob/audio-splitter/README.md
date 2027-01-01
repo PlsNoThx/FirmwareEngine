@@ -23,9 +23,19 @@ Keep that file. To restore it:
 
     esptool.py --chip esp32 write_flash 0 knob-esp32-factory.bin
 
-## 2. Flash
+## 2. Flash over USB (once)
 
     esptool.py --chip esp32 write_flash 0 knob_audio_share_full.bin
+
+Coming from the version without Wi-Fi updates, this keeps the pairings instead:
+
+    esptool.py --chip esp32 write_flash 0x1000 bootloader.bin 0x8000 partition-table.bin \
+        0xf000 ota_data_initial.bin 0x20000 knob_audio_share.bin
+
+After that it updates without a cable: Knob OS brings this firmware along in its
+own Wi-Fi update. If the chip runs another version, **Share** > tap > **Update
+audio chip** sends it over (about a minute, music stops). The chip keeps its old
+version until the new one has started Bluetooth and heard from the screen chip.
 
 ## 3. Use
 
@@ -61,3 +71,4 @@ To trade quality for reliability, build with a lower bitrate:
 ## Build
 
     ./build.sh merged    # ESP-IDF 5.4; fetches BTstack 1.6.2
+    cc -pthread -o /tmp/t test/test_chip_ota.c && /tmp/t    # update transfer, on a computer

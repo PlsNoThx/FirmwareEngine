@@ -41,6 +41,8 @@ Join Wi-Fi in Settings > Wi-Fi, then open **Settings > Update** and either tap t
 
 If the knob ever crashes, the `knob.local` page shows the reason and a backtrace from the last one.
 
+The second chip (Bluetooth audio) gets its firmware from Knob OS: when **Share** says an update is ready, tap and pick **Update audio chip**. That chip needs [one USB flash](../audio-splitter/README.md) first.
+
 After an update, open any app once to keep it. If the knob restarts before you do, it goes back to the previous build.
 
 GitHub builds and publishes every firmware change on the default branch (`.github/workflows/knob-firmware.yml`).
@@ -52,6 +54,8 @@ ESP-IDF 5.4 (tested with v5.4.2). Dependencies download on the first build.
 ```sh
 . ~/esp/esp-idf/export.sh
 cp sdkconfig.secrets.example sdkconfig.secrets   # optional: built-in Wi-Fi name and password
+# optional, to include the audio chip's firmware:
+(cd ../audio-splitter && ./build.sh) && cp ../audio-splitter/build/knob_audio_share.bin components/app_share/audio_chip.bin
 idf.py set-target esp32s3
 idf.py build
 idf.py -p /dev/cu.usbmodem* flash monitor
