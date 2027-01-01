@@ -33,12 +33,8 @@ menu "Knob OS"
         default 120
 
     config KNOB_LOCK
-        bool "Combination lock at boot (default; Settings can change it)"
+        bool "Lock at power on and after Sleep (default; Settings can change it)"
         default n
-
-    config KNOB_LOCK_DEFAULT_COMBO
-        string "Combination until one is set on the device (0-39 each)"
-        default "10-20-30"
 
     config KNOB_UPDATE_URL
         string "Where Settings > Update downloads from"

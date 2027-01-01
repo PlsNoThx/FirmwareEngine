@@ -434,10 +434,64 @@ static void build_haptics(void)
     S.hint = knob_ui_hint(S.page, "tap to switch", 104);
 }
 
+static const uint16_t IDLE_OPTS[] = {KNOB_LOCK_IDLE_NEVER, KNOB_LOCK_IDLE_SCREEN_OFF, 300, 1800};
+enum { LOCK_BOOT, LOCK_WAKE, LOCK_IDLE, LOCK_ZONES, LOCK_CODE };
+
 static void build_lock(int sel)
 {
     new_page("Lock");
-    set_menu(knob_lock_enabled() ? "At start: on\nChange code" : "At start: off\nChange code", sel);
+    uint16_t idle = knob_lock_idle_after();
+    char t[16], opts[128];
+    if (idle == KNOB_LOCK_IDLE_NEVER) strlcpy(t, "never", sizeof t);
+    else if (idle == KNOB_LOCK_IDLE_SCREEN_OFF) strlcpy(t, "screen off", sizeof t);
+    else fmt_secs(idle, t, sizeof t);
+    snprintf(opts, sizeof opts, "Power on: %s\nAfter Sleep: %s\nIdle: %s\nZones: %d\n%s",
+             knob_lock_at_power_on() ? "ask" : "no", knob_lock_after_sleep() ? "ask" : "no",
+             t, knob_lock_zones(), knob_lock_has_code() ? "Change code" : "Set code");
+    set_menu(opts, sel);
+    S.hint = knob_ui_hint(S.page, knob_lock_has_code() ? "tap to change" : "no code yet: won't lock", 104);
+}
+
+static void lock_code_done(void)
+{
+    if (S.page && S.cur == P_LOCK) build_lock(menu_sel());
+}
+
+static void lock_tap(void)
+{
+    int sel = menu_sel();
+    bool asked = false;   /* just turned a lock on */
+    switch (sel) {
+    case LOCK_BOOT:
+        asked = !knob_lock_at_power_on();
+        knob_lock_set_at_power_on(asked);
+        break;
+    case LOCK_WAKE:
+        asked = !knob_lock_after_sleep();
+        knob_lock_set_after_sleep(asked);
+        break;
+    case LOCK_IDLE: {
+        uint16_t next = next_opt(IDLE_OPTS, 4, knob_lock_idle_after());
+        knob_lock_set_idle_after(next);
+        asked = next != KNOB_LOCK_IDLE_NEVER;
+        break;
+    }
+    case LOCK_ZONES: {
+        int zones = knob_lock_zones() == 6 ? 12 : 6;
+        /* A code belongs to its zone count, so changing it means a new code. */
+        if (knob_lock_has_code()) {
+            knob_lock_set_code(zones, lock_code_done);
+            return;
+        }
+        knob_lock_set_zones_pref(zones);
+        break;
+    }
+    default:
+        knob_lock_set_code(knob_lock_zones(), lock_code_done);
+        return;
+    }
+    build_lock(sel);
+    if (asked && !knob_lock_has_code()) knob_lock_set_code(knob_lock_zones(), lock_code_done);
 }
 
 /* ---------------- Update ---------------- */
@@ -714,14 +768,7 @@ static bool input(const knob_input_t *in)
         knob_haptics_set_enabled(!knob_haptics_enabled());
         build_haptics();
         break;
-    case P_LOCK:
-        if (menu_sel() == 0) {
-            knob_lock_set_enabled(!knob_lock_enabled());
-            build_lock(0);
-        } else {
-            knob_lock_change_combination();
-        }
-        break;
+    case P_LOCK: lock_tap(); break;
     case P_UPDATE:
         s_update_taps++;
         if (knob_wifi_is_connected()) knob_update_from_github();

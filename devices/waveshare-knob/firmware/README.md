@@ -11,19 +11,26 @@ to come back.
 | Mesh (Meshtastic) | Placeholder; [plan](plans/mesh.md): Heltec V4 or RAK over BLE | BLE |
 | Espresso | Placeholder; [plan](plans/espresso.md): screen for a GaggiMate PID mod in the Lelit PL041 | Wi-Fi |
 | Pebble | Built, not yet tried on the knob: turn to roll a rough random rock until it wears into a sphere (typically 10 to 17 turns of the knob, longer for harder stones; wireframe about 12); tap or swipe sideways for marble, sandstone, obsidian, dalmatian, cat's eye or wireframe; hold for a new rock, swipe down to leave. A part-worn rock is kept between visits | - |
-| Settings | Works: updates over Wi-Fi, brightness, Wi-Fi (scan, join with a knob keyboard, forget), Bluetooth devices (find, remember, forget), screen timers, haptics, lock on/off and code, about | - |
+| Settings | Works: updates over Wi-Fi, brightness, Wi-Fi (scan, join with a knob keyboard, forget), Bluetooth devices (find, remember, forget), screen timers, haptics, lock code and when it asks, about | - |
 
 ## Lock
 
-Off by default; turn it on in Settings > Lock.
+Off until you turn it on in Settings > Lock, which has five rows:
 
-When it is on, at boot the knob shows a minimal combination dial (0-39, ticks only) around the favicon from
-ianquimby.com; the number under the marker shows at the top, three dots fill as numbers go in. Turn to the first number, reverse
-direction to enter it, turn to the second, reverse again, turn to the third and stop for a moment
-(a tap also enters the number under the marker). Turning clockwise counts down, like a padlock.
-The default combination is 10-20-30 (menuconfig > Knob OS); change it in Settings by tapping and
-entering the new one twice. Five wrong tries pause the dial for 30 seconds. It only locks at
-power-on, and it keeps casual hands out, not a determined person with a USB cable.
+| Row | Choices |
+|---|---|
+| Power on | ask / no |
+| After Sleep | ask / no (waking from the ring's Sleep) |
+| Idle | never / screen off / 5 min / 30 min (screen off never happens if Settings > Screen has "Off after never") |
+| Zones | 6 / 12 (changing it asks for a new code) |
+| Set code / Change code | enter the new code twice; swipe down or hold to cancel |
+
+The lock splits the rim into zones, one knob click each, around the favicon from ianquimby.com.
+Turn to the first zone, reverse direction to enter it, turn to the second, reverse again, turn to
+the third and stop for a moment (a tap also enters the lit zone). Three dots fill as zones go in.
+There is no default code: turning the lock on asks for one, and nothing locks without it. Five
+wrong tries pause the dial for 30 seconds. It keeps casual hands out, not a determined person
+with a USB cable.
 
 ## Install and update
 
@@ -77,7 +84,7 @@ components/knob_app/        Knob OS itself
   include/knob_services.h     what apps can use: Wi-Fi, haptics, LVGL lock, brightness, battery
   include/knob_ui.h           shared look: title, placeholder
   launcher.c                  ring, app switching, input dispatch, dim/off when idle
-  lock.c                      combination-lock dial at boot
+  lock.c                      zone lock: when it asks, and the dial
   board.c                     display (ST77916 QSPI), touch (CST816), knob (pulse lines), DRV2605, battery ADC
   wifi.c                      station mode (started when needed), scan, forget
   ble.c                       Bluetooth LE scan + remembered devices (NimBLE)

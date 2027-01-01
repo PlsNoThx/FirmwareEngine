@@ -143,12 +143,24 @@ bool knob_haptics_enabled(void);
 void knob_haptics_set_enabled(bool on);
 void knob_screen_get_timeouts(uint16_t *dim_s, uint16_t *off_s);   /* 0 = never */
 void knob_screen_set_timeouts(uint16_t dim_s, uint16_t off_s);
-bool knob_lock_enabled(void);
-void knob_lock_set_enabled(bool on);
+/* When the lock asks for the code. Nothing locks until a code is set. */
+bool knob_lock_at_power_on(void);
+void knob_lock_set_at_power_on(bool on);
+bool knob_lock_after_sleep(void);           /* waking from the ring's Sleep */
+void knob_lock_set_after_sleep(bool on);
+#define KNOB_LOCK_IDLE_NEVER      0
+#define KNOB_LOCK_IDLE_SCREEN_OFF 1         /* as soon as the screen turns off */
+uint16_t knob_lock_idle_after(void);        /* one of those, or seconds idle */
+void knob_lock_set_idle_after(uint16_t s);
+int knob_lock_zones_pref(void);             /* 6 or 12; used until a code exists */
+void knob_lock_set_zones_pref(int zones);
 
 /* ---- Lock ---- */
-/* Show the dial to set a new boot combination (entered twice). Long press cancels. */
-void knob_lock_change_combination(void);
+bool knob_lock_has_code(void);
+int knob_lock_zones(void);                  /* zones of the saved code, else the preference */
+/* Show the dial to set a new code (entered twice). Long press cancels. done is
+ * called when the dial closes, saved or not. */
+void knob_lock_set_code(int zones, void (*done)(void));
 
 /* ---- Battery ---- */
 float knob_battery_volts(void);

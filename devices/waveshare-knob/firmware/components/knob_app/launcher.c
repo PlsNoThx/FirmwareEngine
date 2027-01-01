@@ -322,6 +322,7 @@ static void tick_cb(lv_timer_t *t)
         s_dimmed = true;
         knob_board_backlight_dim(true, 8);
     }
+    knob_lock_idle((uint32_t)(idle / 1000), s_off);
 }
 
 static void status_cb(lv_timer_t *t)
