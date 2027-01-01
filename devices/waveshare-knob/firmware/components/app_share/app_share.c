@@ -38,7 +38,7 @@
 #define SPEAKERS 2
 
 typedef enum { P_STATUS, P_MENU, P_DELAY, P_VOLUME, P_FORGET, P_UPDATE,
-               P_LEVEL, P_SPLIT, P_CLIPS } page_t;
+               P_LEVELS, P_LEVEL, P_SPLIT, P_CLIPS } page_t;
 typedef enum { M_FIND, M_LEVEL, M_SPLIT, M_CLIPS, M_RESYNC, M_DELAY, M_VOLUME, M_FORGET, M_BT_OFF, M_BT_ON, M_UPDATE, M_COUNT } item_t;
 static const char *const ITEM_NAMES[M_COUNT] = {
     "Find speakers", "Speaker volume", "Stereo split", "Test sounds", "Resync speakers", "Jack delay", "Jack volume", "Forget speakers",
@@ -78,6 +78,7 @@ static struct {
     int split, clip, vol[SPEAKERS], playing;   /* vol, playing: -1 = can't be controlled */
     /* what is being set here */
     int level_of;           /* P_LEVEL: 0, 1 or BOTH */
+    char levels[100];       /* P_LEVELS: the rows on screen */
     int64_t turned_ms, split_ms, flash_ms;
     const char *flash;      /* shown for a moment after next / previous */
     int64_t sent_ms;
@@ -194,7 +195,7 @@ static void change_level(int of, int delta)
     int64_t now = now_ms();
     int step = delta * (now - last < 40 ? 4 : 2);   /* spinning fast moves faster */
     last = now;
-    char cmd[20];   /* sent even if the level is unknown: the speaker may still take it */
+    char cmd[32];   /* sent even if the level is unknown: the speaker may still take it */
     snprintf(cmd, sizeof cmd, "bt %d %d", of, step);
     send(cmd);
     S.turned_ms = now;
@@ -213,6 +214,25 @@ static const char *speaker_name(int i) { return S.name[i][0] ? S.name[i] : i ? "
 
 /* "L" or "R" in split mode, else "". */
 static const char *side(int i) { return !S.split ? "" : (i == 0) == (S.split == 1) ? "L" : "R"; }
+
+/* Speaker volume, as in Sonos: both, then each one, with its level. */
+static void refresh_levels(void)
+{
+    char text[sizeof S.levels];
+    size_t n = 0;
+    for (int row = 0; row <= SPEAKERS; row++) {
+        int of = row ? row - 1 : BOTH, v = level(of);
+        char num[8] = "-";
+        if (v >= 0) snprintf(num, sizeof num, "%d", v);
+        n += snprintf(text + n, sizeof text - n, "%s%.20s   %s", row ? "\n" : "",
+                      of == BOTH ? "Both speakers" : speaker_name(of), num);
+    }
+    if (!strcmp(text, S.levels)) return;
+    strcpy(S.levels, text);
+    uint32_t sel = lv_roller_get_selected(S.menu);
+    lv_roller_set_options(S.menu, text, LV_ROLLER_MODE_NORMAL);
+    lv_roller_set_selected(S.menu, sel, LV_ANIM_OFF);
+}
 
 static void refresh(void)
 {
@@ -261,13 +281,15 @@ static void refresh(void)
         if (S.known) lv_label_set_text_fmt(S.big, "%d ms", S.delay);
     } else if (S.cur == P_VOLUME) {
         if (S.known) lv_label_set_text_fmt(S.big, "%d%%", S.volume);
+    } else if (S.cur == P_LEVELS) {
+        refresh_levels();
     } else if (S.cur == P_LEVEL) {
         int v = level(S.level_of);
         set_dial(v);
         if (v >= 0) lv_label_set_text_fmt(S.big, "%d", v);
         else lv_label_set_text(S.big, "-");
         lv_label_set_text(S.speaker[0], S.level_of == BOTH ? "Both speakers" : speaker_name(S.level_of));
-        lv_label_set_text(S.hint, v >= 0 ? "tap for the next speaker"
+        lv_label_set_text(S.hint, v >= 0 ? "tap when done"
                                   : S.level_of == BOTH || connected(S.level_of) ? "can't be set from here" : "not connected");
     } else if (S.cur == P_SPLIT) {
         for (int i = 0; i < SPEAKERS; i++)
@@ -357,6 +379,14 @@ static void show(page_t page)
     case P_FORGET:
         knob_ui_text(S.page, "Forget both\nspeakers?", false, -10);
         knob_ui_hint(S.page, "tap to forget, swipe down to keep", 100);
+        break;
+    case P_LEVELS:
+        knob_ui_title(S.page, "Speaker volume", ACCENT);
+        S.levels[0] = 0;
+        S.menu = knob_ui_menu(S.page, "-", 3);
+        refresh_levels();
+        lv_roller_set_selected(S.menu, S.level_of == BOTH ? 0 : S.level_of + 1, LV_ANIM_OFF);
+        knob_ui_hint(S.page, "tap to set", 120);
         break;
     case P_LEVEL:
         S.dial = knob_ui_dial(S.page, 270, DIAL_TICKS, 5);
@@ -460,7 +490,7 @@ static bool input(const knob_input_t *in)
     if (s_update == U_SENDING) return true;   /* don't leave halfway by accident */
     switch (in->kind) {
     case KNOB_IN_ROTATE:
-        if (S.cur == P_MENU || (S.cur == P_CLIPS && !S.clip)) {
+        if (S.cur == P_MENU || S.cur == P_LEVELS || (S.cur == P_CLIPS && !S.clip)) {
             knob_ui_menu_step(S.menu, in->delta);
         } else if (S.cur == P_STATUS || S.cur == P_LEVEL) {
             if (S.known && S.scanning != RADIO_OFF) change_level(S.cur == P_LEVEL ? S.level_of : BOTH, in->delta);
@@ -468,7 +498,7 @@ static bool input(const knob_input_t *in)
         } else if (S.cur == P_SPLIT) {
             S.split = (S.split + (in->delta > 0 ? 1 : SPLITS - 1)) % SPLITS;
             S.split_ms = now_ms();
-            char cmd[12];
+            char cmd[20];
             snprintf(cmd, sizeof cmd, "split %d", S.split);
             send(cmd);
             refresh();
@@ -487,10 +517,13 @@ static bool input(const knob_input_t *in)
         } else if (S.cur == P_STATUS) {
             open_menu();
         } else if (S.cur == P_LEVEL) {
-            S.level_of = (S.level_of + 1) % (SPEAKERS + 1);
-            refresh();
+            show(P_LEVELS);
+        } else if (S.cur == P_LEVELS) {
+            uint32_t row = lv_roller_get_selected(S.menu);
+            S.level_of = row ? (int)row - 1 : BOTH;
+            show(P_LEVEL);
         } else if (S.cur == P_CLIPS) {
-            char cmd[12];
+            char cmd[20];
             S.clip = S.clip || S.phone_state == 2 ? 0 : -(int)(lv_roller_get_selected(S.menu) + 1);
             snprintf(cmd, sizeof cmd, "clip %d", -S.clip);
             send(cmd);
@@ -499,7 +532,7 @@ static bool input(const knob_input_t *in)
             S.menu_sel = lv_roller_get_selected(S.menu);
             switch (S.items[S.menu_sel < S.n_items ? S.menu_sel : 0]) {
             case M_FIND: send("find"); show(P_STATUS); break;
-            case M_LEVEL: S.level_of = BOTH; show(P_LEVEL); break;
+            case M_LEVEL: S.level_of = BOTH; show(P_LEVELS); break;
             case M_SPLIT: show(P_SPLIT); break;
             case M_CLIPS: show(P_CLIPS); break;
             case M_RESYNC: send("resync"); show(P_STATUS); break;
@@ -532,6 +565,7 @@ static bool input(const knob_input_t *in)
     case KNOB_IN_LONG_PRESS:
         if (S.cur == P_STATUS) return false; /* home */
         if (S.cur == P_CLIPS) send("clip 0");
+        if (S.cur == P_LEVEL) { show(P_LEVELS); return true; }
         show(S.cur == P_MENU || S.cur == P_UPDATE ? P_STATUS : P_MENU);
         return true;
     default:
