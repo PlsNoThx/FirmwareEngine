@@ -135,6 +135,8 @@ void knob_haptic_effect(uint8_t effect);    /* any DRV2605 library effect 1..123
 /* ---- Display ---- */
 void knob_display_set_brightness(uint8_t percent);   /* 0..100, saved to NVS */
 uint8_t knob_display_get_brightness(void);
+void knob_display_set_rotation(uint16_t degrees);    /* 0, 90, 180 or 270 clockwise, saved to NVS */
+uint16_t knob_display_get_rotation(void);
 /* Call on any user activity you handle yourself; the launcher already does it for knob/touch. */
 void knob_activity(void);
 
