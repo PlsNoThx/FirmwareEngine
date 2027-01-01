@@ -113,6 +113,9 @@ const char *knob_crash_last(void);
 void knob_note_set(const char *note);
 const char *knob_note(void);
 
+/* ---- Sleep ---- */
+void knob_sleep(void);                      /* deep sleep; turning the knob restarts it */
+
 /* ---- Haptics (DRV2605) ---- */
 void knob_haptic_click(void);               /* light tick, e.g. one detent or a tap */
 void knob_haptic_buzz(void);                /* stronger, e.g. confirm/save */

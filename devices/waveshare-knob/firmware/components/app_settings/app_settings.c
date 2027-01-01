@@ -705,3 +705,36 @@ const knob_app_t app_settings = {
     .input = input,
     .leave = leave,
 };
+
+/* ---------------- Sleep: its own spot on the ring ---------------- */
+static lv_timer_t *s_sleep_timer;
+
+static void sleep_now(lv_timer_t *t)
+{
+    s_sleep_timer = NULL;   /* a one-shot timer deletes itself */
+    knob_sleep();
+}
+
+static void sleep_enter(lv_obj_t *root)
+{
+    knob_ui_title(root, "Sleep", 0xB0B0B0);
+    knob_ui_text(root, "Goodnight", false, -10);
+    knob_ui_hint(root, "turn the knob to wake", 60);
+    s_sleep_timer = lv_timer_create(sleep_now, 1500, NULL);   /* time to back out */
+    lv_timer_set_repeat_count(s_sleep_timer, 1);
+}
+
+static void sleep_leave(void)
+{
+    if (s_sleep_timer) lv_timer_delete(s_sleep_timer);
+    s_sleep_timer = NULL;
+}
+
+const knob_app_t app_sleep = {
+    .id = "sleep",
+    .name = "Sleep",
+    .icon = LV_SYMBOL_POWER,
+    .accent_rgb = 0xB0B0B0,
+    .enter = sleep_enter,
+    .leave = sleep_leave,
+};

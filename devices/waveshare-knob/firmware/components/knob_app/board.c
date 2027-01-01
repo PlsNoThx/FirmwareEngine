@@ -9,6 +9,7 @@
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "driver/ledc.h"
+#include "driver/rtc_io.h"
 #include "knob_decode.h"
 #include "driver/spi_master.h"
 #include "esp_adc/adc_oneshot.h"
@@ -18,6 +19,8 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_st77916.h"
 #include "esp_log.h"
+#include "esp_sleep.h"
+#include "esp_wifi.h"
 #include "esp_lvgl_port.h"
 #include "esp_timer.h"
 #include "nvs.h"
@@ -54,6 +57,7 @@ static adc_oneshot_unit_handle_t s_adc;
 static adc_cali_handle_t s_adc_cali;
 static uint8_t s_brightness = 80;
 static bool s_backlight_dimmed;
+static esp_lcd_panel_handle_t s_panel;
 
 /* ------------------------------------------------------------------ */
 /* I2C                                                                 */
@@ -97,6 +101,9 @@ static esp_err_t reg_read(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t *out
 /* ------------------------------------------------------------------ */
 static void backlight_init(void)
 {
+    /* knob_sleep() holds the pin dark; let go of it after waking */
+    gpio_hold_dis(PIN_LCD_BL);
+    gpio_deep_sleep_hold_dis();
     ledc_timer_config_t t = {
         .speed_mode = LEDC_LOW_SPEED_MODE,
         .duty_resolution = LEDC_TIMER_8_BIT,
@@ -191,6 +198,7 @@ static lv_display_t *display_init(void)
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
     esp_lcd_panel_disp_on_off(panel, true);
+    s_panel = panel;
 
     lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     port_cfg.task_stack = 12288;      /* apps build their UI on this stack */
@@ -348,6 +356,8 @@ static void knob_sample(void *arg)
 
 static void encoder_init(void)
 {
+    rtc_gpio_deinit(PIN_ENC_A);   /* they are RTC pins while asleep */
+    rtc_gpio_deinit(PIN_ENC_B);
     gpio_config_t io = {
         .pin_bit_mask = (1ULL << PIN_ENC_A) | (1ULL << PIN_ENC_B),
         .mode = GPIO_MODE_INPUT,
@@ -476,4 +486,27 @@ void knob_board_init(void)
     haptic_init();
     battery_init();
     ESP_LOGI(TAG, "board up");
+}
+
+/* Deep sleep until the knob is turned. Waking is a fresh start. */
+void knob_sleep(void)
+{
+    knob_board_backlight_raw(0);
+    if (s_panel) esp_lcd_panel_disp_on_off(s_panel, false);
+    ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, 0);
+    gpio_hold_en(PIN_LCD_BL);
+    gpio_deep_sleep_hold_en();
+    esp_wifi_stop();   /* fails harmlessly if it never started */
+
+    const uint64_t pins = (1ULL << PIN_ENC_A) | (1ULL << PIN_ENC_B);
+    /* a line still low from the last click would wake us at once */
+    while (!gpio_get_level(PIN_ENC_A) || !gpio_get_level(PIN_ENC_B)) vTaskDelay(pdMS_TO_TICKS(10));
+    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);   /* keeps the pull-ups */
+    rtc_gpio_pullup_en(PIN_ENC_A);
+    rtc_gpio_pulldown_dis(PIN_ENC_A);
+    rtc_gpio_pullup_en(PIN_ENC_B);
+    rtc_gpio_pulldown_dis(PIN_ENC_B);
+    ESP_ERROR_CHECK(esp_sleep_enable_ext1_wakeup_io(pins, ESP_EXT1_WAKEUP_ANY_LOW));
+    ESP_LOGI(TAG, "sleeping; turn the knob to wake");
+    esp_deep_sleep_start();
 }
