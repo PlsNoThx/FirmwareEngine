@@ -106,7 +106,9 @@ typedef enum {
 esp_err_t knob_update_server_start(void);
 void knob_update_server_stop(void);
 /* Download the newest build from GitHub and install it (returns at once). */
-void knob_update_from_github(void);
+void knob_update_from_github(void);   /* restarts first if memory is short */
+bool knob_update_boot_requested(void); /* true once, after such a restart */
+void knob_update_boot_start(void);     /* the download itself, after it */
 knob_update_state_t knob_update_state(void);
 int knob_update_percent(void);
 const char *knob_update_error(void);
