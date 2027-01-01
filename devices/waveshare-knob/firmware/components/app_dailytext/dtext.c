@@ -157,6 +157,22 @@ int dt_build_index(const dt_io_t *io, uint32_t size, dt_index_t *ix)
     return found;
 }
 
+#define DASH " \xe2\x80\x94 "
+/* "...care for us. - Acts 20:28." -> the scripture gets a line of its own. A long
+ * tail after a dash is just part of the sentence. */
+static void split_cite(dt_day_t *d)
+{
+    char *dash = NULL;
+    for (char *p = d->body; (p = strstr(p, DASH)); p += sizeof DASH - 1) dash = p;
+    if (!dash) return;
+    const char *tail = dash + sizeof DASH - 1;
+    if (strlen(tail) >= 70 || strchr(tail, '\n') || !strpbrk(tail, "0123456789")) return;
+    snprintf(d->cite, sizeof d->cite, "\xe2\x80\x94%s", tail);
+    size_t n = strlen(d->cite);
+    if (d->cite[n - 1] == '.') d->cite[n - 1] = 0;
+    *dash = 0;
+}
+
 bool dt_load_day(const dt_io_t *io, const dt_index_t *ix, int month, int day, dt_day_t *out)
 {
     memset(out, 0, sizeof *out);
@@ -169,11 +185,11 @@ bool dt_load_day(const dt_io_t *io, const dt_index_t *ix, int month, int day, dt
     if (theme_end) {
         theme = strchr(theme, '>');
         add_text(out->quote, sizeof out->quote, theme + 1, theme_end);
-        /* "...of truth. - 1 Tim. 2:3, 4." -> quote, reference */
+        /* "...of truth. \u2014 1 Tim. 2:3, 4." -> quote, reference */
         char *dash = NULL;
-        for (char *p = out->quote; (p = strstr(p, " - ")); p += 3) dash = p;
-        if (dash && strlen(dash + 3) < sizeof out->ref) {
-            strcpy(out->ref, dash + 3);
+        for (char *p = out->quote; (p = strstr(p, DASH)); p += sizeof DASH - 1) dash = p;
+        if (dash && strlen(dash + sizeof DASH - 1) + 3 < sizeof out->ref) {
+            snprintf(out->ref, sizeof out->ref, "\xe2\x80\x94%s", dash + sizeof DASH - 1);
             *dash = 0;
             size_t r = strlen(out->ref);
             if (r && out->ref[r - 1] == '.') out->ref[r - 1] = 0;
@@ -187,9 +203,18 @@ bool dt_load_day(const dt_io_t *io, const dt_index_t *ix, int month, int day, dt
         if (!open || !close) break;
         size_t n = strlen(out->body);
         if (n && n + 3 < sizeof out->body) strcat(out->body, "\n\n");
-        add_text(out->body, sizeof out->body, open + 1, close);
+        /* The publication reference that ends the comment starts at this span. */
+        const char *src = strstr(open, "id=\"pcitationsource");
+        const char *stop = close;
+        if (src && src < close) {
+            while (src > open && *src != '<') src--;
+            stop = src;
+            add_text(out->source, sizeof out->source, src, close);
+        }
+        add_text(out->body, sizeof out->body, open + 1, stop);
         p = close + 4;
     }
+    split_cite(out);
     io->free(x);
     return out->quote[0] && out->body[0];
 }

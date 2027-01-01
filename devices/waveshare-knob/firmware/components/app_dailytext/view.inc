@@ -81,7 +81,17 @@ static void view_day(const dt_day_t *d, int year, int month, int day, const char
     if (note[0]) view_line(note, KNOB_UI_FONT_SMALL, KNOB_UI_DIM, 240, 4);
     view_line(d->quote, KNOB_UI_FONT, KNOB_UI_FG, TEXT_W, 18);
     view_line(d->ref, KNOB_UI_FONT_SMALL, KNOB_UI_DIM, TEXT_W, 12);
-    view_line(d->body, &lv_font_montserrat_16, 0xC8C8C8, TEXT_W, 26);
+    /* The comment reads as a left-aligned block. */
+    lv_obj_t *l = view_line(d->body, &knob_font_16, 0xC8C8C8, TEXT_W, 26);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0);
+    if (d->cite[0]) {
+        l = view_line(d->cite, &knob_font_16, 0xC8C8C8, TEXT_W, 10);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0);
+    }
+    if (d->source[0]) {
+        l = view_line(d->source, KNOB_UI_FONT_SMALL, KNOB_UI_DIM, TEXT_W, 10);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0);
+    }
     view_fade(true);
     view_fade(false);
 }
