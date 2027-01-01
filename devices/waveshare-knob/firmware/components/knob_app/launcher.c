@@ -201,7 +201,8 @@ static void open_app(const knob_app_t *app)
     knob_update_confirm();
 
     nvs_handle_t h;
-    if (nvs_open("knob", NVS_READWRITE, &h) == ESP_OK) {
+    if (strcmp(app->id, "sleep") &&   /* waking shouldn't land on Sleep again */
+        nvs_open("knob", NVS_READWRITE, &h) == ESP_OK) {
         nvs_set_str(h, "last_app", app->id);
         nvs_commit(h);
         nvs_close(h);

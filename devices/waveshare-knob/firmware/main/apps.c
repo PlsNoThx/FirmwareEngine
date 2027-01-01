@@ -13,6 +13,7 @@ extern const knob_app_t app_meshtastic;
 extern const knob_app_t app_espresso;
 extern const knob_app_t app_share;
 extern const knob_app_t app_settings;
+extern const knob_app_t app_sleep;
 
 const knob_app_t *const knob_apps[] = {
     &app_sonos,
@@ -22,6 +23,7 @@ const knob_app_t *const knob_apps[] = {
     &app_maps,
     &app_share,
     &app_settings,
+    &app_sleep,
 };
 
 const size_t knob_app_count = sizeof knob_apps / sizeof knob_apps[0];

@@ -109,6 +109,11 @@ The code builds but has not run on the knob yet. First flash, check:
 - [ ] One knob click moves one app, clockwise moves forward (else *Reverse knob direction* in menuconfig > Knob OS).
 - [ ] Haptic click is felt. Battery voltage in Settings looks right (about 3.7-4.2 V).
 
+## Sleep
+
+Pick **Sleep** on the ring to put the main chip into deep sleep. Turn the knob to wake it; it starts
+fresh. Swipe down within a second and a half to cancel. The second chip is not put to sleep.
+
 ## Maps (directions from an iPhone)
 
 Open **Maps** on the knob, then pick **Knob** in iPhone Settings > Bluetooth, accept the pairing and
