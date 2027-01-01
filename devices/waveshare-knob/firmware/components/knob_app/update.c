@@ -18,8 +18,8 @@
 #include "esp_app_format.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_server.h"
-#include "esp_https_ota.h"
 #include "esp_log.h"
+#include "esp_http_client.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_wifi.h"
@@ -155,47 +155,116 @@ static bool resolve(char *url)
     return false;
 }
 
-static void github_task(void *arg)
+#define STALL_TRIES 5    /* attempts in a row with no new data before giving up */
+
+static char s_chunk[4096];   /* one install at a time (claim), so one buffer */
+_Static_assert(sizeof s_chunk >= HEAD_LEN, "header must fit in one chunk");
+
+typedef struct {
+    const esp_partition_t *slot;
+    esp_ota_handle_t ota;
+    int done, total;
+    bool current;            /* GitHub's build is the one running */
+} download_t;
+
+/* One connection: carry on from d->done until the end, a stall or a drop.
+ * Returns NULL to try again, else why it can't go on. */
+static const char *fetch_more(download_t *d, char *url)
+{
+    esp_http_client_config_t cfg;
+    http_config(&cfg, url);
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return NULL;
+    char range[32];
+    if (d->done) {
+        snprintf(range, sizeof range, "bytes=%d-", d->done);
+        esp_http_client_set_header(c, "Range", range);
+    }
+    const char *why = NULL;
+    if (esp_http_client_open(c, 0) != ESP_OK) goto out;
+    int64_t length = esp_http_client_fetch_headers(c);
+    int status = esp_http_client_get_status_code(c);
+    if (length <= 0 || status != (d->done ? 206 : 200)) goto out;
+    if (!d->done) {
+        if (length < (int)HEAD_LEN || length > (int)d->slot->size) {
+            why = "The download is the wrong size";
+            goto out;
+        }
+        d->total = (int)length;
+    }
+    while (d->done < d->total) {
+        int want = d->total - d->done < (int)sizeof s_chunk ? d->total - d->done : (int)sizeof s_chunk;
+        int n = esp_http_client_read(c, s_chunk, want);
+        if (n <= 0) break;   /* timed out or closed: reconnect */
+        if (!d->done) {
+            if (n < (int)HEAD_LEN) break;
+            esp_app_desc_t desc;
+            memcpy(&desc, s_chunk + DESC_OFFSET, sizeof desc);
+            if (!is_knob_os(&desc)) { why = "That isn't a Knob OS build"; break; }
+            if (!memcmp(desc.app_elf_sha256, esp_app_get_description()->app_elf_sha256,
+                        sizeof desc.app_elf_sha256)) { d->current = true; break; }
+            if (esp_ota_begin(d->slot, OTA_WITH_SEQUENTIAL_WRITES, &d->ota) != ESP_OK) {
+                why = "Couldn't start the update";
+                break;
+            }
+            s_state = KNOB_UPDATE_INSTALLING;
+        }
+        if (esp_ota_write(d->ota, s_chunk, n) != ESP_OK) { why = "Couldn't write to flash"; break; }
+        d->done += n;
+        s_percent = (int)(100LL * d->done / d->total);
+    }
+out:
+    esp_http_client_cleanup(c);
+    return why;
+}
+
+/* Download and install, resuming where it left off after a stall.
+ * Returns NULL on success (or d.current), else what went wrong. */
+static const char *download(download_t *d)
 {
     static char url[URL_MAX];
-    esp_https_ota_handle_t ota = NULL;
-    esp_app_desc_t desc;
+    url[0] = 0;
+    d->slot = esp_ota_get_next_update_partition(NULL);
+    if (!d->slot) return "No space for an update";
+
+    for (int tries = 0; tries < STALL_TRIES; tries++) {
+        if (tries) vTaskDelay(pdMS_TO_TICKS(2000));
+        if (!url[0]) {
+            strlcpy(url, CONFIG_KNOB_UPDATE_URL, sizeof url);
+            if (!resolve(url)) { url[0] = 0; continue; }
+        }
+        int before = d->done;
+        const char *why = fetch_more(d, url);
+        if (why) return why;
+        if (d->current || (d->total && d->done == d->total)) return NULL;
+        if (d->done > before) tries = -1;   /* progress: start counting again */
+        else url[0] = 0;                    /* the signed address may have expired */
+    }
+    if (d->done) return "Download stopped early";
+    return s_why[0] ? s_why : "The download didn't start";
+}
+
+static void github_task(void *arg)
+{
+    download_t d = {0};
     wifi_full_speed();
+    s_why[0] = 0;
 
-    strlcpy(url, CONFIG_KNOB_UPDATE_URL, sizeof url);
-    esp_http_client_config_t http;
-    http_config(&http, url);
-    esp_https_ota_config_t cfg = {.http_config = &http};
-
-    if (!resolve(url)) {
-        fail(s_why);
-    } else if (esp_https_ota_begin(&cfg, &ota) != ESP_OK) {
-        fail("The download didn't start");
-    } else if (esp_https_ota_get_img_desc(ota, &desc) != ESP_OK) {
-        fail("Couldn't read the download");
-    } else if (!is_knob_os(&desc)) {
-        fail("That isn't a Knob OS build");
-    } else if (!memcmp(desc.app_elf_sha256, esp_app_get_description()->app_elf_sha256,
-                       sizeof desc.app_elf_sha256)) {
+    const char *why = download(&d);
+    if (!why && d.current) {
         s_state = KNOB_UPDATE_CURRENT;
         esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     } else {
-        s_state = KNOB_UPDATE_INSTALLING;
-        int total = esp_https_ota_get_image_size(ota);
-        esp_err_t err;
-        while ((err = esp_https_ota_perform(ota)) == ESP_ERR_HTTPS_OTA_IN_PROGRESS) {
-            if (total > 0) s_percent = (int)(100LL * esp_https_ota_get_image_len_read(ota) / total);
+        if (!why) {
+            esp_err_t err = esp_ota_end(d.ota);   /* checks the image */
+            d.ota = 0;
+            if (err != ESP_OK) why = "The download was damaged";
+            else if (esp_ota_set_boot_partition(d.slot) != ESP_OK) why = "Couldn't switch to the new build";
         }
-        if (err != ESP_OK || !esp_https_ota_is_complete_data_received(ota)) {
-            fail("Download stopped early");
-        } else {
-            err = esp_https_ota_finish(ota);
-            ota = NULL;
-            if (err == ESP_OK) finish();
-            else fail("The download was damaged");
-        }
+        if (why) fail(why);
+        else finish();
     }
-    if (ota) esp_https_ota_abort(ota);
+    if (d.ota) esp_ota_abort(d.ota);
     vTaskDelete(NULL);
 }
 
@@ -297,8 +366,7 @@ static bool recv_all(httpd_req_t *req, char *buf, int len)
 
 static esp_err_t post_upload(httpd_req_t *req)
 {
-    static char buf[4096];
-    _Static_assert(sizeof buf >= HEAD_LEN, "header must fit in one chunk");
+    char *buf = s_chunk;
     if (!from_our_page(req)) return refuse(req, "403 Forbidden", "Use the update page");
 
     const esp_partition_t *slot = esp_ota_get_next_update_partition(NULL);
@@ -313,7 +381,7 @@ static esp_err_t post_upload(httpd_req_t *req)
     esp_ota_handle_t ota = 0;
     int done = 0;
     while (done < total && !why) {
-        int len = total - done < (int)sizeof buf ? total - done : (int)sizeof buf;
+        int len = total - done < (int)sizeof s_chunk ? total - done : (int)sizeof s_chunk;
         if (!recv_all(req, buf, len)) {
             why = "The upload stopped early";
         } else if (done == 0) {
