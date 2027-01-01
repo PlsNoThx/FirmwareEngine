@@ -4,8 +4,7 @@ Firmware for the knob's **second** chip (ESP32-U4WDH). It takes Bluetooth audio
 from one phone or computer and plays it on two Bluetooth speakers or headphones,
 plus the 3.5 mm jack. It is a port of
 [bluetooth-a2dp-splitter](https://github.com/maheshsaiganesh/bluetooth-a2dp-splitter)
-(MIT, taken at commit 61a9017). First run on a knob (AirPods + Pixel Buds): both
-played, but choppy; the changes since then have not been tried yet.
+(MIT, taken at commit 61a9017). Tried on a knob with AirPods + Pixel Buds.
 
 It needs [BTstack](https://github.com/bluekitchen/btstack), which is free for
 personal use only; anything commercial needs a license from BlueKitchen.
@@ -68,6 +67,13 @@ after a restart, or press `s`):
 
 To trade quality for reliability, build with a lower bitrate:
 `idf.py -DSPLITTER_DEFINES="SOURCE_MAX_BITPOOL=35" build`.
+
+## Video lag
+
+Sound is about half a second behind the phone. The knob reports its delay (its
+220 ms buffer, the radio and the slowest headphones' own figure) to the phone,
+and video apps that use it hold the picture back to match. Games and apps that
+ignore it will lag.
 
 ## Build
 

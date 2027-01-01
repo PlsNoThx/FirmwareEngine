@@ -71,6 +71,10 @@ static inline uint64_t time_us_64(void) { return (uint64_t)esp_timer_get_time();
 // Largest media payload that still fits one 2-DH5 radio packet (679 bytes, less
 // L2CAP 4, RTP 12 and SBC 1). Bigger ones spill into a second, mostly empty one.
 #define RADIO_PAYLOAD_MAX 662
+// Lip sync: the phone holds video back by the delay we report (report_delay).
+#define SEND_MS 30             // filling a speaker packet (~20 ms) and sending it
+#define SPEAKER_DELAY_MS 200   // for speakers that don't report their own
+#define REPORT_STEP_MS 15      // smaller changes aren't worth a hiccup in the video
 #define PHONE_POLL_SLOTS 16 // ask the phone for audio at least every 10 ms
 #define ROLE_TRIES 3
 #if MAX_SPEAKERS < 1 || MAX_SPEAKERS > 2
@@ -142,6 +146,7 @@ typedef struct {
     bool pausing; // pause sent, waiting for STREAM_SUSPENDED
     bool saved;   // has streamed before (remembered in flash)
     char name[32]; // for the knob screen, empty until asked
+    uint16_t delay_ms; // the speaker's own buffering, as it reports it; 0 = not reported
 } spk_t;
 static spk_t spks[MAX_SPEAKERS];
 static void set_name(spk_t *b, const char *name);
@@ -158,6 +163,7 @@ static struct {
     uint32_t packets_in, frames_in, bad_packets;
     uint32_t last_in_ms, max_gap_ms;
     uint8_t bitpool_min, bitpool_max; // seen in frames since the last status
+    uint32_t reported_ms; // delay last reported to the phone, 0 = none yet
 } phone;
 
 // --- AUX output state ------------------------------------------------------
@@ -763,12 +769,32 @@ static void tend_links(void) {
     gap_connectable_control(!phone.streaming || !all_here);
 }
 
+// Tell the phone how long its audio takes to reach the ears, so video players
+// can line the picture up: our buffer, the radio and the slowest speaker.
+static void report_delay(void) {
+    if (!phone.streaming || resyncing) return;
+    uint32_t spk = 0;
+    for (int i = 0; i < MAX_SPEAKERS; i++) {
+        if (spks[i].state != B_STREAMING) continue;
+        uint32_t d = SEND_MS + (spks[i].delay_ms ? spks[i].delay_ms : SPEAKER_DELAY_MS);
+        if (d > spk) spk = d;
+    }
+    uint32_t total = JITTER_MS + (spk ? spk : aux_delay_ms);
+    int32_t change = (int32_t)(total - phone.reported_ms);
+    if (phone.reported_ms && change < REPORT_STEP_MS && change > -REPORT_STEP_MS) return;
+    // Refused while another signaling command is under way: next second then.
+    if (avdtp_sink_delay_report(phone.a2dp_cid, phone.local_seid, (uint16_t)(total * 10)) != ERROR_CODE_SUCCESS) return;
+    phone.reported_ms = total;
+    printf("Told the source our delay: %lu ms\n", (unsigned long)total);
+}
+
 static void manager(btstack_timer_source_t *t) {
     if (updating) return;
     btstack_run_loop_set_timer(t, 1000);
     btstack_run_loop_add_timer(t);
     aux_steer();
     tend_links();
+    report_delay();
     uint32_t now = btstack_run_loop_get_time_ms();
     if (resyncing && now - resync_started_ms > 3000) {
         for (int i = 0; i < MAX_SPEAKERS; i++) spks[i].pausing = false;
@@ -996,6 +1022,14 @@ static void source_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
         if (i >= 0) spk_send(&spks[i]);
         break;
 
+    case A2DP_SUBEVENT_SIGNALING_DELAY_REPORT:
+        i = spk_for_cid(a2dp_subevent_signaling_delay_report_get_a2dp_cid(packet));
+        if (i < 0) break;
+        spks[i].delay_ms = a2dp_subevent_signaling_delay_report_get_delay_100us(packet) / 10;
+        if (spks[i].delay_ms > 1000) spks[i].delay_ms = 0; // not believable
+        printf("Speaker %d: reports %u ms of delay.\n", i + 1, spks[i].delay_ms);
+        break;
+
     case A2DP_SUBEVENT_STREAM_SUSPENDED:
         i = spk_for_cid(a2dp_subevent_stream_suspended_get_a2dp_cid(packet));
         if (i < 0) break;
@@ -1066,6 +1100,7 @@ static void sink_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet,
     case A2DP_SUBEVENT_STREAM_ESTABLISHED:
         if (a2dp_subevent_stream_established_get_status(packet) != ERROR_CODE_SUCCESS) break;
         phone.local_seid = a2dp_subevent_stream_established_get_local_seid(packet);
+        phone.reported_ms = 0;
         break;
 
     case A2DP_SUBEVENT_STREAM_STARTED:
@@ -1389,6 +1424,7 @@ static void print_status(void) {
            phone.streaming ? "playing" : phone.connected ? "connected" : "-",
            (unsigned long)phone.packets_in, (unsigned long)phone.bad_packets, (unsigned long)phone.max_gap_ms,
            phone.bitpool_min, phone.bitpool_max, phone.connected ? role_char(phone.addr) : '-');
+    printf(", reported delay %lu ms", (unsigned long)phone.reported_ms);
     phone.max_gap_ms = 0;
     phone.bitpool_min = phone.bitpool_max = 0;
     for (int i = 0; i < MAX_SPEAKERS; i++) {
