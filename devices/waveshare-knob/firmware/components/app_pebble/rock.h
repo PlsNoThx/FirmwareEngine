@@ -28,7 +28,8 @@ typedef enum {
     ROCK_LOOKS,
 } rock_look_t;
 
-typedef struct { float x, y, vx, vy; int8_t life; } rock_chip_t;
+typedef struct { float x, y, vx, vy, life; } rock_chip_t;
+typedef struct { int16_t x0, y0, x1, y1; } rock_rect_t;  /* inclusive */
 
 /* What is worth keeping between visits; the rest is rebuilt from the seed. */
 typedef struct {
@@ -61,14 +62,18 @@ typedef struct {
     /* drawing */
     float pos[ROCK_VERTS][3], nrm[ROCK_VERTS][3];
     uint8_t noise[ROCK_NOISE * ROCK_NOISE * ROCK_NOISE];
+    rock_rect_t shown;           /* what the last picture drew on */
     uint16_t z[ROCK_W * ROCK_H];
 } rock_t;
 
 void rock_init(rock_t *k, uint32_t seed);               /* build mesh and noise, roll a rock */
 void rock_new(rock_t *k, uint32_t seed);                /* a fresh rough rock, same look */
 void rock_turn(rock_t *k, int detents);                 /* roll and wear */
-bool rock_animate(rock_t *k);                           /* one frame; false when at rest */
-void rock_draw(rock_t *k, uint16_t *px);                /* ROCK_W x ROCK_H */
+bool rock_animate(rock_t *k, float frames);             /* move on by frames of 1/30 s; false when at rest */
+/* Draw into a ROCK_W x ROCK_H picture that holds the last one drawn (or zeros).
+ * step 2 shades one pixel in four, for when the rock is moving. Returns the part
+ * of the picture that changed. */
+rock_rect_t rock_draw(rock_t *k, uint16_t *px, int step);
 float rock_roundness(const rock_t *k);                  /* 0 rough .. 1 sphere */
 const char *rock_look_name(int look);
 int rock_turns(int look);                               /* full knob turns from rough to sphere */

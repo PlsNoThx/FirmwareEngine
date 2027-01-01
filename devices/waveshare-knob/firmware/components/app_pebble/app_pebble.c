@@ -5,6 +5,7 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -20,7 +21,25 @@ static rock_t *s_rock;
 static uint16_t *s_px;
 static lv_obj_t *s_canvas, *s_dial, *s_name, *s_hint;
 static lv_timer_t *s_timer;
-static bool s_dirty;
+static bool s_dirty;          /* needs a picture */
+static bool s_coarse;         /* the one showing was drawn at half detail */
+static int64_t s_last_us, s_moved_us;
+static uint32_t s_n[2], s_us[2];   /* pictures drawn and time spent: full, half */
+static int s_lit;
+
+/* Draw, and tell the screen about only the part that changed. */
+static void picture(int step)
+{
+    int64_t t0 = esp_timer_get_time();
+    rock_rect_t r = rock_draw(s_rock, s_px, step);
+    s_n[step - 1]++;
+    s_us[step - 1] += (uint32_t)(esp_timer_get_time() - t0);
+    s_coarse = step > 1 && s_rock->look != ROCK_WIREFRAME;
+    lv_area_t at;
+    lv_obj_get_coords(s_canvas, &at);
+    lv_area_t a = {at.x1 + r.x0, at.y1 + r.y0, at.x1 + r.x1, at.y1 + r.y1};
+    lv_obj_invalidate_area(s_canvas, &a);
+}
 
 /* The clock is mixed in so rocks differ even with the radios (the RNG's noise source) off. */
 static uint32_t new_seed(void) { return esp_random() ^ (uint32_t)esp_timer_get_time() * 2654435761u; }
@@ -28,20 +47,30 @@ static uint32_t new_seed(void) { return esp_random() ^ (uint32_t)esp_timer_get_t
 static void labels(void)
 {
     int pct = (int)(rock_roundness(s_rock) * 100);
-    lv_label_set_text(s_name, rock_look_name(s_rock->look));
+    if (strcmp(lv_label_get_text(s_name), rock_look_name(s_rock->look)))
+        lv_label_set_text(s_name, rock_look_name(s_rock->look));
     if (pct >= 100) lv_label_set_text(s_hint, "perfect");
     else if (pct == 0) lv_label_set_text(s_hint, "");
     else lv_label_set_text_fmt(s_hint, "%d%%", pct);
-    knob_ui_dial_light(s_dial, 0, (int)((uint64_t)s_rock->worn * TICKS / ROCK_FULL) - 1);
+    int lit = (int)((uint64_t)s_rock->worn * TICKS / ROCK_FULL);
+    if (lit != s_lit) {          /* relighting redraws the whole screen, so only when it changes */
+        s_lit = lit;
+        knob_ui_dial_light(s_dial, 0, lit - 1);
+    }
 }
 
 static void frame(lv_timer_t *t)
 {
-    bool moving = rock_animate(s_rock);
-    if (!moving && !s_dirty) return;
-    s_dirty = moving;           /* one more picture after it comes to rest */
-    rock_draw(s_rock, s_px);
-    lv_obj_invalidate(s_canvas);
+    int64_t now = esp_timer_get_time();
+    float frames = (now - s_last_us) / 33000.0f;
+    s_last_us = now;
+    if (rock_animate(s_rock, frames > 3 ? 3 : frames)) {
+        s_moved_us = now;
+        picture(2);                                  /* half detail while it moves: much faster */
+    } else if (s_dirty || (s_coarse && now - s_moved_us > 150000)) {
+        picture(1);                                  /* sharp once it has settled */
+    }
+    s_dirty = false;
 }
 
 static void save(void)
@@ -76,7 +105,7 @@ static void load(void)
 static void enter(lv_obj_t *root)
 {
     s_rock = heap_caps_calloc(1, sizeof *s_rock, MALLOC_CAP_SPIRAM);
-    s_px = heap_caps_malloc(ROCK_W * ROCK_H * sizeof *s_px, MALLOC_CAP_SPIRAM);
+    s_px = heap_caps_calloc(ROCK_W * ROCK_H, sizeof *s_px, MALLOC_CAP_SPIRAM);
     if (!s_rock || !s_px) {
         knob_ui_text(root, "Not enough memory", false, 0);
         return;
@@ -91,10 +120,15 @@ static void enter(lv_obj_t *root)
     s_name = knob_ui_hint(root, "", -140);
     s_hint = knob_ui_hint(root, "", 138);
 
-    rock_draw(s_rock, s_px);
+    s_lit = -1;
+    memset(s_n, 0, sizeof s_n);
+    memset(s_us, 0, sizeof s_us);
+    lv_obj_update_layout(s_canvas);
+    picture(1);
     labels();
     s_dirty = false;
-    s_timer = lv_timer_create(frame, 33, NULL);
+    s_last_us = esp_timer_get_time();
+    s_timer = lv_timer_create(frame, 16, NULL);
 }
 
 static bool input(const knob_input_t *in)
@@ -133,6 +167,11 @@ static void leave(void)
 {
     if (s_timer) {
         save();
+        /* shown on knob.local, to see how fast it really draws */
+        char note[96];
+        snprintf(note, sizeof note, "Pebble drawing: full %u ms, moving %u ms",
+                 (unsigned)(s_n[0] ? s_us[0] / s_n[0] / 1000 : 0), (unsigned)(s_n[1] ? s_us[1] / s_n[1] / 1000 : 0));
+        knob_note_set(note);
         lv_timer_delete(s_timer);
         s_timer = NULL;
     }
