@@ -115,6 +115,11 @@ The code builds but has not run on the knob yet. First flash, check:
 Pick **Sleep** on the ring to put the main chip into deep sleep. Turn the knob to wake it; it starts
 fresh. Swipe down within a second and a half to cancel. The second chip is not put to sleep.
 
+## Tumble
+
+A falling-pebble puzzle: turn the knob to rotate, slide sideways to move, swipe down to slam, hold to leave.
+Rules test on a computer: see the top of `test/test_tumble.c`.
+
 ## Maps (directions from an iPhone)
 
 Open **Maps** on the knob, then pick **Knob** in iPhone Settings > Bluetooth, accept the pairing and
