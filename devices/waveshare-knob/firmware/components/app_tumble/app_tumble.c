@@ -20,7 +20,9 @@
 #define SLAM_MS 500
 
 static tumble_t s_game;
-static lv_obj_t *s_well, *s_msg, *s_score;
+static lv_obj_t *s_well, *s_msg, *s_score, *s_hi, *s_next;
+#define NEXT_CELL 16
+#define SIDE_X    126   /* centre of the space either side of the well */
 static lv_timer_t *s_timer;
 static uint32_t s_best;
 static int s_dx, s_dy, s_moved;      /* the finger's travel since it touched */
@@ -116,6 +118,39 @@ static void draw(lv_event_t *e)
     }
 }
 
+static void draw_next(lv_event_t *e)
+{
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t o;
+    lv_obj_get_coords(s_next, &o);
+    const tumble_pt_t *at = TUMBLE_SHAPES[s_game.next].at;
+    int n = TUMBLE_SHAPES[s_game.next].n, w = 0, h = 0;
+    for (int i = 0; i < n; i++) {
+        if (at[i].x + 1 > w) w = at[i].x + 1;
+        if (at[i].y + 1 > h) h = at[i].y + 1;
+    }
+    int x0 = o.x1 + (lv_area_get_width(&o) - w * NEXT_CELL) / 2;
+    int y0 = o.y1 + (lv_area_get_height(&o) - h * NEXT_CELL) / 2;
+    for (int i = 0; i < n; i++) {
+        lv_draw_rect_dsc_t d;
+        lv_draw_rect_dsc_init(&d);
+        d.bg_opa = LV_OPA_TRANSP;
+        d.border_color = lv_color_white();
+        d.border_width = 2;
+        int x = x0 + at[i].x * NEXT_CELL, y = y0 + at[i].y * NEXT_CELL;
+        lv_area_t a = {x + 1, y + 1, x + NEXT_CELL - 2, y + NEXT_CELL - 2};
+        lv_draw_rect(layer, &d, &a);
+    }
+}
+
+/* A small grey heading over a side panel. */
+static void side_label(lv_obj_t *root, const char *text, int x, int y)
+{
+    lv_obj_t *l = knob_ui_text(root, text, false, y);
+    lv_obj_set_style_text_color(l, lv_color_hex(0x909090), 0);
+    lv_obj_align(l, LV_ALIGN_CENTER, x, y);
+}
+
 static void save_best(void)
 {
     if (s_game.score <= s_best) return;
@@ -130,9 +165,11 @@ static void save_best(void)
 static void refresh(void)
 {
     lv_label_set_text_fmt(s_score, "%u", (unsigned)s_game.score);
+    lv_label_set_text_fmt(s_hi, "%u", (unsigned)(s_game.score > s_best ? s_game.score : s_best));
+    lv_obj_invalidate(s_next);
     if (s_game.over) {
         save_best();
-        lv_label_set_text_fmt(s_msg, "Game over\nbest %u\ntap to play", (unsigned)s_best);
+        lv_label_set_text_fmt(s_msg, "Game over\ntap to play");
         lv_obj_remove_flag(s_msg, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_msg, LV_OBJ_FLAG_HIDDEN);
@@ -169,6 +206,15 @@ static void enter(lv_obj_t *root)
     lv_obj_add_event_cb(s_well, draw, LV_EVENT_DRAW_MAIN_END, NULL);
 
     s_score = knob_ui_text(root, "", false, -148);
+    side_label(root, "hi", -SIDE_X, -28);
+    s_hi = knob_ui_text(root, "", false, 0);
+    lv_obj_align(s_hi, LV_ALIGN_CENTER, -SIDE_X, 4);
+    side_label(root, "next", SIDE_X, -28);
+    s_next = lv_obj_create(root);
+    lv_obj_remove_style_all(s_next);
+    lv_obj_set_size(s_next, 3 * NEXT_CELL, 3 * NEXT_CELL);
+    lv_obj_align(s_next, LV_ALIGN_CENTER, SIDE_X, 18);
+    lv_obj_add_event_cb(s_next, draw_next, LV_EVENT_DRAW_MAIN_END, NULL);
     s_msg = knob_ui_text(root, "", false, 0);
     lv_obj_set_style_text_align(s_msg, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_bg_color(s_msg, lv_color_black(), 0);
