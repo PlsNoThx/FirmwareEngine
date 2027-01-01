@@ -27,16 +27,24 @@ int main(void)
         assert(lo >= 0.999f && hi > 2.34f && hi < 2.81f);     /* rough to start */
         float before = hi;
         k->look = seed % ROCK_LOOKS;
-        int clicks = rock_turns(k->look) * ROCK_TURN;
-        for (int i = 0; i < clicks; i++) {
-            assert(rock_roundness(k) < 1);                   /* not a click early */
+        int clicks = 0;
+        float last = rock_roundness(k), bumps = hi - 1;
+        while (rock_roundness(k) < 1) {
+            bumps = hi - 1;                                  /* as it was one click ago */
             rock_turn(k, seed & 1 ? 1 : -1);
             rock_animate(k, 1);
-            if (i % 50 == 0) rock_draw(k, px, 1 + i % 2);
+            if (clicks % 50 == 0) rock_draw(k, px, 1 + clicks / 50 % 2);
             spread(k, &lo, &hi);
             assert(lo >= 0.999f && hi <= before + 1e-5f);    /* only ever wears away */
+            assert(rock_roundness(k) >= last);
+            last = rock_roundness(k);
             before = hi;
+            assert(++clicks < 40 * ROCK_TURN);                  /* it does finish */
         }
+        assert(clicks > 5 * ROCK_TURN);                      /* and takes some rolling */
+        assert(bumps < 0.08f);                               /* no leap to a sphere at the end */
+        printf("seed %2u: %-9s %4d clicks (%.1f turns)\n", (unsigned)seed, rock_look_name(k->look), clicks,
+               clicks / (float)ROCK_TURN);
         assert(fabsf(hi - 1) < 1e-4f && fabsf(lo - 1) < 1e-4f);   /* a perfect sphere */
         assert(rock_roundness(k) == 1);
     }

@@ -76,6 +76,6 @@ bool rock_animate(rock_t *k, float frames);             /* move on by frames of 
 rock_rect_t rock_draw(rock_t *k, uint16_t *px, int step);
 float rock_roundness(const rock_t *k);                  /* 0 rough .. 1 sphere */
 const char *rock_look_name(int look);
-int rock_turns(int look);                               /* full knob turns from rough to sphere */
+int rock_turns(int look);                               /* sets how fast this stone wears */
 void rock_save(const rock_t *k, rock_save_t *s);
 bool rock_load(rock_t *k, const rock_save_t *s);        /* after rock_init() */
