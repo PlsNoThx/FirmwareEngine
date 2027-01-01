@@ -13,20 +13,21 @@ talks to the speakers the same way the Sonos app does on the local network (UPnP
 | Tap | Play / pause (radio stations that can't pause are stopped instead) |
 | Swipe left | Next track |
 | Swipe right | Previous track |
-| Swipe up | Menu: Rooms, Speakers, Input |
+| Swipe up | Menu: Rooms, Speakers, Volume, Input |
 | Swipe down, or hold | Back to the launcher |
 
 The screen uses Knob OS's minimal look (`knob_ui.h`): black, a tick dial, white for the song, grey for the rest. Album art is a circle in the middle; while paused it dims under a play symbol. The room name is at the top in grey.
 A group shows as "Kitchen + 2", and turning the knob moves the whole group's volume, keeping the
 speakers' levels relative to each other (the same as the group volume slider in the Sonos app).
 
-**The menu** has three pages (the dots at the top); swipe left or right between them, swipe down to go back.
+**The menu** has four pages (the dots at the top); swipe left or right between them, swipe down to go back.
 Turn to move through a list.
 
 | Page | Tap does | Hold does |
 |---|---|---|
 | Rooms | Control that room or group | |
 | Speakers | Add the speaker to the group, or take it out (a tick marks members). "All speakers" groups the whole house | Only that speaker: the others leave and the music stays with it |
+| Volume | Open one speaker of the group, then turn to set just its level; tap when done. The knob on the now-playing screen still moves the whole group, keeping the differences | |
 | Input | Play Music (the queue), a soundbar's TV, or any speaker's line-in on this group | |
 
 The knob stays with the room you picked in Rooms, in whatever group that room is now (including when
@@ -91,6 +92,7 @@ Ian's speakers. First things to check:
 - [ ] Volume follows the knob without lag, and the direction feels right.
 - [ ] Album art colours are right. If they look wrong while the launcher's own colours are fine,
       the byte order in `sonos_art.c` is the suspect.
+- [ ] One speaker's volume inside a group.
 - [ ] Grouping, taking out the speaker that runs the group, "only this one", line-in and TV against real speakers.
 - [ ] Next/previous swipes aren't confused with the launcher's swipe down.
 

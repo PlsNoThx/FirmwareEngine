@@ -37,7 +37,7 @@ static const char *TAG = "sonos";
 
 typedef enum {
     CMD_WAKE, CMD_PLAY_PAUSE, CMD_NEXT, CMD_PREV, CMD_VOLUME, CMD_MUTE, CMD_SELECT, CMD_REDISCOVER,
-    CMD_PROBE, CMD_TOGGLE, CMD_GROUP_ALL, CMD_GROUP_ONLY, CMD_INPUT,
+    CMD_PROBE, CMD_TOGGLE, CMD_GROUP_ALL, CMD_GROUP_ONLY, CMD_INPUT, CMD_SPEAKER_VOLUME,
 } cmd_kind_t;
 
 typedef struct {
@@ -51,6 +51,14 @@ typedef struct {
     char uuid[40];
     bool answered, line_in, tv;
 } caps_t;
+
+// One speaker's own volume.
+typedef struct {
+    char uuid[40];
+    int volume;          // -1 unknown
+    int pending;         // knob steps not sent yet
+    uint32_t local_ms;   // last turn; the speaker's reading waits a bit
+} level_t;
 
 static struct {
     SemaphoreHandle_t mu;
@@ -78,13 +86,16 @@ static struct {
     char station[96];
     caps_t caps[SONOS_MAX_SPEAKERS];
     int ncaps;
+    level_t levels[SONOS_MAX_SPEAKERS];
+    int nlevels;
+    atomic_bool watch_volumes;
 
     // task-only
     sp_plan_t *plan;          // PSRAM
     char *resp;
     uint32_t last_topology_ms, last_local_vol_ms, last_discover_ms;
     int fails;
-    int poll_count;
+    int poll_count, level_polls;
 } S;
 
 static uint32_t now_ms(void) { return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS); }
@@ -454,6 +465,94 @@ static caps_t *caps_locked(const char *uuid)
     return NULL;
 }
 
+// ---- each speaker's own volume ------------------------------------------
+
+static level_t *level_locked(const char *uuid, bool add)
+{
+    for (int i = 0; i < S.nlevels; i++)
+        if (!strcmp(S.levels[i].uuid, uuid)) return &S.levels[i];
+    if (!add || S.nlevels >= SONOS_MAX_SPEAKERS) return NULL;
+    level_t *l = &S.levels[S.nlevels++];
+    memset(l, 0, sizeof(*l));
+    snprintf(l->uuid, sizeof(l->uuid), "%s", uuid);
+    l->volume = -1;
+    return l;
+}
+
+static bool member_ip_locked(const char *uuid, char ip[16])
+{
+    for (int i = 0; i < S.ngroups; i++)
+        for (int m = 0; m < S.groups[i].member_count; m++)
+            if (!strcmp(S.groups[i].members[m].uuid, uuid)) {
+                strcpy(ip, S.groups[i].members[m].ip);
+                return true;
+            }
+    return false;
+}
+
+static void do_speaker_volumes(void)
+{
+    for (;;) {
+        char uuid[40] = "", ip[16] = "";
+        int delta = 0;
+        xSemaphoreTake(S.mu, portMAX_DELAY);
+        for (int i = 0; i < S.nlevels && !delta; i++) {
+            level_t *l = &S.levels[i];
+            if (!l->pending) continue;
+            if (member_ip_locked(l->uuid, ip)) {
+                delta = l->pending;
+                strcpy(uuid, l->uuid);
+            }
+            l->pending = 0;
+        }
+        xSemaphoreGive(S.mu);
+        if (!delta) return;
+
+        char args[96];
+        snprintf(args, sizeof(args), INST0 "<Channel>Master</Channel><Adjustment>%d</Adjustment>", delta);
+        int nv = -1;
+        if (sonos_soap(ip, RC_PATH, "RenderingControl", "SetRelativeVolume", args, S.resp, RESP_LEN) == 200)
+            nv = read_int_tag(S.resp, "NewVolume", -1);
+        xSemaphoreTake(S.mu, portMAX_DELAY);
+        level_t *l = level_locked(uuid, false);
+        if (l) {
+            l->local_ms = now_ms();
+            if (nv >= 0) l->volume = nv;
+        }
+        xSemaphoreGive(S.mu);
+        if (nv >= 0) emit(SONOS_EVT_SPEAKERS);
+    }
+}
+
+// Read the level of every speaker in the selected group.
+static void poll_speaker_volumes(void)
+{
+    bool changed = false;
+    for (int m = 0;; m++) {
+        char uuid[40] = "", ip[16] = "";
+        xSemaphoreTake(S.mu, portMAX_DELAY);
+        if (S.sel >= 0 && S.sel < S.ngroups && m < S.groups[S.sel].member_count) {
+            strcpy(uuid, S.groups[S.sel].members[m].uuid);
+            strcpy(ip, S.groups[S.sel].members[m].ip);
+        }
+        xSemaphoreGive(S.mu);
+        if (!uuid[0]) break;
+        do_speaker_volumes();  // the knob comes first
+        if (sonos_soap(ip, RC_PATH, "RenderingControl", "GetVolume", INST0 "<Channel>Master</Channel>",
+                       S.resp, RESP_LEN) != 200)
+            continue;
+        int v = read_int_tag(S.resp, "CurrentVolume", -1);
+        xSemaphoreTake(S.mu, portMAX_DELAY);
+        level_t *l = level_locked(uuid, true);
+        if (l && v >= 0 && v != l->volume && !l->pending && now_ms() - l->local_ms >= VOL_QUIET_MS) {
+            l->volume = v;
+            changed = true;
+        }
+        xSemaphoreGive(S.mu);
+    }
+    if (changed) emit(SONOS_EVT_SPEAKERS);
+}
+
 // Ask every speaker we don't know yet what it has: a line-in socket shows as
 // the AudioIn service, a soundbar's TV input as HTControl.
 static void do_probe(void)
@@ -607,6 +706,7 @@ static void handle(const cmd_t *c)
     case CMD_GROUP_ALL:
     case CMD_GROUP_ONLY:
     case CMD_INPUT: do_regroup(c); break;
+    case CMD_SPEAKER_VOLUME: do_speaker_volumes(); break;
     case CMD_WAKE: break;
     }
 }
@@ -624,7 +724,7 @@ static void sonos_task(void *arg)
         bool acted = false;
         while (xQueueReceive(S.q, &c, acted ? 0 : wait) == pdTRUE) {
             handle(&c);
-            if (c.kind != CMD_WAKE && c.kind != CMD_VOLUME) last_poll = now_ms() - POLL_MS + 250;  // refresh soon after a command
+            if (c.kind != CMD_WAKE && c.kind != CMD_VOLUME && c.kind != CMD_SPEAKER_VOLUME) last_poll = now_ms() - POLL_MS + 250;  // refresh soon after a command
             acted = true;
         }
         if (atomic_load(&S.pending_volume)) do_volume();
@@ -651,6 +751,7 @@ static void sonos_task(void *arg)
             if (sel_info(ip, NULL) && !read_topology(ip)) discover();
         }
         poll_now();
+        if (atomic_load(&S.watch_volumes) && (S.level_polls++ % 2) == 0) poll_speaker_volumes();
     }
 }
 
@@ -771,6 +872,8 @@ int sonos_core_get_speakers(sonos_speaker_t *out, int max)
             const sx_member_t *mem = &S.groups[i].members[m];
             sonos_speaker_t *o = &out[n++];
             memset(o, 0, sizeof(*o));
+            const level_t *l = level_locked(mem->uuid, false);
+            o->volume = l ? l->volume : -1;
             snprintf(o->uuid, sizeof(o->uuid), "%s", mem->uuid);
             snprintf(o->name, sizeof(o->name), "%s", mem->name);
             o->in_group = i == S.sel;
@@ -787,6 +890,26 @@ void sonos_core_toggle_speaker(const char *uuid) { send_cmd_arg(CMD_TOGGLE, uuid
 void sonos_core_group_all(void) { send_cmd(CMD_GROUP_ALL); }
 void sonos_core_group_only(const char *uuid) { send_cmd_arg(CMD_GROUP_ONLY, uuid, 0); }
 void sonos_core_set_input(sonos_input_t input, const char *uuid) { send_cmd_arg(CMD_INPUT, uuid, input); }
+
+void sonos_core_watch_volumes(bool watch)
+{
+    if (atomic_exchange(&S.watch_volumes, watch) == watch || !watch) return;
+    S.level_polls = 0;
+    send_cmd(CMD_WAKE);
+}
+
+void sonos_core_speaker_volume_step(const char *uuid, int delta)
+{
+    if (!S.mu) return;
+    xSemaphoreTake(S.mu, portMAX_DELAY);
+    level_t *l = level_locked(uuid, true);
+    if (l) {
+        l->pending += delta;
+        l->local_ms = now_ms();
+    }
+    xSemaphoreGive(S.mu);
+    send_cmd(CMD_SPEAKER_VOLUME);
+}
 
 void sonos_core_get_now(sonos_now_t *out)
 {

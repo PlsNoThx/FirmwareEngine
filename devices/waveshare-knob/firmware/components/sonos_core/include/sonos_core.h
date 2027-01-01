@@ -30,6 +30,7 @@ typedef struct {
     bool in_group;   // part of the group being controlled
     bool line_in;    // has a line-in socket
     bool tv;         // a soundbar (TV input)
+    int volume;      // its own level, 0..100; -1 until read
 } sonos_speaker_t;
 
 // What the group is playing from.
@@ -118,6 +119,11 @@ void sonos_core_probe_inputs(void);
 void sonos_core_toggle_speaker(const char *uuid);  // add to / take out of the group
 void sonos_core_group_all(void);
 void sonos_core_group_only(const char *uuid);      // just this speaker
+
+// Each speaker's own volume, inside a group too. While watching, the levels of
+// the group's speakers are read about every two seconds (SONOS_EVT_SPEAKERS).
+void sonos_core_watch_volumes(bool watch);
+void sonos_core_speaker_volume_step(const char *uuid, int delta);  // coalesced
 
 // uuid: the speaker whose line-in to play, or the soundbar for TV.
 void sonos_core_set_input(sonos_input_t input, const char *uuid);

@@ -6,13 +6,14 @@
 //   tap             play / pause
 //   swipe left      next track
 //   swipe right     previous track
-//   swipe up        menu: rooms, speakers, input
+//   swipe up        menu: rooms, speakers, volume, input
 //   swipe down      back to the launcher (not handled here)
 //   long press      back to the launcher (not handled here)
-// Menu (three pages, swipe left / right between them, swipe down to go back):
+// Menu (four pages, swipe left / right between them, swipe down to go back):
 //   Rooms           turn to move, tap to control that room or group
 //   Speakers        tap adds a speaker to the group or takes it out,
 //                   hold leaves only that speaker
+//   Volume          tap a speaker, then turn to set just its level
 //   Input           tap plays music (the queue), TV or a line-in
 #include <math.h>
 #include <stdatomic.h>
@@ -34,10 +35,10 @@
 #define DOT_RADIUS  150         // where the level dot sits, from the centre
 
 // The menu pages are in swipe order.
-typedef enum { VIEW_NOW, VIEW_ROOMS, VIEW_SPEAKERS, VIEW_INPUT } view_t;
-#define PAGES 3
+typedef enum { VIEW_NOW, VIEW_ROOMS, VIEW_SPEAKERS, VIEW_VOLUME, VIEW_INPUT, VIEW_LEVEL } view_t;
+#define PAGES 4
 
-typedef enum { ROW_ROOM, ROW_ALL, ROW_SPEAKER, ROW_MUSIC, ROW_TV, ROW_LINE_IN } row_kind_t;
+typedef enum { ROW_ROOM, ROW_ALL, ROW_SPEAKER, ROW_LEVEL, ROW_MUSIC, ROW_TV, ROW_LINE_IN } row_kind_t;
 
 typedef struct {
     row_kind_t kind;
@@ -65,6 +66,10 @@ static struct {
     lv_obj_t *root;
     lv_obj_t *now_view, *dial, *dot, *art, *art_ring, *note, *veil, *center, *room, *title, *artist, *status;
     lv_obj_t *menu_view, *menu_title, *roller, *hint;
+    lv_obj_t *level_view, *level_dial, *level_number;
+    char level_uuid[40];
+    int level;                  // what the dial shows; -1 unknown
+    uint32_t level_turn_ms;
     lv_timer_t *timer;
     view_t view;
 
@@ -394,6 +399,14 @@ static int build_rows(int *count)
             for (int i = 0; i < c; i++)
                 put_row(&n, &len, ROW_SPEAKER, l->speakers[i].uuid, l->speakers[i].in_group, l->speakers[i].name, "");
             first = c > 1 ? 1 : 0;
+        } else if (A.view == VIEW_VOLUME) {
+            for (int i = 0; i < c; i++) {
+                const sonos_speaker_t *sp = &l->speakers[i];
+                if (!sp->in_group) continue;
+                char level[16] = "";
+                if (sp->volume >= 0) snprintf(level, sizeof(level), "   %d", sp->volume);
+                put_row(&n, &len, ROW_LEVEL, sp->uuid, false, sp->name, level);
+            }
         } else if (c > 0) {
             if (now.input == SONOS_INPUT_MUSIC) first = n;
             put_row(&n, &len, ROW_MUSIC, "", now.input == SONOS_INPUT_MUSIC, "Music", "");
@@ -425,6 +438,7 @@ static void refresh_hint(void)
     const char *text = "turn, then tap";
     if (ms() < A.failed_until) text = "The speaker said no";
     else if (A.busy) text = A.view == VIEW_INPUT ? "Switching..." : "Grouping...";
+    else if (A.view == VIEW_VOLUME) text = "tap to adjust one";
     else if (A.view == VIEW_SPEAKERS) text = "tap to add or remove\nhold for only this one";
     if (strcmp(lv_label_get_text(A.hint), text)) lv_label_set_text(A.hint, text);
 }
@@ -441,7 +455,11 @@ static void refresh_menu(bool fresh)
     sonos_core_get_now(&now);
     const char *title = A.view == VIEW_ROOMS ? "Rooms" : now.group_name[0] ? now.group_name : "Sonos";
     char head[80];
-    snprintf(head, sizeof(head), "%s%s", A.view == VIEW_INPUT ? "Input: " : A.view == VIEW_SPEAKERS ? "Group: " : "", title);
+    const char *what = A.view == VIEW_INPUT      ? "Input: "
+                       : A.view == VIEW_SPEAKERS ? "Group: "
+                       : A.view == VIEW_VOLUME   ? "Volume: "
+                                                 : "";
+    snprintf(head, sizeof(head), "%s%s", what, title);
     lv_label_set_text(A.menu_title, head);
 
     if (fresh || n != l->n || strcmp(l->next, l->text) || memcmp(l->next_row, l->row, sizeof(row_t) * (size_t)n)) {
@@ -459,8 +477,109 @@ static void refresh_menu(bool fresh)
     refresh_hint();
 }
 
+// ---- one speaker's volume ----------------------------------------------------
+
+static void show_level(void)
+{
+    knob_ui_dial_light(A.level_dial, 0, A.level < 0 ? -1 : A.level * (DIAL_TICKS - 1) / 100);
+    char buf[12];
+    if (A.level < 0) snprintf(buf, sizeof(buf), "--");
+    else snprintf(buf, sizeof(buf), "%d", A.level);
+    lv_label_set_text(A.level_number, buf);
+}
+
+static void close_level(void)
+{
+    if (!A.level_view) return;
+    lv_obj_delete(A.level_view);
+    A.level_view = A.level_dial = A.level_number = NULL;
+    A.view = VIEW_VOLUME;
+    refresh_menu(false);
+}
+
+// Follow the speaker, unless the knob moved it just now.
+static void refresh_level(void)
+{
+    if (!A.level_view) return;
+    int c = sonos_core_get_speakers(A.list->speakers, SONOS_MAX_SPEAKERS);
+    for (int i = 0; i < c; i++) {
+        const sonos_speaker_t *sp = &A.list->speakers[i];
+        if (strcmp(sp->uuid, A.level_uuid) || !sp->in_group) continue;
+        if (ms() - A.level_turn_ms > 1500 || A.level < 0) A.level = sp->volume;
+        show_level();
+        return;
+    }
+    close_level();  // it left the group
+}
+
+static void open_level(const char *uuid)
+{
+    int c = sonos_core_get_speakers(A.list->speakers, SONOS_MAX_SPEAKERS);
+    const sonos_speaker_t *sp = NULL;
+    for (int i = 0; i < c && !sp; i++)
+        if (!strcmp(A.list->speakers[i].uuid, uuid)) sp = &A.list->speakers[i];
+    if (!sp) return;
+    snprintf(A.level_uuid, sizeof(A.level_uuid), "%s", uuid);
+    A.level = sp->volume;
+    A.level_turn_ms = ms() - 10000;
+
+    lv_obj_t *v = lv_obj_create(A.root);
+    A.level_view = v;
+    lv_obj_remove_style_all(v);
+    lv_obj_set_size(v, SCREEN, SCREEN);
+    lv_obj_set_style_bg_opa(v, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(v, lv_color_black(), 0);
+    lv_obj_remove_flag(v, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+    A.level_dial = knob_ui_dial(v, DIAL_SPAN, DIAL_TICKS, 5);
+    lv_obj_t *name = label(v, KNOB_UI_FONT, lv_color_white());
+    lv_obj_set_width(name, 220);
+    lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+    lv_label_set_text(name, sp->name);
+    lv_obj_align(name, LV_ALIGN_CENTER, 0, -56);
+    A.level_number = label(v, KNOB_UI_FONT_BIG, lv_color_white());
+    lv_obj_align(A.level_number, LV_ALIGN_CENTER, 0, 0);
+    knob_ui_hint(v, "turn, tap when done", 60);
+
+    A.view = VIEW_LEVEL;
+    show_level();
+}
+
+static bool level_input(const knob_input_t *in)
+{
+    switch (in->kind) {
+    case KNOB_IN_ROTATE: {
+        uint32_t t = ms();
+        int step = in->delta;
+        if (t - A.level_turn_ms < 40) step *= 2;
+        if (A.level < 0) return true;  // not read yet
+        int v = A.level + step;
+        if (v < 0) v = 0;
+        if (v > 100) v = 100;
+        if (v == A.level) return true;
+        if (v == 0 || v == 100) knob_haptic_click();
+        sonos_core_speaker_volume_step(A.level_uuid, v - A.level);
+        A.level = v;
+        A.level_turn_ms = t;
+        show_level();
+        return true;
+    }
+    case KNOB_IN_TAP:
+    case KNOB_IN_SWIPE_DOWN:
+    case KNOB_IN_SWIPE_RIGHT:
+        knob_haptic_click();
+        close_level();
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void close_menu(void)
 {
+    sonos_core_watch_volumes(false);
+    if (A.level_view) lv_obj_delete(A.level_view);
+    A.level_view = A.level_dial = A.level_number = NULL;
     if (A.menu_view) lv_obj_delete(A.menu_view);
     A.menu_view = A.menu_title = A.roller = A.hint = NULL;
     A.view = VIEW_NOW;
@@ -478,6 +597,7 @@ static void open_page(view_t page)
     if (A.menu_view) lv_obj_delete(A.menu_view);
     A.view = page;
     if (page == VIEW_INPUT) sonos_core_probe_inputs();
+    sonos_core_watch_volumes(page == VIEW_VOLUME);
 
     lv_obj_t *v = lv_obj_create(A.root);
     A.menu_view = v;
@@ -547,6 +667,11 @@ static void tap_row(bool hold)
         close_menu();
         return;
     }
+    if (r.kind == ROW_LEVEL) {
+        knob_haptic_click();
+        open_level(r.uuid);
+        return;
+    }
     if (A.busy) return;
     knob_haptic_click();
     start_busy();
@@ -556,7 +681,8 @@ static void tap_row(bool hold)
     case ROW_MUSIC: sonos_core_set_input(SONOS_INPUT_MUSIC, ""); break;
     case ROW_TV: sonos_core_set_input(SONOS_INPUT_TV, r.uuid); break;
     case ROW_LINE_IN: sonos_core_set_input(SONOS_INPUT_LINE_IN, r.uuid); break;
-    case ROW_ROOM: break;
+    case ROW_ROOM:
+    case ROW_LEVEL: break;
     }
 }
 
@@ -603,6 +729,7 @@ static void tick(lv_timer_t *t)
         check_busy();
         if (d & SONOS_EVT_SPEAKERS) refresh_track();
         refresh_menu(false);
+        refresh_level();
     }
     refresh_hint();
     set_center();  // cheap; times out the volume number
@@ -639,6 +766,8 @@ static void sonos_leave(void)
     A.now_view = A.dial = A.dot = A.art = A.art_ring = A.note = A.veil = A.center = NULL;
     A.room = A.title = A.artist = A.status = NULL;
     A.menu_view = A.menu_title = A.roller = A.hint = NULL;
+    A.level_view = A.level_dial = A.level_number = NULL;
+    sonos_core_watch_volumes(false);
     A.root = NULL;
 }
 
@@ -648,6 +777,7 @@ static bool sonos_input(const knob_input_t *in)
     sonos_core_get_now(&n);
     bool linked = n.link == SONOS_LINK_OK;
 
+    if (A.view == VIEW_LEVEL) return level_input(in);
     if (A.view != VIEW_NOW) return menu_input(in);
 
     switch (in->kind) {
