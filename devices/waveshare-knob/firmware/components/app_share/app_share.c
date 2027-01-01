@@ -78,7 +78,7 @@ static struct {
     int split, clip, vol[SPEAKERS], playing;   /* vol, playing: -1 = can't be controlled */
     /* what is being set here */
     int level_of;           /* P_LEVEL: 0, 1 or BOTH */
-    char levels[100];       /* P_LEVELS: the rows on screen */
+    char levels[128];       /* P_LEVELS: the rows on screen */
     int64_t turned_ms, split_ms, flash_ms;
     const char *flash;      /* shown for a moment after next / previous */
     int64_t sent_ms;
@@ -222,7 +222,7 @@ static void refresh_levels(void)
     size_t n = 0;
     for (int row = 0; row <= SPEAKERS; row++) {
         int of = row ? row - 1 : BOTH, v = level(of);
-        char num[8] = "-";
+        char num[12] = "-";
         if (v >= 0) snprintf(num, sizeof num, "%d", v);
         n += snprintf(text + n, sizeof text - n, "%s%.20s   %s", row ? "\n" : "",
                       of == BOTH ? "Both speakers" : speaker_name(of), num);
