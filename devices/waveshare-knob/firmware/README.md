@@ -6,6 +6,7 @@ to come back.
 
 | App | Status | Needs |
 |---|---|---|
+| Daily Text | Built, not yet tried on the knob: the day's scripture and comment from Examining the Scriptures Daily. Downloads the year's official EPUB from jw.org once, then works offline. Turn to scroll, swipe sideways for other days, tap for today, swipe up for the time zone (US Eastern to start) | Wi-Fi once a year |
 | Sonos | Works: volume, play/pause, next/prev, rooms, album art (see components/app_sonos/README.md) | Wi-Fi |
 | Muninn | Built, not yet tried on the knob: Muninn's globe drawn on the knob (zoom on the encoder, drag to move, tap a coin), linked live to the phone. See `components/app_muninn/README.md` | Wi-Fi |
 | Mesh (Meshtastic) | Placeholder; [plan](plans/mesh.md): Heltec V4 or RAK over BLE | BLE |

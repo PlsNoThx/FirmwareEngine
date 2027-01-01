@@ -16,9 +16,11 @@ extern const knob_app_t app_pebble;
 extern const knob_app_t app_tumble;
 extern const knob_app_t app_settings;
 extern const knob_app_t app_sleep;
+extern const knob_app_t app_dailytext;
 
 const knob_app_t *const knob_apps[] = {
     &app_sonos,
+    &app_dailytext,
     &app_muninn,
     &app_meshtastic,
     &app_espresso,
